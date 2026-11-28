@@ -3,11 +3,23 @@ use std::collections::HashMap;
 use bytes::Bytes;
 use serde::Serialize;
 
-use super::{QolipError, QolipService};
+use super::{QolipError, QolipService, QolipStorageError};
 use crate::core::auth::models::Principal;
 
 pub const MAX_DETAILS_CHARS: usize = 4000;
 pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub enum InformationTarget<'a> {
+    Product(&'a str),
+    Paddon(PaddonInformationTarget<'a>),
+}
+
+#[derive(Clone, Copy)]
+pub enum PaddonInformationTarget<'a> {
+    Current(&'a str),
+    ArchiveEntry(&'a str),
+}
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub struct ProductInformationStatus {
@@ -48,26 +60,43 @@ impl QolipService {
         self.store.product_information_statuses(codes).await
     }
 
-    pub async fn product_information(&self, code: &str) -> Result<ProductInformation, QolipError> {
-        self.store.product_information(code).await
+    pub async fn information(
+        &self,
+        target: InformationTarget<'_>,
+    ) -> Result<ProductInformation, QolipError> {
+        self.store.information(target).await
     }
 
-    pub async fn save_product_information(
+    pub async fn save_information(
         &self,
-        code: &str,
+        target: InformationTarget<'_>,
         edit: ProductInformationEdit,
         principal: &Principal,
     ) -> Result<Option<ProductInformation>, QolipError> {
-        self.store
-            .save_product_information(code, edit, principal)
-            .await
+        self.store.save_information(target, edit, principal).await
     }
 
-    pub async fn product_attachment(
+    pub async fn information_attachment(
         &self,
-        code: &str,
+        target: InformationTarget<'_>,
         revision: i64,
     ) -> Result<Option<ProductAttachment>, QolipError> {
-        self.store.product_attachment(code, revision).await
+        self.store.information_attachment(target, revision).await
+    }
+
+    pub async fn ensure_paddon_information_access(
+        &self,
+        target: PaddonInformationTarget<'_>,
+        principal: &Principal,
+        admin: bool,
+    ) -> Result<(), QolipStorageError> {
+        let allowed = if admin {
+            None
+        } else {
+            Some(self.warehouses_for_principal(principal, false).await?)
+        };
+        self.store
+            .ensure_paddon_information_access(target, allowed.as_deref())
+            .await
     }
 }

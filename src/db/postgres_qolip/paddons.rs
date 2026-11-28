@@ -1,6 +1,7 @@
 //! Durable Qolip package and archive lifecycle. Home stock remains reserved;
 //! database guards prevent using it while packaged or archived.
 use crate::core::auth::models::Principal;
+use crate::core::qolip::product_information::PaddonInformationTarget;
 use crate::core::qolip::{
     QolipStorageAction as Action, QolipStorageError as Error, QolipStorageQuery as Query, role_code,
 };
@@ -47,6 +48,35 @@ fn owner(warehouse: &str, allowed: Option<&[String]>) -> Result<(), Error> {
     } else {
         Ok(())
     }
+}
+
+pub(super) async fn ensure_paddon_information_access(
+    pool: &PgPool,
+    target: PaddonInformationTarget<'_>,
+    allowed: Option<&[String]>,
+) -> Result<(), Error> {
+    let (source, id) = match target {
+        PaddonInformationTarget::Current(code) => (
+            "mini_qolip_paddons WHERE code = upper(btrim($1)) AND deleted_at IS NULL",
+            code,
+        ),
+        PaddonInformationTarget::ArchiveEntry(id) => (
+            "mini_qolip_archive_entries WHERE id = $1 AND kind = 'paddon'",
+            id,
+        ),
+    };
+    let visible: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS(
+            SELECT 1 FROM {source}
+              AND ($2::text[] IS NULL OR lower(btrim(warehouse)) = ANY($2))
+        )",
+    ))
+    .bind(id)
+    .bind(allowed_names(allowed))
+    .fetch_one(pool)
+    .await
+    .map_err(db)?;
+    if visible { Ok(()) } else { Err(Error::NotFound) }
 }
 const PADDON_SELECT: &str = "SELECT to_jsonb(p) || jsonb_build_object('locked',p.locked_at IS NOT NULL,'archived',p.archived_at IS NOT NULL,'archive_entry_id',(SELECT a.id FROM mini_qolip_archive_entries a WHERE a.kind='paddon' AND a.code=p.code AND a.restored_at IS NULL),'item_count',(SELECT count(*) FROM mini_qolip_paddon_members m WHERE m.paddon_code=p.code AND m.removed_at IS NULL),'total_quantity',(SELECT COALESCE(sum(GREATEST(COALESCE((SELECT sum(l.quantity) FROM mini_qolip_locations l WHERE lower(btrim(l.qolip_code))=m.qolip_code_key),0),1)),0) FROM mini_qolip_paddon_members m WHERE m.paddon_code=p.code AND m.removed_at IS NULL)) FROM mini_qolip_paddons p";
 const ARCHIVE_SELECT: &str = "SELECT to_jsonb(a) FROM mini_qolip_archive_entries a WHERE ($1='all' OR ($1='returned' AND restored_at IS NOT NULL) OR ($1='open' AND restored_at IS NULL)) AND ($2::text[] IS NULL OR lower(btrim(warehouse))=ANY($2)) AND ($3='' OR lower(code) LIKE $3 OR lower(snapshot::text) LIKE $3) AND ($6::date IS NULL OR archived_at >= ($6::date::timestamp AT TIME ZONE 'Asia/Tashkent')) AND ($7::date IS NULL OR archived_at < (($7::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')) ORDER BY archived_at DESC,id DESC LIMIT $4 OFFSET $5";

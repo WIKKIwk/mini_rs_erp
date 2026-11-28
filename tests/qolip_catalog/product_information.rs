@@ -15,6 +15,20 @@ fn save(
     edit: serde_json::Value,
     file: Option<(&str, &[u8])>,
 ) -> Request<Body> {
+    save_to(
+        &format!("/v1/mobile/qolip/products/information?id={id}"),
+        token,
+        edit,
+        file,
+    )
+}
+
+fn save_to(
+    uri: &str,
+    token: &str,
+    edit: serde_json::Value,
+    file: Option<(&str, &[u8])>,
+) -> Request<Body> {
     let mut body =
         format!("--fixture\r\nContent-Disposition: form-data; name=\"edit\"\r\n\r\n{edit}\r\n")
             .into_bytes();
@@ -29,7 +43,7 @@ fn save(
     body.extend_from_slice(b"--fixture--\r\n");
     Request::builder()
         .method("PUT")
-        .uri(format!("/v1/mobile/qolip/products/information?id={id}"))
+        .uri(uri)
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .header(
             header::CONTENT_TYPE,
@@ -37,6 +51,170 @@ fn save(
         )
         .body(Body::from(body))
         .unwrap()
+}
+
+pub(super) async fn verify_archive_paddons(pool: &sqlx::PgPool) {
+    sqlx::raw_sql(
+        "INSERT INTO mini_qolip_archive_entries
+            (id, kind, code, warehouse, snapshot, archived_by_role, archived_by_ref,
+             archived_by_name, restored_at)
+         VALUES
+            ('paddon-info-first', 'paddon', 'QP-00999', 'Molds A', '{}',
+             'qolipchi', 'owner-a', 'Owner', now()),
+            ('paddon-info-second', 'paddon', 'QP-00999', 'Molds A', '{}',
+             'qolipchi', 'owner-a', 'Owner', NULL),
+            ('paddon-info-mold', 'qolip', 'MOLD-INFO-ONLY', 'Molds A', '{}',
+             'qolipchi', 'owner-a', 'Owner', NULL)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let (mut state, _files) = test_state();
+    state.qolip = QolipService::new(Arc::new(PostgresQolipStore::new(pool.clone())));
+    let token = session_for(&state, PrincipalRole::Qolipchi, "owner-a").await;
+    let hidden = session_for(&state, PrincipalRole::Qolipchi, "owner-b").await;
+    let app = build_router(state);
+    let path = "/v1/mobile/qolip/archive/paddons/information";
+    let first = format!("{path}?id=paddon-info-first");
+    let second = format!("{path}?id=paddon-info-second");
+    let mold = format!("{path}?id=paddon-info-mold");
+    let attachment = format!("{path}/attachment?id=paddon-info-first&revision=1");
+    let file = ("archive.pdf", b"%PDF-archive\0file" as &[u8]);
+    let saved = app
+        .clone()
+        .oneshot(save_to(
+            &first,
+            &token,
+            json!({"revision":0,"details":"Archived paddon notes"}),
+            Some(file),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(saved).await["information"]["attachment_name"],
+        file.0
+    );
+
+    for (uri, revision) in [(&first, 1), (&second, 0)] {
+        let response = app
+            .clone()
+            .oneshot(request("GET", uri, &token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            json_body(response).await["information"]["revision"],
+            revision
+        );
+    }
+    let response = app
+        .clone()
+        .oneshot(request("GET", &attachment, &token))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        file.1
+    );
+
+    for (uri, actor) in [(&first, &hidden), (&attachment, &hidden), (&mold, &token)] {
+        let response = app
+            .clone()
+            .oneshot(request("GET", uri, actor))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    for (actor, revision, status) in [
+        (&hidden, 1, StatusCode::NOT_FOUND),
+        (&token, 0, StatusCode::CONFLICT),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(save_to(
+                &first,
+                actor,
+                json!({"revision":revision,"details":"Rejected edit"}),
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+}
+
+pub(super) async fn verify_paddons(pool: &sqlx::PgPool) {
+    sqlx::query(
+        "INSERT INTO mini_qolip_paddons
+            (code, warehouse, locked_at, created_by_role, created_by_ref, created_by_name)
+         VALUES ('QP-00999', 'Molds A', now(), 'qolipchi', 'owner-a', 'Owner')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let (mut state, _files) = test_state();
+    state.qolip = QolipService::new(Arc::new(PostgresQolipStore::new(pool.clone())));
+    let token = session_for(&state, PrincipalRole::Qolipchi, "owner-a").await;
+    let hidden = session_for(&state, PrincipalRole::Qolipchi, "owner-b").await;
+    let app = build_router(state);
+    let uri = "/v1/mobile/qolip/paddons/information?id=qp-00999";
+    let attachment = "/v1/mobile/qolip/paddons/information/attachment?id=QP-00999&revision=1";
+    let file = ("instructions.pdf", b"%PDF-paddon\0file" as &[u8]);
+    let details = "Current paddon notes";
+    let response = app
+        .clone()
+        .oneshot(save_to(
+            uri,
+            &token,
+            json!({"revision":0,"details":details}),
+            Some(file),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = app
+        .clone()
+        .oneshot(request("GET", uri, &token))
+        .await
+        .unwrap();
+    assert_eq!(json_body(response).await["information"]["details"], details);
+    let response = app
+        .clone()
+        .oneshot(request("GET", attachment, &token))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        file.1
+    );
+    let response = app
+        .clone()
+        .oneshot(request("GET", attachment, &hidden))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let archive_uri = "/v1/mobile/qolip/archive/paddons/information?id=paddon-info-first";
+    let response = app
+        .clone()
+        .oneshot(request("GET", archive_uri, &token))
+        .await
+        .unwrap();
+    assert_eq!(
+        json_body(response).await["information"]["details"],
+        "Archived paddon notes"
+    );
+    sqlx::query("UPDATE mini_qolip_paddons SET deleted_at = now() WHERE code = 'QP-00999'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let response = app.oneshot(request("GET", uri, &token)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 async fn read(app: &Router, id: &str, token: &str) -> axum::response::Response {

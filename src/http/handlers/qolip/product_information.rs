@@ -8,8 +8,8 @@ use serde_json::json;
 
 use crate::core::auth::models::Principal;
 use crate::core::qolip::product_information::{
-    AttachmentEdit, MAX_ATTACHMENT_BYTES, MAX_DETAILS_CHARS, ProductAttachment, ProductInformation,
-    ProductInformationEdit,
+    AttachmentEdit, InformationTarget, MAX_ATTACHMENT_BYTES, MAX_DETAILS_CHARS,
+    PaddonInformationTarget, ProductAttachment, ProductInformation, ProductInformationEdit,
 };
 
 use super::catalog::catalog_product_code;
@@ -67,12 +67,7 @@ pub async fn product_information(
     Query(query): Query<InformationQuery>,
 ) -> Result<Response, InformationError> {
     let (_, code) = authorize_product(&state, &headers, &query.id).await?;
-    let information = state
-        .qolip
-        .product_information(&code)
-        .await
-        .map_err(qolip_error)?;
-    Ok(information_response(information))
+    read_information(&state, InformationTarget::Product(&code)).await
 }
 
 pub async fn save_product_information(
@@ -82,14 +77,13 @@ pub async fn save_product_information(
     multipart: Multipart,
 ) -> Result<Response, InformationError> {
     let (principal, code) = authorize_product(&state, &headers, &query.id).await?;
-    let edit = parse_edit(multipart).await?;
-    let information = state
-        .qolip
-        .save_product_information(&code, edit, &principal)
-        .await
-        .map_err(qolip_error)?
-        .ok_or_else(information_changed)?;
-    Ok(information_response(information))
+    write_information(
+        &state,
+        InformationTarget::Product(&code),
+        &principal,
+        multipart,
+    )
+    .await
 }
 
 pub async fn product_attachment(
@@ -98,9 +92,134 @@ pub async fn product_attachment(
     Query(query): Query<AttachmentQuery>,
 ) -> Result<Response, InformationError> {
     let (_, code) = authorize_product(&state, &headers, &query.id).await?;
+    download_attachment(&state, InformationTarget::Product(&code), query.revision).await
+}
+
+async fn authorize_paddon(
+    state: &AppState,
+    headers: &HeaderMap,
+    target: PaddonInformationTarget<'_>,
+) -> Result<Principal, InformationError> {
+    let principal = authenticated_principal(state, headers).await?;
+    ensure_qolip_access(state, &principal).await?;
+    let admin = state
+        .admin
+        .principal_has_admin_workspace_access(&principal)
+        .await;
+    state
+        .qolip
+        .ensure_paddon_information_access(target, &principal, admin)
+        .await
+        .map_err(super::paddons::storage_error)?;
+    Ok(principal)
+}
+
+pub async fn paddon_information(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<InformationQuery>,
+) -> Result<Response, InformationError> {
+    let target = PaddonInformationTarget::Current(&query.id);
+    authorize_paddon(&state, &headers, target).await?;
+    read_information(&state, InformationTarget::Paddon(target)).await
+}
+
+pub async fn save_paddon_information(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<InformationQuery>,
+    multipart: Multipart,
+) -> Result<Response, InformationError> {
+    let target = PaddonInformationTarget::Current(&query.id);
+    let principal = authorize_paddon(&state, &headers, target).await?;
+    write_information(
+        &state,
+        InformationTarget::Paddon(target),
+        &principal,
+        multipart,
+    )
+    .await
+}
+
+pub async fn paddon_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AttachmentQuery>,
+) -> Result<Response, InformationError> {
+    let target = PaddonInformationTarget::Current(&query.id);
+    authorize_paddon(&state, &headers, target).await?;
+    download_attachment(&state, InformationTarget::Paddon(target), query.revision).await
+}
+
+pub async fn archive_paddon_information(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<InformationQuery>,
+) -> Result<Response, InformationError> {
+    let target = PaddonInformationTarget::ArchiveEntry(&query.id);
+    authorize_paddon(&state, &headers, target).await?;
+    read_information(&state, InformationTarget::Paddon(target)).await
+}
+
+pub async fn save_archive_paddon_information(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<InformationQuery>,
+    multipart: Multipart,
+) -> Result<Response, InformationError> {
+    let target = PaddonInformationTarget::ArchiveEntry(&query.id);
+    let principal = authorize_paddon(&state, &headers, target).await?;
+    write_information(
+        &state,
+        InformationTarget::Paddon(target),
+        &principal,
+        multipart,
+    )
+    .await
+}
+
+pub async fn archive_paddon_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AttachmentQuery>,
+) -> Result<Response, InformationError> {
+    let target = PaddonInformationTarget::ArchiveEntry(&query.id);
+    authorize_paddon(&state, &headers, target).await?;
+    download_attachment(&state, InformationTarget::Paddon(target), query.revision).await
+}
+
+async fn read_information(
+    state: &AppState,
+    target: InformationTarget<'_>,
+) -> Result<Response, InformationError> {
+    let information = state.qolip.information(target).await.map_err(qolip_error)?;
+    Ok(information_response(information))
+}
+
+async fn write_information(
+    state: &AppState,
+    target: InformationTarget<'_>,
+    principal: &Principal,
+    multipart: Multipart,
+) -> Result<Response, InformationError> {
+    let edit = parse_edit(multipart).await?;
+    let information = state
+        .qolip
+        .save_information(target, edit, principal)
+        .await
+        .map_err(qolip_error)?
+        .ok_or_else(information_changed)?;
+    Ok(information_response(information))
+}
+
+async fn download_attachment(
+    state: &AppState,
+    target: InformationTarget<'_>,
+    revision: i64,
+) -> Result<Response, InformationError> {
     let file = state
         .qolip
-        .product_attachment(&code, query.revision)
+        .information_attachment(target, revision)
         .await
         .map_err(qolip_error)?
         .ok_or_else(information_changed)?;

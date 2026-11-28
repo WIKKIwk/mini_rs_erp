@@ -25,7 +25,7 @@ pub async fn storage_revision(
     ))
 }
 
-fn storage_error(e: QolipStorageError) -> (StatusCode, Json<QolipErrorResponse>) {
+pub(super) fn storage_error(e: QolipStorageError) -> (StatusCode, Json<QolipErrorResponse>) {
     match e {
         QolipStorageError::Conflict(code) => conflict(code),
         QolipStorageError::Invalid(code) => bad_request(code),

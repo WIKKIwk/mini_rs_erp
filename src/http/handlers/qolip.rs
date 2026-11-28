@@ -38,7 +38,9 @@ pub use reworks::{reworks, send_reworks, return_reworks};
 pub use mileage::mileage;
 pub use catalog::{catalog_page, catalog_detail};
 pub use product_information::{
-    MAX_PRODUCT_INFORMATION_BODY, product_attachment, product_information, save_product_information,
+    MAX_PRODUCT_INFORMATION_BODY, archive_paddon_attachment, archive_paddon_information,
+    paddon_attachment, paddon_information, product_attachment, product_information,
+    save_archive_paddon_information, save_paddon_information, save_product_information,
 };
 
 use self::support::*;

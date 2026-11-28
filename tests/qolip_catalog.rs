@@ -262,7 +262,10 @@ async fn qolip_catalog_postgres_pages_match_visible_inventory_and_details_are_un
         include_str!("../migrations/postgres/0167_qolip_set_names.sql"),
         include_str!("../migrations/postgres/0173_qolip_paddons.sql"),
         include_str!("../migrations/postgres/0174_qolip_storage_guards.sql"),
+        include_str!("../migrations/postgres/0180_qolip_paddon_delete.sql"),
         include_str!("../migrations/postgres/0207_qolip_product_information.sql"),
+        include_str!("../migrations/postgres/0215_qolip_archive_paddon_information.sql"),
+        include_str!("../migrations/postgres/0216_qolip_paddon_information.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&pool).await.unwrap();
     }
@@ -386,6 +389,8 @@ async fn qolip_catalog_postgres_pages_match_visible_inventory_and_details_are_un
     assert_eq!(search.len(), 1);
     assert_eq!(search[0].code, "ITEM-401");
     product_information::verify(&pool).await;
+    product_information::verify_archive_paddons(&pool).await;
+    product_information::verify_paddons(&pool).await;
     sqlx::query("UPDATE mini_qolip_checkouts SET status = 'returned' WHERE id = 'locked'")
         .execute(&pool)
         .await

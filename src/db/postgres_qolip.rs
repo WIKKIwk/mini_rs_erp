@@ -3,7 +3,8 @@ use sqlx::PgPool;
 
 use crate::core::auth::models::Principal;
 use crate::core::qolip::product_information::{
-    ProductAttachment, ProductInformation, ProductInformationEdit, ProductInformationStatus,
+    InformationTarget, PaddonInformationTarget, ProductAttachment, ProductInformation, ProductInformationEdit,
+    ProductInformationStatus,
 };
 use crate::core::qolip::{
     QolipBlock, QolipCellQr, QolipCheckout, QolipError, QolipLocation, QolipLocationMove,
@@ -134,25 +135,33 @@ impl QolipStorePort for PostgresQolipStore {
         product_information::statuses(&self.pool, codes).await
     }
 
-    async fn product_information(&self, code: &str) -> Result<ProductInformation, QolipError> {
-        product_information::read(&self.pool, code).await
+    async fn information(&self, target: InformationTarget<'_>) -> Result<ProductInformation, QolipError> {
+        product_information::read(&self.pool, target).await
     }
 
-    async fn save_product_information(
+    async fn save_information(
         &self,
-        code: &str,
+        target: InformationTarget<'_>,
         edit: ProductInformationEdit,
         principal: &Principal,
     ) -> Result<Option<ProductInformation>, QolipError> {
-        product_information::save(&self.pool, code, edit, principal).await
+        product_information::save(&self.pool, target, edit, principal).await
     }
 
-    async fn product_attachment(
+    async fn information_attachment(
         &self,
-        code: &str,
+        target: InformationTarget<'_>,
         revision: i64,
     ) -> Result<Option<ProductAttachment>, QolipError> {
-        product_information::attachment(&self.pool, code, revision).await
+        product_information::attachment(&self.pool, target, revision).await
+    }
+
+    async fn ensure_paddon_information_access(
+        &self,
+        target: PaddonInformationTarget<'_>,
+        allowed: Option<&[String]>,
+    ) -> Result<(), crate::core::qolip::QolipStorageError> {
+        paddons::ensure_paddon_information_access(&self.pool, target, allowed).await
     }
 
     async fn next_set_id(&self) -> Result<String, QolipError> {

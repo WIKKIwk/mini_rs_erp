@@ -9,7 +9,7 @@ macro_rules! migration {
     };
 }
 
-const POSTGRES_MIGRATIONS: [(&str, &str); 214] = [
+const POSTGRES_MIGRATIONS: [(&str, &str); 216] = [
     migration!("0001_mini_erp_foundation"),
     migration!("0002_order_integrity"),
     migration!("0003_erp_data_integrity"),
@@ -224,6 +224,8 @@ const POSTGRES_MIGRATIONS: [(&str, &str); 214] = [
     migration!("0212_material_paddon_roll_attachments"),
     migration!("0213_waste_bin_generated_codes"),
     migration!("0214_preparation_formula_live"),
+    migration!("0215_qolip_archive_paddon_information"),
+    migration!("0216_qolip_paddon_information"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

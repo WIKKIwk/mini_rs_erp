@@ -91,26 +91,33 @@ pub trait QolipStorePort: Send + Sync {
     ) -> Result<std::collections::HashMap<String, super::product_information::ProductInformationStatus>, QolipError> {
         Ok(std::collections::HashMap::new())
     }
-    async fn product_information(
+    async fn information(
         &self,
-        _code: &str,
+        _target: super::product_information::InformationTarget<'_>,
     ) -> Result<super::product_information::ProductInformation, QolipError> {
         Err(QolipError::StoreFailed)
     }
-    async fn save_product_information(
+    async fn save_information(
         &self,
-        _code: &str,
+        _target: super::product_information::InformationTarget<'_>,
         _edit: super::product_information::ProductInformationEdit,
         _principal: &Principal,
     ) -> Result<Option<super::product_information::ProductInformation>, QolipError> {
         Err(QolipError::StoreFailed)
     }
-    async fn product_attachment(
+    async fn information_attachment(
         &self,
-        _code: &str,
+        _target: super::product_information::InformationTarget<'_>,
         _revision: i64,
     ) -> Result<Option<super::product_information::ProductAttachment>, QolipError> {
         Err(QolipError::StoreFailed)
+    }
+    async fn ensure_paddon_information_access(
+        &self,
+        _target: super::product_information::PaddonInformationTarget<'_>,
+        _allowed: Option<&[String]>,
+    ) -> Result<(), super::QolipStorageError> {
+        Err(super::QolipStorageError::Store)
     }
     async fn next_set_id(&self) -> Result<String, QolipError> {
         super::set_ids::next_memory_set_id()
