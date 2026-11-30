@@ -27,16 +27,17 @@ pub fn planned_material_kg(
         .ok_or("Homashyo katalogda topilmadi")?;
     let mut gsm = 0.0;
     for layer in layers {
-        let matches = if layer.material_id.trim().is_empty() {
-            normalize_key(&layer.material) == normalize_key(&material.name)
+        let planned_material_id = layer.planned_material_id();
+        let planned_material = layer.planned_material();
+        let matches = if planned_material_id.trim().is_empty() {
+            normalize_key(&planned_material) == normalize_key(&material.name)
                 && catalog
                     .iter()
-                    .filter(|m| normalize_key(&m.name) == normalize_key(&layer.material))
+                    .filter(|m| normalize_key(&m.name) == normalize_key(&planned_material))
                     .count()
                     == 1
         } else {
-            layer
-                .material_id
+            planned_material_id
                 .trim()
                 .eq_ignore_ascii_case(material.id.trim())
         };

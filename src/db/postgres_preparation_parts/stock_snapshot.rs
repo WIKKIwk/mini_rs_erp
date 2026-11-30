@@ -306,6 +306,9 @@ impl PostgresPreparationStore {
                        WHERE p.order_id = m.id AND (
                          lower(COALESCE(l->>'material_id','')) = ANY($2)
                          OR lower(COALESCE(l->>'material','')) = ANY($3)
+                         OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(l->'alternatives','[]'::jsonb)) alt
+                           WHERE lower(COALESCE(alt->>'material_id','')) = ANY($2)
+                             OR lower(COALESCE(alt->>'material','')) = ANY($3))
                          OR lower(COALESCE(p.first_layer_material,'')) = ANY($3)
                          OR lower(COALESCE(p.second_layer_material,'')) = ANY($3)
                          OR lower(COALESCE(p.third_layer_material,'')) = ANY($3)
@@ -322,6 +325,9 @@ impl PostgresPreparationStore {
                          AND (
                            lower(COALESCE(l->>'material_id','')) = ANY($2)
                            OR lower(COALESCE(l->>'material','')) = ANY($3)
+                           OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(l->'alternatives','[]'::jsonb)) alt
+                             WHERE lower(COALESCE(alt->>'material_id','')) = ANY($2)
+                               OR lower(COALESCE(alt->>'material','')) = ANY($3))
                            OR lower(COALESCE(t.payload_json->>'first_layer_material','')) = ANY($3)
                            OR lower(COALESCE(t.payload_json->>'second_layer_material','')) = ANY($3)
                            OR lower(COALESCE(t.payload_json->>'third_layer_material','')) = ANY($3)

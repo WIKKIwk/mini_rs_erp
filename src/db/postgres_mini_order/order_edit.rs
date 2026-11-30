@@ -495,5 +495,187 @@ pub(super) async fn save(
     Ok(saved)
 }
 
+pub(super) async fn apply_scanned_roll_plan(
+    pool: &PgPool,
+    order_id: &str,
+    apparatus: &str,
+    scanned_barcodes: &[String],
+    catalog: &[crate::core::calculate_materials::CalculateMaterial],
+    is_print_stage: bool,
+    actor: &QueueActionActor,
+) -> Result<bool, crate::core::mini_orders::MiniOrderError> {
+    let order_id = order_id.trim();
+    let apparatus = apparatus.trim();
+    if order_id.is_empty() || order_id.starts_with("template-") || scanned_barcodes.is_empty() {
+        return Ok(false);
+    }
+    let normalized_barcodes: Vec<String> = scanned_barcodes
+        .iter()
+        .map(|barcode| barcode.trim().to_ascii_lowercase())
+        .filter(|barcode| !barcode.is_empty())
+        .collect();
+    if normalized_barcodes.is_empty() {
+        return Ok(false);
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    super::super::postgres_production_map::lock_order_for_edit_tx(&mut tx, order_id)
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+
+    let has_stage_progress: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM mini_progress_batches
+            WHERE order_id = $1 AND lower(btrim(apparatus)) = lower($2)
+         )",
+    )
+    .bind(order_id)
+    .bind(apparatus)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    if has_stage_progress {
+        tx.commit()
+            .await
+            .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+        return Ok(false);
+    }
+
+    let Some((map_value, calculation_value, queue_position)) =
+        sqlx::query_as::<_, (serde_json::Value, Option<serde_json::Value>, String)>(
+            "SELECT m.map_json, o.calculation_json, m.updated_at::text
+             FROM mini_orders o
+             JOIN mini_production_maps m ON m.id = o.id
+             WHERE o.id = $1",
+        )
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?
+    else {
+        return Ok(false);
+    };
+    let Some(calculation_value) = calculation_value else {
+        return Ok(false);
+    };
+    let mut map: ProductionMapDefinition = serde_json::from_value(map_value)
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    let original_template: CalculateOrderTemplate = serde_json::from_value(calculation_value)
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    if !original_template
+        .effective_layers()
+        .iter()
+        .any(crate::core::formula::LayerInput::has_alternatives)
+    {
+        return Ok(false);
+    }
+
+    let scan_rows = sqlx::query_as::<_, (String, String, Option<f64>)>(
+        "SELECT COALESCE(NULLIF(btrim(s.item_code), ''), a.item_code, ''),
+                COALESCE(NULLIF(btrim(s.item_name), ''), a.payload_json->>'item_name', ''),
+                s.micron::double precision
+         FROM unnest($1::text[]) AS scanned(barcode)
+         LEFT JOIN mini_raw_material_stock s ON lower(btrim(s.barcode)) = scanned.barcode
+         LEFT JOIN mini_raw_material_assignments a
+           ON lower(btrim(a.barcode)) = scanned.barcode AND a.order_id = $2",
+    )
+    .bind(&normalized_barcodes)
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+
+    let scans: Vec<crate::core::formula::ScannedRollSpec> = scan_rows
+        .into_iter()
+        .map(|(item_code, item_name, micron)| crate::core::formula::ScannedRollSpec {
+            item_code,
+            item_name,
+            micron,
+        })
+        .filter(|scan| !scan.item_code.trim().is_empty() || !scan.item_name.trim().is_empty())
+        .collect();
+
+    let Some(updated_layers) = crate::core::formula::select_planned_layers_from_scans(
+        &original_template.effective_layers(),
+        &scans,
+        catalog,
+        is_print_stage,
+    ) else {
+        return Ok(false);
+    };
+
+    let mut updated_template = original_template.clone();
+    updated_template.layers = updated_layers;
+    let updated_template = crate::core::calculate_orders::hydrate_template_layers(updated_template);
+    let calc_response = crate::core::formula::calculate_with_material_catalog(
+        crate::core::formula::CalculateRequest {
+            products: updated_template.products.clone(),
+            kg: Some(map.order_kg.unwrap_or(updated_template.kg)),
+            frame_product_size_mm: Some(updated_template.frame_product_size_mm),
+            frame_count: Some(updated_template.frame_count),
+            edge_allowance_mm: Some(updated_template.edge_allowance_mm),
+            waste_percent: Some(updated_template.waste_percent),
+            roll_count: updated_template.roll_count,
+            layers: updated_template.effective_layers(),
+            ..crate::core::formula::CalculateRequest::default()
+        },
+        catalog,
+    )
+    .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    let Some(planned_length) = calc_response
+        .results
+        .first()
+        .map(|result| result.rounded_length)
+    else {
+        return Ok(false);
+    };
+    map.base_length = Some(planned_length);
+
+    super::super::postgres_production_map::save_edited_map_tx(&mut tx, &map)
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    let payload = serde_json::to_value(&updated_template)
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    let audit = serde_json::json!({
+        "source": "apparatus_material_scan",
+        "apparatus": apparatus,
+        "barcodes": scanned_barcodes,
+        "actor": actor,
+        "before": original_template,
+        "after": updated_template,
+    });
+    sqlx::query(
+        "UPDATE mini_orders
+         SET calculation_json = $2,
+             calculation_revision = calculation_revision + 1,
+             calculation_edit_log = calculation_edit_log || jsonb_build_array($3::jsonb || jsonb_build_object('at', now()))
+         WHERE id = $1",
+    )
+    .bind(&map.id)
+    .bind(payload)
+    .bind(audit)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    super::save_order_tx(&mut tx, &map, &updated_template).await?;
+    sqlx::query("UPDATE mini_production_maps SET updated_at = $2::text::timestamptz WHERE id = $1")
+        .bind(&map.id)
+        .bind(queue_position)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    tx.commit()
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests;

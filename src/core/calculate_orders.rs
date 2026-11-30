@@ -342,11 +342,9 @@ pub fn hydrate_template_layers(mut template: CalculateOrderTemplate) -> Calculat
     template.layers = template
         .effective_layers()
         .into_iter()
-        .map(|layer| LayerInput {
-            material_id: layer.material_id.trim().to_string(),
-            material: layer.material.trim().to_string(),
-            micron: layer.micron.trim().to_string(),
-            ..layer
+        .map(|mut layer| {
+            layer.normalize_alternatives();
+            layer
         })
         .filter(|layer| !layer.is_empty())
         .collect();

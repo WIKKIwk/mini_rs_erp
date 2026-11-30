@@ -1,4 +1,6 @@
-use super::{CalculateRequest, LayerInput, MicronOverride, parse_micron_parts, split_parts};
+use super::{
+    CalculateRequest, LayerAlternative, LayerInput, MicronOverride, parse_micron_parts, split_parts,
+};
 
 const MAX_MICRON_CALCULATIONS: usize = 64;
 
@@ -47,7 +49,7 @@ pub(super) fn request_variants(
 ) -> Result<Vec<(CalculateRequest, Vec<MicronOverride>)>, String> {
     let layers = request.effective_layers();
     validate_micron_options(&layers)?;
-    let has_micron_options = layers.iter().any(|layer| !layer.alternative_microns.is_empty());
+    let has_micron_options = layers.iter().any(LayerInput::has_alternatives);
     let mut initial = request.clone();
     initial.layers = layers.clone();
     let mut variants = vec![(initial, Vec::new())];
@@ -58,9 +60,14 @@ pub(super) fn request_variants(
         } else {
             vec![layer.material.clone()]
         };
-        let count = variants.len().saturating_mul(materials.len()).saturating_mul(options.len().max(1));
+        let count = variants
+            .len()
+            .saturating_mul(materials.len())
+            .saturating_mul(options.len().max(1));
         if has_micron_options && count > MAX_MICRON_CALCULATIONS {
-            return Err(format!("Hisob variantlari {MAX_MICRON_CALCULATIONS} tadan oshmasligi kerak"));
+            return Err(format!(
+                "Hisob variantlari {MAX_MICRON_CALCULATIONS} tadan oshmasligi kerak"
+            ));
         }
         let mut expanded = Vec::with_capacity(count);
         for (variant, overrides) in variants {
@@ -71,13 +78,23 @@ pub(super) fn request_variants(
                     expanded.push((next, overrides.clone()));
                     continue;
                 }
-                let primary = layer.micron.trim().parse::<u32>().ok();
-                for &micron in &options {
+                let primary = layer.primary_option();
+                for option in &options {
                     let mut next = variant.clone();
                     let mut next_overrides = overrides.clone();
-                    next.layers[index].micron = micron.to_string();
-                    if Some(micron) != primary {
-                        next_overrides.push(MicronOverride { layer_index: index, micron });
+                    next.layers[index].material_id = option.material_id.clone();
+                    next.layers[index].material = option.material.clone();
+                    next.layers[index].micron = option.micron.to_string();
+                    if primary
+                        .as_ref()
+                        .is_none_or(|base| !base.matches_spec(option))
+                    {
+                        next_overrides.push(MicronOverride {
+                            layer_index: index,
+                            material_id: option.material_id.clone(),
+                            material: option.material.clone(),
+                            micron: option.micron,
+                        });
                     }
                     expanded.push((next, next_overrides));
                 }
@@ -88,25 +105,47 @@ pub(super) fn request_variants(
     Ok(variants)
 }
 
-fn micron_options(layer: &LayerInput) -> Result<Vec<u32>, String> {
-    if layer.alternative_microns.is_empty() && layer.planned_micron.is_none() {
+fn micron_options(layer: &LayerInput) -> Result<Vec<LayerAlternative>, String> {
+    let effective_alternatives = layer.effective_alternatives();
+    let effective_planned = layer.effective_planned();
+    if effective_alternatives.is_empty() && effective_planned.is_none() {
         return Ok(Vec::new());
     }
-    if layer.alternative_microns.len() >= MAX_MICRON_CALCULATIONS {
-        return Err(format!("Hisob variantlari {MAX_MICRON_CALCULATIONS} tadan oshmasligi kerak"));
+    if effective_alternatives.len() >= MAX_MICRON_CALCULATIONS {
+        return Err(format!(
+            "Hisob variantlari {MAX_MICRON_CALCULATIONS} tadan oshmasligi kerak"
+        ));
     }
-    let primary = layer.micron.trim().parse::<u32>().ok().filter(|micron| *micron > 0)
+    if layer.material.trim().is_empty() {
+        return Err("Asosiy homashyo tanlanmagan".into());
+    }
+    let primary_micron = layer
+        .micron
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|micron| *micron > 0)
         .ok_or("Asosiy mikron musbat butun son bo‘lishi kerak")?;
+    let primary = LayerAlternative {
+        material_id: layer.material_id.trim().to_string(),
+        material: layer.material.trim().to_string(),
+        micron: primary_micron,
+    };
     let mut options = vec![primary];
-    for &micron in &layer.alternative_microns {
-        if micron == 0 || options.contains(&micron) {
-            return Err("Muqobil mikronlar musbat va takrorlanmas bo‘lishi kerak".into());
+    for alt in effective_alternatives {
+        if alt.material.trim().is_empty() {
+            return Err("Muqobil homashyo tanlanmagan".into());
         }
-        options.push(micron);
+        if alt.micron == 0 || options.iter().any(|existing| existing.matches_spec(&alt)) {
+            return Err("Muqobil variantlar musbat va takrorlanmas bo‘lishi kerak".into());
+        }
+        options.push(alt);
     }
-    if let Some(planned) = layer.planned_micron {
-        let position = options.iter().position(|&micron| micron == planned)
-            .ok_or("Reja uchun tanlangan mikron qavat variantlarida yo‘q")?;
+    if let Some(planned) = effective_planned {
+        let position = options
+            .iter()
+            .position(|option| option.matches_spec(&planned))
+            .ok_or("Reja uchun tanlangan variant qavat variantlarida yo‘q")?;
         options[..=position].rotate_right(1);
     }
     Ok(options)

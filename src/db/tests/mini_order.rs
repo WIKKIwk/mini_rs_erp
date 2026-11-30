@@ -132,7 +132,7 @@ async fn postgres_order_materials_read_saved_layers_in_one_query() {
                             {\"material\":\"PET\",\"micron\":\"20\"},
                             {\"material\":\"PET\",\"micron\":\"12\"},
                             {\"material_id\":\"pe-id\",\"material\":\"PE oq\",\"micron\":\"30\"}]'),
-            ('zakaz-9002', '[{\"material\":\"OPP\",\"micron\":\"25\"}]'),
+            ('zakaz-9002', '[{\"material\":\"OPP\",\"micron\":\"25\",\"alternatives\":[{\"material\":\"OPP\",\"micron\":18},{\"material\":\"PET\",\"micron\":12}]}]'),
             ('zakaz-9003', '[{\"material\":\"OPP\",\"micron\":\"25\"}]');")
         .execute(&pool).await.unwrap();
     let sink = PostgresMiniOrderSink::new(pool.clone());
@@ -142,7 +142,12 @@ async fn postgres_order_materials_read_saved_layers_in_one_query() {
     assert_eq!(materials[0].microns, vec![12.0, 20.0]);
     assert_eq!(materials[1].item.code, "OLD-PE");
     assert_eq!(materials[1].microns, vec![30.0]);
-    assert_eq!(sink.order_materials("zakaz-9002").await.unwrap()[0].item.code, "OPP");
+    let z2 = sink.order_materials("zakaz-9002").await.unwrap();
+    assert_eq!(z2.len(), 2);
+    assert_eq!(z2[0].item.code, "FILM-PET");
+    assert_eq!(z2[0].microns, vec![12.0]);
+    assert_eq!(z2[1].item.code, "OPP");
+    assert_eq!(z2[1].microns, vec![18.0, 25.0]);
     assert!(sink.order_materials("zakaz-missing").await.unwrap().is_empty());
     sqlx::raw_sql("CREATE TEMP TABLE mini_raw_material_assignments
             (barcode text, order_id text, item_code text);

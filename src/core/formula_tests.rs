@@ -1,6 +1,7 @@
 use crate::core::calculate_materials::default_calculate_materials;
 use crate::core::formula::{
-    CalculateRequest, LayerInput, calculate, calculate_with_material_catalog,
+    CalculateRequest, LayerAlternative, LayerInput, ScannedRollSpec, calculate,
+    calculate_with_material_catalog, planned_material_kg, select_planned_layers_from_scans,
 };
 
 #[test]
@@ -175,6 +176,125 @@ fn alternate_microns_produce_distinct_lengths_and_keep_the_selected_plan_first()
 
     request.layers[0].planned_micron = Some(30);
     assert!(calculate_with_material_catalog(request, &catalog).is_err());
+}
+
+#[test]
+fn cross_material_alternatives_use_each_material_density_and_support_plan_selection() {
+    let mut request = CalculateRequest {
+        kg: Some(100.0),
+        frame_product_size_mm: Some(985.0),
+        frame_count: Some(1.0),
+        layers: vec![LayerInput {
+            alternatives: vec![
+                LayerAlternative::with_material_id("builtin-opp", "OPP", 18),
+                LayerAlternative::with_material_id("builtin-pet", "PET", 12),
+            ],
+            ..LayerInput::with_material_id("builtin-opp", "OPP", "12")
+        }],
+        ..CalculateRequest::default()
+    };
+    let catalog = default_calculate_materials();
+    let result = calculate_with_material_catalog(request.clone(), &catalog).unwrap();
+    assert_eq!(result.results.len(), 3);
+    assert!(result.results[0].micron_overrides.is_empty());
+    assert_eq!(result.results[1].micron_overrides[0].material, "OPP");
+    assert_eq!(result.results[1].micron_overrides[0].micron, 18);
+    assert_eq!(result.results[2].micron_overrides[0].material_id, "builtin-pet");
+    assert_eq!(result.results[2].micron_overrides[0].material, "PET");
+    assert_eq!(result.results[2].micron_overrides[0].micron, 12);
+    // PET 12 µm has higher density than OPP 12 µm, so its total GSM is higher and length shorter.
+    assert!(result.results[2].total_gsm > result.results[0].total_gsm);
+    assert!(result.results[2].rounded_length < result.results[0].rounded_length);
+
+    // Selecting cross-material plan puts PET 12 first.
+    request.layers[0].planned_alternative = Some(LayerAlternative::with_material_id(
+        "builtin-pet",
+        "PET",
+        12,
+    ));
+    let planned_res = calculate_with_material_catalog(request.clone(), &catalog).unwrap();
+    assert_eq!(planned_res.results[0].micron_overrides[0].material, "PET");
+    assert_eq!(planned_res.results[0].micron_overrides[0].micron, 12);
+    assert_eq!(planned_res.results[0].rounded_length, result.results[2].rounded_length);
+
+    // planned_material_kg computes mass for the planned alternative material (PET), not OPP.
+    let pet_kg = planned_material_kg(&request.layers, "builtin-pet", 1000.0, 1000.0, &catalog).unwrap();
+    assert!(pet_kg > 15.0);
+    assert!(planned_material_kg(&request.layers, "builtin-opp", 1000.0, 1000.0, &catalog).is_err());
+
+    // Duplicate alternative (same material + same micron) is rejected.
+    request.layers[0]
+        .alternatives
+        .push(LayerAlternative::with_material_id("builtin-pet", "PET", 12));
+    assert!(calculate_with_material_catalog(request, &catalog).is_err());
+}
+
+#[test]
+fn scanned_roll_auto_selects_matching_layer_alternative() {
+    let catalog = default_calculate_materials();
+    let layers = vec![
+        LayerInput {
+            alternatives: vec![
+                LayerAlternative::with_material_id("builtin-opp", "OPP", 18),
+                LayerAlternative::with_material_id("builtin-pet", "PET", 12),
+            ],
+            ..LayerInput::with_material_id("builtin-opp", "OPP", "12")
+        },
+        LayerInput {
+            alternatives: vec![LayerAlternative::with_material_id("builtin-cpp", "CPP", 20)],
+            ..LayerInput::with_material_id("builtin-pe", "PE", "25")
+        },
+    ];
+
+    // Scanning PET 12 switches only layer 0 to PET 12.
+    let updated = select_planned_layers_from_scans(
+        &layers,
+        &[ScannedRollSpec {
+            item_code: "PET".into(),
+            item_name: "PET".into(),
+            micron: Some(12.0),
+        }],
+        &catalog,
+        true,
+    )
+    .expect("should update layer 0");
+    assert_eq!(
+        updated[0].effective_planned(),
+        Some(LayerAlternative::with_material_id("builtin-pet", "PET", 12))
+    );
+    assert_eq!(updated[1].effective_planned(), None);
+
+    // Scanning CPP without micron still resolves unambiguously because layer 1 has only one CPP option.
+    let updated_l2 = select_planned_layers_from_scans(
+        &updated,
+        &[ScannedRollSpec {
+            item_code: "CPP".into(),
+            item_name: "CPP".into(),
+            micron: None,
+        }],
+        &catalog,
+        false,
+    )
+    .expect("should update layer 1");
+    assert_eq!(
+        updated_l2[1].effective_planned(),
+        Some(LayerAlternative::with_material_id("builtin-cpp", "CPP", 20))
+    );
+
+    // Scanning OPP without micron is ambiguous (12 vs 18), so it safely does nothing.
+    assert!(
+        select_planned_layers_from_scans(
+            &layers,
+            &[ScannedRollSpec {
+                item_code: "OPP".into(),
+                item_name: "OPP".into(),
+                micron: None,
+            }],
+            &catalog,
+            true,
+        )
+        .is_none()
+    );
 }
 
 #[test]

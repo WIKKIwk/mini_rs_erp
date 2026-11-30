@@ -158,6 +158,18 @@ pub trait MiniOrderSink: Send + Sync {
         Err(super::order_edit::OrderEditError::Store)
     }
 
+    async fn apply_scanned_roll_plan(
+        &self,
+        _order_id: &str,
+        _apparatus: &str,
+        _scanned_barcodes: &[String],
+        _catalog: &[crate::core::calculate_materials::CalculateMaterial],
+        _is_print_stage: bool,
+        _actor: &crate::core::production_map::QueueActionActor,
+    ) -> Result<bool, MiniOrderError> {
+        Ok(false)
+    }
+
     fn enabled(&self) -> bool {
         false
     }

@@ -95,6 +95,14 @@ async fn execute_queue_action(
         .into_iter()
         .filter_map(|preparation| preparation.checkout)
         .collect::<Vec<_>>();
+    let scanned_barcodes_for_plan =
+        if matches!(action, queue_state::ApparatusQueueAction::Start)
+            && !prepared.material_scan_skipped()
+        {
+            materials.scan_barcodes.clone()
+        } else {
+            Vec::new()
+        };
     let mut raw_material_stock_transitions = Vec::new();
     if material_start_required {
         let material_stock_barcodes = materials.scan_barcodes;
@@ -239,6 +247,40 @@ async fn execute_queue_action(
         state
             .warehouse_events
             .notify_updated(&warehouse, "raw_material_stock");
+    }
+    if !scanned_barcodes_for_plan.is_empty() {
+        match state.calculate_materials.list().await {
+            Ok(catalog) => match state
+                .production_orders
+                .apply_scanned_roll_plan(
+                    &order_id,
+                    &input_apparatus,
+                    &scanned_barcodes_for_plan,
+                    &catalog,
+                    apparatus.is_pechat(),
+                    &queue_action_actor(principal),
+                )
+                .await
+            {
+                Ok(true) => state.production_maps.notify_live(),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        ?error,
+                        order_id = %order_id,
+                        apparatus = %input_apparatus,
+                        "scanned roll plan auto-selection failed"
+                    );
+                }
+            },
+            Err(error) => {
+                tracing::warn!(
+                    ?error,
+                    order_id = %order_id,
+                    "failed to load calculate materials for scanned roll plan"
+                );
+            }
+        }
     }
     let mut prints = dispatch_progress_label_prints(
         state.gscale.clone(),

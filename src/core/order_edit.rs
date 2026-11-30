@@ -34,12 +34,24 @@ impl OrderEditRestrictions {
         let mut locked = std::collections::BTreeSet::new();
         let mut unresolved_materials = false;
         for identities in assignments {
-            let matches: Vec<_> = layers.iter().enumerate().filter_map(|(index, layer)| {
-                identities.iter().any(|identity| {
-                    material_identity_matches(identity, &layer.material_id)
-                        || material_identity_matches(identity, &layer.material)
-                }).then_some(index)
-            }).collect();
+            let matches: Vec<_> = layers
+                .iter()
+                .enumerate()
+                .filter_map(|(index, layer)| {
+                    let alternatives = layer.effective_alternatives();
+                    identities
+                        .iter()
+                        .any(|identity| {
+                            material_identity_matches(identity, &layer.material_id)
+                                || material_identity_matches(identity, &layer.material)
+                                || alternatives.iter().any(|alt| {
+                                    material_identity_matches(identity, &alt.material_id)
+                                        || material_identity_matches(identity, &alt.material)
+                                })
+                        })
+                        .then_some(index)
+                })
+                .collect();
             if matches.is_empty() {
                 unresolved_materials = true;
                 locked.extend(0..layers.len());
@@ -56,7 +68,7 @@ impl OrderEditRestrictions {
     }
 }
 
-fn material_identity_matches(identity: &str, material: &str) -> bool {
+pub(crate) fn material_identity_matches(identity: &str, material: &str) -> bool {
     let normalize = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let identity = normalize(identity);
     let material = normalize(material);
@@ -103,7 +115,7 @@ pub(crate) fn validate_material_edit(
             before.material_id == after.material_id
                 && before.material == after.material
                 && before.micron == after.micron
-                && before.alternative_microns == after.alternative_microns
+                && before.effective_alternatives() == after.effective_alternatives()
         });
         if !same_material_spec {
             return Err(OrderEditError::Invalid(format!(

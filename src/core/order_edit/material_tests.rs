@@ -104,6 +104,36 @@ fn linked_layer_allows_plan_selection_within_its_approved_microns() {
 }
 
 #[test]
+fn linked_alternative_material_locks_only_its_layer_and_allows_plan_switch() {
+    let mut source = source(&["OPP", "PE"], &[&["PET 1000/12"]]);
+    source.template.layers[0].alternatives = vec![
+        crate::core::formula::LayerAlternative::new("PET", 12),
+    ];
+    source.restrictions = OrderEditRestrictions::for_materials(
+        &source.template,
+        &[vec!["PET 1000/12".into()]],
+    );
+    assert_eq!(source.restrictions.locked_layer_indices, vec![0]);
+    assert!(!source.restrictions.unresolved_materials);
+
+    // Switching planned_alternative to approved PET 12 is allowed even on locked layer.
+    let mut edited = source.template.clone();
+    edited.layers[0].planned_alternative =
+        Some(crate::core::formula::LayerAlternative::new("PET", 12));
+    assert!(validate_material_edit(&source, &edited).is_ok());
+
+    // Changing layer 1 (unlocked) is still allowed.
+    edited.layers[1].micron = "30".into();
+    assert!(validate_material_edit(&source, &edited).is_ok());
+
+    // Adding a new alternative to locked layer 0 is rejected.
+    edited.layers[0]
+        .alternatives
+        .push(crate::core::formula::LayerAlternative::new("CPP", 20));
+    assert!(validate_material_edit(&source, &edited).is_err());
+}
+
+#[test]
 fn order_edit_material_ids_and_legacy_layer_fields_are_protected() {
     let mut source = source(&["Custom film", "PE"], &[&["material-123"]]);
     source.template.layers[0].material_id = "material-123".into();

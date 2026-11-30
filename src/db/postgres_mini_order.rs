@@ -205,12 +205,27 @@ impl MiniOrderSink for PostgresMiniOrderSink {
         let rows = sqlx::query_as::<_, (String, String, String, f64, bool)>(
             "WITH layers AS (
                 SELECT product.order_id,
-                       COALESCE(NULLIF(btrim(material.payload_json->>'name'), ''),
-                                btrim(layer.value->>'material')) AS material_name,
-                       replace(layer.value->>'micron', ',', '.')::double precision AS micron
+                       COALESCE(
+                           NULLIF(btrim(material.payload_json->>'name'), ''),
+                           NULLIF(btrim(layer.value->'planned_alternative'->>'material'), ''),
+                           btrim(layer.value->>'material')
+                       ) AS material_name,
+                       replace(
+                           COALESCE(
+                               NULLIF(btrim(layer.value->'planned_alternative'->>'micron'), ''),
+                               NULLIF(btrim(layer.value->>'planned_micron'), ''),
+                               layer.value->>'micron'
+                           ),
+                           ',',
+                           '.'
+                       )::double precision AS micron
                 FROM mini_order_products product
                 CROSS JOIN LATERAL jsonb_array_elements(product.layers_json) layer(value)
-                LEFT JOIN mini_calculate_materials material ON material.id = layer.value->>'material_id'
+                LEFT JOIN mini_calculate_materials material
+                  ON material.id = COALESCE(
+                      NULLIF(btrim(layer.value->'planned_alternative'->>'material_id'), ''),
+                      layer.value->>'material_id'
+                  )
                 WHERE product.order_id = ANY($1)
              )
              SELECT DISTINCT layers.order_id, item.code, item.name, layers.micron,
@@ -244,27 +259,59 @@ impl MiniOrderSink for PostgresMiniOrderSink {
         // Read the order's own layers once; no reusable calculation lookup or
         // catalog pagination is needed to find its material types.
         let rows = sqlx::query_as::<_, (String, String, String, String, Vec<String>)>(
-            "WITH layers AS (
-                SELECT layer.value,
-                       COALESCE(NULLIF(btrim(material.payload_json->>'name'), ''),
-                                btrim(layer.value->>'material')) AS material_name
+            "WITH raw_options AS (
+                SELECT COALESCE(btrim(layer.value->>'material_id'), '') AS material_id,
+                       COALESCE(btrim(layer.value->>'material'), '') AS material,
+                       COALESCE(btrim(layer.value->>'micron'), '') AS micron
                 FROM mini_order_products product
                 CROSS JOIN LATERAL jsonb_array_elements(product.layers_json) layer(value)
-                LEFT JOIN mini_calculate_materials material
-                  ON material.id = layer.value->>'material_id'
                 WHERE product.order_id = $1
+                UNION ALL
+                SELECT COALESCE(btrim(layer.value->>'material_id'), '') AS material_id,
+                       COALESCE(btrim(layer.value->>'material'), '') AS material,
+                       btrim(alt_micron.value) AS micron
+                FROM mini_order_products product
+                CROSS JOIN LATERAL jsonb_array_elements(product.layers_json) layer(value)
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    COALESCE(layer.value->'alternative_microns', '[]'::jsonb)
+                ) alt_micron(value)
+                WHERE product.order_id = $1
+                UNION ALL
+                SELECT COALESCE(
+                           NULLIF(btrim(alt.value->>'material_id'), ''),
+                           CASE
+                               WHEN NULLIF(btrim(alt.value->>'material'), '') IS NULL
+                               THEN COALESCE(btrim(layer.value->>'material_id'), '')
+                               ELSE ''
+                           END
+                       ) AS material_id,
+                       COALESCE(
+                           NULLIF(btrim(alt.value->>'material'), ''),
+                           COALESCE(btrim(layer.value->>'material'), '')
+                       ) AS material,
+                       COALESCE(btrim(alt.value->>'micron'), '') AS micron
+                FROM mini_order_products product
+                CROSS JOIN LATERAL jsonb_array_elements(product.layers_json) layer(value)
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    COALESCE(layer.value->'alternatives', '[]'::jsonb)
+                ) alt(value)
+                WHERE product.order_id = $1
+             ), resolved_options AS (
+                SELECT COALESCE(NULLIF(btrim(material.payload_json->>'name'), ''),
+                                raw_options.material) AS material_name,
+                       raw_options.micron
+                FROM raw_options
+                LEFT JOIN mini_calculate_materials material
+                  ON raw_options.material_id <> ''
+                 AND material.id = raw_options.material_id
+                WHERE raw_options.micron <> ''
              )
              SELECT item.code, item.name, item.uom, item.item_group,
-                    array_agg(DISTINCT options.micron)
-             FROM layers
+                    array_agg(DISTINCT resolved_options.micron)
+             FROM resolved_options
              JOIN mini_items item
-               ON lower(btrim(item.code)) = lower(layers.material_name)
-               OR lower(btrim(item.name)) = lower(layers.material_name)
-             CROSS JOIN LATERAL (
-                SELECT COALESCE(btrim(layers.value->>'micron'), '') AS micron
-                UNION ALL
-                SELECT jsonb_array_elements_text(layers.value->'alternative_microns')
-             ) options
+               ON lower(btrim(item.code)) = lower(resolved_options.material_name)
+               OR lower(btrim(item.name)) = lower(resolved_options.material_name)
              GROUP BY item.code, item.name, item.uom, item.item_group
              ORDER BY lower(item.code), item.code",
         )
@@ -422,6 +469,27 @@ impl MiniOrderSink for PostgresMiniOrderSink {
     ) -> Result<crate::core::order_edit::OrderEditSource, crate::core::order_edit::OrderEditError>
     {
         order_edit::save(&self.pool, original, map, template, actor).await
+    }
+
+    async fn apply_scanned_roll_plan(
+        &self,
+        order_id: &str,
+        apparatus: &str,
+        scanned_barcodes: &[String],
+        catalog: &[crate::core::calculate_materials::CalculateMaterial],
+        is_print_stage: bool,
+        actor: &crate::core::production_map::QueueActionActor,
+    ) -> Result<bool, MiniOrderError> {
+        order_edit::apply_scanned_roll_plan(
+            &self.pool,
+            order_id,
+            apparatus,
+            scanned_barcodes,
+            catalog,
+            is_print_stage,
+            actor,
+        )
+        .await
     }
     fn enabled(&self) -> bool {
         true

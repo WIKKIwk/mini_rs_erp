@@ -380,10 +380,23 @@ impl PostgresPreparationStore {
                   jsonb_array_elements(COALESCE(p.layers_json, '[]'::jsonb)) l
              WHERE p.order_id = $1
              UNION
+             SELECT lower(COALESCE(alt->>'material_id','')),
+                    COALESCE(alt->>'material','')
+             FROM mini_order_products p,
+                  jsonb_array_elements(COALESCE(p.layers_json, '[]'::jsonb)) l,
+                  jsonb_array_elements(COALESCE(l->'alternatives', '[]'::jsonb)) alt
+             WHERE p.order_id = $1
+             UNION
              SELECT lower(COALESCE(l->>'material_id','')),
                     COALESCE(l->>'material','')
              FROM source_templates t,
                   jsonb_array_elements(COALESCE(t.payload_json->'layers', '[]'::jsonb)) l
+             UNION
+             SELECT lower(COALESCE(alt->>'material_id','')),
+                    COALESCE(alt->>'material','')
+             FROM source_templates t,
+                  jsonb_array_elements(COALESCE(t.payload_json->'layers', '[]'::jsonb)) l,
+                  jsonb_array_elements(COALESCE(l->'alternatives', '[]'::jsonb)) alt
              UNION
              SELECT '', COALESCE(p.first_layer_material,'') FROM mini_order_products p
              WHERE p.order_id = $1 AND btrim(COALESCE(p.first_layer_material,'')) <> ''
