@@ -91,6 +91,10 @@ async fn save_production_map_with_order(
     if previous.as_ref().is_some_and(|map| map.combo.is_some()) && input.map.combo.is_none() {
         return Err(conflict("combo_reference_required"));
     }
+    if previous.is_none() && is_sheet_order_map(&input.map) {
+        // Each new order gets its own decision from the Rezka master.
+        input.map.standard_print_side = None;
+    }
     if previous.is_none()
         && (is_sheet_order_map(&input.map) || fork_template)
         && let Some(template) = input.template.as_mut()
@@ -130,10 +134,6 @@ async fn save_production_map_with_order(
             .template
             .as_ref()
             .ok_or_else(|| bad_request("Order ochish uchun Calculate hisob-kitobi kerak"))?;
-        if input.map.standard_print_side.is_none() {
-            input.map.standard_print_side = Some(state.production_orders.print_side_preference(template)
-                .await.map_err(|_| server_error("print side preference lookup failed"))?.unwrap_or(true));
-        }
         let _guard = state.production_maps.queue_action_guard().await;
         let saved = state
             .production_maps

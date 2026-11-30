@@ -4,7 +4,7 @@ macro_rules! memory_map_settings {
         #[cfg(any(test, feature = "verification"))]
         impl ProductionMapStorePort for MemoryProductionMapStore {
             async fn set_order_print_side(
-                &self, order_id: &str, assigned: &[String], standard: bool, previous: bool,
+                &self, order_id: &str, assigned: &[String], standard: bool, previous: Option<bool>,
             ) -> Result<(), ProductionMapError> {
                 let mut maps = self.maps.write().await;
                 let map = maps.get_mut(order_id).ok_or(ProductionMapError::MapNotFound)?;

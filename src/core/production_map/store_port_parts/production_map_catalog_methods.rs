@@ -7,7 +7,7 @@ macro_rules! production_map_catalog_methods {
                 _order_id: &str,
                 _assigned: &[String],
                 _standard: bool,
-                _previous: bool,
+                _previous: Option<bool>,
             ) -> StoreResult<()> {
                 Err(ProductionMapError::StoreFailed)
             }

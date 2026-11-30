@@ -86,9 +86,9 @@ async fn postgres_print_side_updates_closed_order_and_remembers_its_layout() {
     let sink = PostgresMiniOrderSink::new(pool.clone());
     assert_eq!(sink.print_side_preference(&template).await.unwrap(), Some(false));
     let store = PostgresProductionMapStore::new(pool.clone());
-    store.set_order_print_side(&map.id, &[cut.into()], true, true).await.unwrap();
+    store.set_order_print_side(&map.id, &[cut.into()], true, Some(true)).await.unwrap();
     assert_eq!(sink.print_side_preference(&template).await.unwrap(), Some(true));
-    store.set_order_print_side(&map.id, &[cut.into()], false, true).await.unwrap();
+    store.set_order_print_side(&map.id, &[cut.into()], false, Some(true)).await.unwrap();
     let (stored, lifecycle, defaulted): (serde_json::Value, String, bool) =
         sqlx::query_as(
             "SELECT map_json, lifecycle_status, standard_print_side_defaulted

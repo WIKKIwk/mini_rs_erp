@@ -3,7 +3,7 @@ macro_rules! postgres_map_catalog {
         #[async_trait]
         impl ProductionMapStorePort for PostgresProductionMapStore {
             async fn set_order_print_side(
-                &self, order_id: &str, assigned: &[String], standard: bool, previous: bool,
+                &self, order_id: &str, assigned: &[String], standard: bool, previous: Option<bool>,
             ) -> Result<(), ProductionMapError> {
                 let mut tx = self.pool.begin().await.map_err(|_| ProductionMapError::StoreFailed)?;
                 lock_order_for_edit_tx(&mut tx, order_id).await?;

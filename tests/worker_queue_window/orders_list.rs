@@ -144,7 +144,7 @@ async fn rezka_master_reads_the_shared_order_catalog_with_scoped_settings() {
         response(&f, &master, &format!("{REZKA_SETTINGS}?order_id=zakaz-000")).await;
     assert_eq!(status, StatusCode::OK, "{settings}");
     assert_eq!(settings["can_edit_work_options"], true);
-    assert_eq!(settings["standard_print_side"], true);
+    assert_eq!(settings.get("standard_print_side"), Some(&Value::Null));
     assert_eq!(settings["duplicate_rezka_labels"], false);
     assert_eq!(
         response(&f, &master, &format!("{REZKA_SETTINGS}?order_id=zakaz-press-order")).await.0,

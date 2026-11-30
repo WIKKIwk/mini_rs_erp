@@ -14,6 +14,7 @@ impl MiniOrderSink for OrderCreatorSink {
         order: &crate::core::mini_orders::NewProductionOrder,
     ) -> Result<Option<CalculateOrderTemplate>, crate::core::production_map::ProductionMapError>
     {
+        assert_eq!(order.map.standard_print_side, None);
         self.0.lock().await.push(order.created_by.clone());
         Ok(None)
     }
@@ -38,13 +39,14 @@ async fn order_creator_comes_from_the_authenticated_principal_for_all_creator_ro
         let sink = Arc::new(OrderCreatorSink::default());
         state.production_orders = sink.clone();
         let token = session_for(&state, role, "original-user").await;
-        let map: serde_json::Value = serde_json::from_str(&pechat_order_map_json(
+        let mut map: serde_json::Value = serde_json::from_str(&pechat_order_map_json(
             "zakaz-draft-creator",
             "Creator order",
             "7777",
             "apparatus:default:bosma_8",
         ))
         .unwrap();
+        map["standard_print_side"] = false.into();
         let body = serde_json::json!({
             "map": map,
             "created_by": {"role":"admin", "ref":"imposter", "display_name":"Imposter"},
@@ -66,6 +68,7 @@ async fn order_creator_comes_from_the_authenticated_principal_for_all_creator_ro
         let status = response.status();
         let body = json_body(response).await;
         assert_eq!(status, StatusCode::OK, "{code}: {body}");
+        assert!(body["saved"]["map"]["standard_print_side"].is_null());
         assert_eq!(
             *sink.0.lock().await,
             [crate::core::production_map::QueueActionActor {
@@ -204,7 +207,7 @@ async fn production_map_save_with_order_saves_map_and_template() {
     assert_eq!(fetched_value["map"]["id"], "zakaz-7777");
     assert_eq!(fetched_value["map"]["order_number"], "7777");
     assert_eq!(fetched_value["map"]["customer_name"], "555 kukuruz");
-    assert_eq!(fetched_value["map"]["standard_print_side"], false);
+    assert!(fetched_value["map"]["standard_print_side"].is_null());
 
     let sequence = build_router(state.clone())
         .oneshot(request(
@@ -256,7 +259,7 @@ async fn production_map_save_with_order_saves_map_and_template() {
     assert_eq!(legacy_save.status(), StatusCode::OK);
     let legacy_value = json_body(legacy_save).await;
     assert_eq!(legacy_value["map"]["duplicate_rezka_labels"], true);
-    assert_eq!(legacy_value["map"]["standard_print_side"], false);
+    assert!(legacy_value["map"]["standard_print_side"].is_null());
 
     let mut edited_template = fetched_template_value["map"].clone();
     edited_template["nodes"][0]["title"] = serde_json::json!("Template v2 start");
@@ -335,7 +338,7 @@ async fn production_map_auto_open_reuses_automatic_routing_and_saves_order() {
     assert_eq!(value["saved"]["map"]["id"], "zakaz-0001");
     assert_eq!(value["saved"]["map"]["order_number"], "0001");
     assert_eq!(value["saved"]["map"]["duplicate_rezka_labels"], true);
-    assert_eq!(value["saved"]["map"]["standard_print_side"], false);
+    assert!(value["saved"]["map"]["standard_print_side"].is_null());
     assert_eq!(value["template"]["order_number"], "0001");
     let template_map_id = value["template"]["source_map_id"].as_str().unwrap();
     assert!(template_map_id.starts_with("template-"));
@@ -359,7 +362,7 @@ async fn production_map_auto_open_reuses_automatic_routing_and_saves_order() {
     assert_eq!(next_response.status(), StatusCode::OK);
     let next = json_body(next_response).await;
     assert_eq!(next["saved"]["map"]["duplicate_rezka_labels"], false);
-    assert_eq!(next["saved"]["map"]["standard_print_side"], true);
+    assert!(next["saved"]["map"]["standard_print_side"].is_null());
     assert_ne!(next["saved"]["map"]["id"], value["saved"]["map"]["id"]);
     assert_eq!(state.production_maps.raw_map("zakaz-0001").await.unwrap().unwrap().duplicate_rezka_labels, Some(true));
 

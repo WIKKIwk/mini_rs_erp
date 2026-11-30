@@ -370,7 +370,7 @@ impl ProductionMapService {
     }
 
     pub(crate) async fn set_order_print_side(
-        &self, order_id: &str, assigned: &[String], standard: bool, previous: bool,
+        &self, order_id: &str, assigned: &[String], standard: bool, previous: Option<bool>,
     ) -> Result<(), ProductionMapError> {
         let _guard = self.queue_action_guard().await;
         self.store.set_order_print_side(order_id, assigned, standard, previous).await?;

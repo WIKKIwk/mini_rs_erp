@@ -47,7 +47,7 @@ pub struct ProductionMapDefinition {
     /// Sell final Rezka output including its bobina in the labelled net weight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_bobina_in_net: Option<bool>,
-    /// Customer's print side selection for this order. Omitted on legacy orders.
+    /// Rezka master's print side selection for this order, if decided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standard_print_side: Option<bool>,
     #[serde(default)]
@@ -58,7 +58,7 @@ pub struct ProductionMapDefinition {
 
 impl ProductionMapDefinition {
     pub(crate) fn validate_print_side_update(
-        &self, assigned: &[String], standard: bool, previous: bool,
+        &self, assigned: &[String], standard: bool, previous: Option<bool>,
     ) -> Result<(), super::super::ProductionMapError> {
         use super::super::{ProductionMapError, chain};
         if self.id.starts_with("training-") || self.id.starts_with("template-")
@@ -68,8 +68,8 @@ impl ProductionMapDefinition {
         {
             return Err(ProductionMapError::MapNotFound);
         }
-        let current = self.standard_print_side.unwrap_or(true);
-        if current != previous && current != standard {
+        let current = self.standard_print_side;
+        if current != previous && current != Some(standard) {
             return Err(ProductionMapError::PrintSideChanged);
         }
         Ok(())

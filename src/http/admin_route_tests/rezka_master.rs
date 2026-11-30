@@ -559,6 +559,24 @@ async fn rezka_master_updates_order_flags_and_paddon_sharing_within_cut_scope() 
         json_body(after_completion).await["error"],
         "rezka_order_settings_order_finished"
     );
+    let settings = router.clone().oneshot(request(
+        "GET", &format!("{SETTINGS}?order_id=zakaz-cut"), &token,
+    )).await.unwrap();
+    assert_eq!(settings.status(), StatusCode::OK);
+    assert_eq!(json_body(settings).await.get("standard_print_side"), Some(&serde_json::Value::Null));
+    let select_standard = r#"{"order_id":"zakaz-cut","standard_print_side":true,
+        "previous_standard_print_side":null}"#;
+    let side_update = router.clone().oneshot(request_with_body(
+        "PUT", "/v1/mobile/rezka-master/print-side", &token, select_standard,
+    )).await.unwrap();
+    assert_eq!(side_update.status(), StatusCode::OK);
+    assert_eq!(json_body(side_update).await["standard_print_side"], true);
+    let stale_body = select_standard.replace("\"standard_print_side\":true", "\"standard_print_side\":false");
+    let stale = router.clone().oneshot(request_with_body(
+        "PUT", "/v1/mobile/rezka-master/print-side", &token, &stale_body,
+    )).await.unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(stale).await["error"], "print_side_changed");
     let body = r#"{"order_id":"zakaz-cut","standard_print_side":false,
         "previous_standard_print_side":true}"#;
     let side_update = router.clone().oneshot(request_with_body(

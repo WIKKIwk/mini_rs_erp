@@ -70,7 +70,7 @@ pub async fn read_order_settings(
     let principal = authorize_master(&state, &headers).await?;
     let map = require_order_scope(&state, &principal, &query.order_id).await?;
     Ok(json_response(serde_json::json!({
-        "standard_print_side": map.standard_print_side.unwrap_or(true),
+        "standard_print_side": map.standard_print_side,
         "duplicate_rezka_labels": map.duplicate_rezka_labels.unwrap_or(false),
         "include_bobina_in_net": map.include_bobina_in_net.unwrap_or(false),
         "can_edit_work_options": work_options_editable(&state, &map.id).await?,
@@ -125,7 +125,7 @@ pub async fn order_settings(
 pub struct PrintSide {
     order_id: String,
     standard_print_side: bool,
-    previous_standard_print_side: bool,
+    previous_standard_print_side: Option<bool>,
 }
 
 pub async fn print_side(
