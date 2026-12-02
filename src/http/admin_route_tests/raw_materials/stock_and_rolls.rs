@@ -168,6 +168,14 @@ async fn queue_start_rejects_raw_material_stock_reserved_for_other_order() {
     let assigned_status = assigned.status();
     let assigned_body = json_body(assigned).await;
     assert_eq!(assigned_status, StatusCode::OK, "{assigned_body:?}");
+    let card = router.clone().oneshot(request(
+        "GET", "/v1/mobile/admin/raw-material-start-requirements?order_id=zakaz-raw-reserved&apparatus=apparatus:default:bosma_7&material_barcodes=30AA",
+        &worker_token,
+    )).await.unwrap();
+    assert_eq!(card.status(), StatusCode::OK);
+    let card = json_body(card).await;
+    assert_eq!(card["start_assignments"][0]["stock_status"], "available");
+    assert_eq!(card["scan_satisfied"], true);
     material_store
         .set_stock_status("30AA", "in_use", "zakaz-other")
         .await;

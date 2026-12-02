@@ -170,27 +170,19 @@ pub async fn production_map_queue_action(
         || state.production_maps.requires_material_reacquisition_for_action(
             &input.apparatus, &input.order_id, input.action,
         ).await.map_err(production_map_error)?;
-    let mut usable_material_barcodes = Vec::new();
-    if material_start_required {
-        let usable = super::raw_materials::raw_material_usable_barcodes(&state, &input.order_id, &input.apparatus).await?;
+    let (usable_material_barcodes, mut state_material_barcodes) = if material_start_required {
+        let (usable, staged) = super::raw_materials::start_material_barcodes(
+            &state, &input.order_id, &input.apparatus,
+        ).await?;
         for barcode in &input.materials.scan_barcodes {
             if !barcode.trim().is_empty() && !usable.iter().any(|candidate| candidate.eq_ignore_ascii_case(barcode.trim())) {
                 return Err(production_map_error(ProductionMapError::RawMaterialStockUnavailable));
             }
         }
-        usable_material_barcodes = usable;
-    }
-    let mut state_material_barcodes =
-        if material_start_required {
-            super::raw_materials::raw_material_state_barcodes_for_order_apparatus(
-                &state,
-                &input.order_id,
-                &input.apparatus,
-            )
-            .await?
-        } else {
-            Vec::new()
-        };
+        (usable, staged)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     state_material_barcodes.retain(|barcode| usable_material_barcodes.iter()
         .any(|usable| usable.eq_ignore_ascii_case(barcode)));
     let preflight = validate_queue_action_preflight(&input, &apparatus)?;

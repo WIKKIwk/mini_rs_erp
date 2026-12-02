@@ -116,9 +116,23 @@ impl ProductionMapService {
         usable_barcodes: Option<&[String]>,
     ) -> Result<RawMaterialStartRequirements, ProductionMapError> {
         let apparatus_id = parse_apparatus_id(apparatus)?;
-        let mut assignments = self
+        let assignments = self
             .raw_material_assignments_for_order_apparatus(order_id, &apparatus_id)
             .await?;
+        self.raw_material_start_requirements_for_assignments(
+            apparatus, assignments, state_material_barcodes, material_barcodes, usable_barcodes,
+        ).await
+    }
+
+    pub(crate) async fn raw_material_start_requirements_for_assignments(
+        &self,
+        apparatus: &str,
+        mut assignments: Vec<RawMaterialAssignment>,
+        state_material_barcodes: &[String],
+        material_barcodes: &str,
+        usable_barcodes: Option<&[String]>,
+    ) -> Result<RawMaterialStartRequirements, ProductionMapError> {
+        let apparatus_id = parse_apparatus_id(apparatus)?;
         let rule = self.material_rule_for_apparatus(&apparatus_id).await?;
         let has_commitment = rule.is_some() && !assignments.is_empty();
         let committed_barcodes = assignments.iter().map(|assignment| normalize_barcode(&assignment.barcode)).collect::<BTreeSet<_>>().into_iter().collect();

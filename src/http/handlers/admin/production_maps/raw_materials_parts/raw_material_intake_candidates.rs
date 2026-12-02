@@ -389,7 +389,6 @@ async fn raw_material_assignment_response(
         .await
         .ok()
         .flatten();
-    let mut value = serde_json::to_value(&assignment).unwrap_or_else(|_| serde_json::json!({}));
     let mut execution_status = raw_material_execution_status(state, &assignment, stock.as_ref())
         .await.unwrap_or("unavailable");
     if execution_status == "compatible" {
@@ -399,20 +398,27 @@ async fn raw_material_assignment_response(
             Err(_) => "unavailable",
         };
     }
+    format_assignment_response(&assignment, stock.as_ref(), execution_status)
+}
+
+fn format_assignment_response(
+    assignment: &RawMaterialAssignment,
+    stock: Option<&RawMaterialStockEntry>,
+    execution_status: &str,
+) -> serde_json::Value {
+    let mut value = serde_json::to_value(assignment).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(object) = value.as_object_mut() {
         object.insert("execution_status".into(), serde_json::json!(execution_status));
-        object.insert("roll_width_mm".into(), serde_json::json!(stock.as_ref().and_then(|stock| stock.width_mm)));
+        object.insert("roll_width_mm".into(), serde_json::json!(stock.and_then(|stock| stock.width_mm)));
         let stock_status = stock
-            .as_ref()
             .map(|entry| entry.status.trim())
             .unwrap_or_default();
         let stock_qty = stock
-            .as_ref()
             .map(|entry| entry.qty)
             .filter(|qty| qty.is_finite() && *qty > 0.0)
             .unwrap_or(0.0);
         let (received_qty, consumed_qty, remaining_qty) =
-            raw_material_assignment_quantities(&assignment, stock.as_ref());
+            raw_material_assignment_quantities(assignment, stock);
         object.insert(
             "stock_status".to_string(),
             serde_json::Value::String(stock_status.to_string()),
@@ -421,7 +427,6 @@ async fn raw_material_assignment_response(
             "reserved_order_id".to_string(),
             serde_json::Value::String(
                 stock
-                    .as_ref()
                     .map(|entry| entry.reserved_order_id.clone())
                     .unwrap_or_default(),
             ),
@@ -430,7 +435,6 @@ async fn raw_material_assignment_response(
             "stock_warehouse".to_string(),
             serde_json::Value::String(
                 stock
-                    .as_ref()
                     .map(|entry| entry.warehouse.clone())
                     .unwrap_or_default(),
             ),
@@ -440,7 +444,6 @@ async fn raw_material_assignment_response(
             "stock_uom".to_string(),
             serde_json::Value::String(
                 stock
-                    .as_ref()
                     .map(|entry| entry.uom.clone())
                     .unwrap_or_default(),
             ),

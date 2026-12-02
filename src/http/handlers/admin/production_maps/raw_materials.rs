@@ -222,39 +222,39 @@ pub async fn raw_material_start_requirements(
     {
         return Ok(json_response(training_requirements));
     }
-    let staged_barcodes =
-        raw_material_state_barcodes_for_order_apparatus(&state, &query.order_id, &query.apparatus)
-            .await?;
-    let usable_barcodes = raw_material_usable_barcodes(&state, &query.order_id, &query.apparatus).await?;
-    let requirements = state
-        .production_maps
-        .raw_material_start_requirements_for_stock(
-            &query.apparatus,
-            &query.order_id,
-            &staged_barcodes,
-            &query.material_barcodes,
-            Some(&usable_barcodes),
-        )
-        .await
-        .map_err(production_map_error)?;
-    let eligible_barcodes = requirements
-        .eligible_barcodes
-        .iter()
-        .map(|barcode| barcode.trim().to_ascii_uppercase())
-        .collect::<BTreeSet<_>>();
-    let mut rows = state.production_maps.raw_material_assignments_for_order(&query.order_id)
+    let mut assignments = state.production_maps.raw_material_assignments_for_order(&query.order_id)
         .await.map_err(production_map_error)?;
-    sort_raw_material_assignments(&mut rows);
-    let mut assignments = Vec::with_capacity(rows.len());
+    assignments.retain(|row| row.order_id.trim() == query.order_id.trim());
+    sort_raw_material_assignments(&mut assignments);
+    let (current, other): (Vec<_>, Vec<_>) = assignments.iter().cloned().partition(|row|
+        apparatus_id_matches_text(&row.apparatus_id, &query.apparatus));
+    let scan = ScanMaterials::load(&state, &query.order_id, &current).await?;
+    let usable = scan.usable_barcodes(&state, &query.order_id, &query.apparatus).await?;
+    let requirements = state.production_maps.raw_material_start_requirements_for_assignments(
+        &query.apparatus, current, &scan.staged_barcodes, &query.material_barcodes, Some(&usable),
+    ).await.map_err(production_map_error)?;
+    let eligible: BTreeSet<_> = requirements.eligible_barcodes.iter()
+        .map(|barcode| barcode.trim().to_ascii_uppercase()).collect();
+    // Rows for other machines are display-only. Preserve their per-row best-effort
+    // behavior if a catalog or stock lookup for one of those machines fails.
+    let other_scan = if other.is_empty() { None } else {
+        ScanMaterials::load(&state, &query.order_id, &other).await.ok()
+    };
+    let mut responses = Vec::with_capacity(assignments.len());
     let mut start_assignments = Vec::new();
-    for row in rows {
-        let eligible = apparatus_id_matches_text(&row.apparatus_id, &query.apparatus)
-            && eligible_barcodes.contains(&row.barcode.trim().to_ascii_uppercase());
-        let response = raw_material_assignment_response(&state, row).await;
-        if eligible {
+    for assignment in assignments {
+        let current = apparatus_id_matches_text(&assignment.apparatus_id, &query.apparatus);
+        let response = if current {
+            scan.response(&assignment)
+        } else if let Some(other_scan) = &other_scan {
+            other_scan.response(&assignment)
+        } else {
+            raw_material_assignment_response(&state, assignment.clone()).await
+        };
+        if current && eligible.contains(&assignment.barcode.trim().to_ascii_uppercase()) {
             start_assignments.push(response.clone());
         }
-        assignments.push(response);
+        responses.push(response);
     }
     Ok(json_response(serde_json::json!({
         "policy": requirements.policy,
@@ -268,7 +268,7 @@ pub async fn raw_material_start_requirements(
         "matched_scan_count": requirements.matched_scan_count,
         "assignments_satisfied": requirements.assignments_satisfied,
         "scan_satisfied": requirements.scan_satisfied,
-        "assignments": assignments,
+        "assignments": responses,
         "start_assignments": start_assignments,
     })))
 }
@@ -294,39 +294,18 @@ pub(super) async fn raw_material_state_barcodes_for_order_apparatus(
         .collect())
 }
 
-pub(super) async fn raw_material_usable_barcodes(
-    state: &AppState,
-    order_id: &str,
-    apparatus: &str,
-) -> Result<Vec<String>, AdminError> {
-    let assignments = state
-        .production_maps
-        .raw_material_assignments_for_order(order_id)
-        .await
-        .map_err(production_map_error)?
-        .into_iter()
-        .filter(|assignment| {
-            assignment.order_id.trim() == order_id.trim()
-                && apparatus_id_matches_text(&assignment.apparatus_id, apparatus)
-        })
-        .collect::<Vec<_>>();
-    let mut usable = Vec::new();
-    let mut transferred = None;
-    for assignment in assignments {
-        let stock = state.gscale.raw_material_stock_by_barcode(&assignment.barcode)
-            .await.map_err(|_| server_error("raw material stock lookup failed"))?;
-        let status = raw_material_execution_status(state, &assignment, stock.as_ref()).await?;
-        if status == "in_use" && transferred.is_none() {
-            transferred = Some(state.production_maps.in_use_print_transfer_materials(order_id, apparatus)
-                .await.map_err(production_map_error)?);
-        }
-        if status == "compatible" || (status == "in_use" && transferred.as_ref().is_some_and(
-            |barcodes| barcodes.iter().any(|barcode| barcode.eq_ignore_ascii_case(&assignment.barcode)),
-        )) {
-            usable.push(assignment.barcode);
-        }
-    }
-    Ok(usable)
+include!("raw_materials_parts/scan_read.rs");
+
+pub(super) async fn start_material_barcodes(
+    state: &AppState, order_id: &str, apparatus: &str,
+) -> Result<(Vec<String>, Vec<String>), AdminError> {
+    let mut assignments = state.production_maps.raw_material_assignments_for_order(order_id)
+        .await.map_err(production_map_error)?;
+    assignments.retain(|row| row.order_id.trim() == order_id.trim()
+        && apparatus_id_matches_text(&row.apparatus_id, apparatus));
+    let scan = ScanMaterials::load(state, order_id, &assignments).await?;
+    let usable = scan.usable_barcodes(state, order_id, apparatus).await?;
+    Ok((usable, scan.staged_barcodes))
 }
 
 pub(super) async fn raw_material_execution_status(
@@ -334,19 +313,14 @@ pub(super) async fn raw_material_execution_status(
     assignment: &RawMaterialAssignment,
     stock: Option<&RawMaterialStockEntry>,
 ) -> Result<&'static str, AdminError> {
-    let Some(stock) = stock else { return Ok("unavailable"); };
-    if stock.reserved_order_id == assignment.order_id && stock.status == "in_use" {
-        return Ok("in_use");
-    }
-    if stock.status == "consumed" { return Ok("consumed"); }
-    if stock.status != "available" || !stock.reserved_order_id.is_empty() || stock.qty <= 0.0 {
-        return Ok("unavailable");
-    }
+    let stock = match stock_eligibility(assignment, stock) {
+        StockEligibility::Decided(status) => return Ok(status),
+        StockEligibility::CheckItem(stock) => stock,
+    };
     let (_, item) = resolve_raw_material_stock_item(state, &assignment.barcode).await?;
     let groups = state.admin.item_group_tree().await
         .map_err(|_| server_error("item group tree fetch failed"))?;
-    let group_path = item_group_path(&groups, &item.item_group);
-    if !group_path.iter().any(|group| group.eq_ignore_ascii_case("Rulon")) {
+    if !is_roll_item(&groups, &item) {
         return Ok("compatible");
     }
     let Some(allowance) = roll_width_allowance_mm(state, assignment.apparatus_id.as_str()).await? else {
@@ -355,6 +329,29 @@ pub(super) async fn raw_material_execution_status(
     let map = state.production_maps.raw_map(&assignment.order_id).await
         .map_err(production_map_error)?.ok_or_else(|| production_map_error(ProductionMapError::MapNotFound))?;
     Ok(roll_execution_status(map.width_mm, super::raw_material_details::roll_width_mm(stock, &item), allowance))
+}
+
+enum StockEligibility<'a> {
+    Decided(&'static str),
+    CheckItem(&'a RawMaterialStockEntry),
+}
+
+fn stock_eligibility<'a>(
+    assignment: &RawMaterialAssignment, stock: Option<&'a RawMaterialStockEntry>,
+) -> StockEligibility<'a> {
+    let Some(stock) = stock else { return StockEligibility::Decided("unavailable"); };
+    if stock.reserved_order_id == assignment.order_id && stock.status == "in_use" {
+        return StockEligibility::Decided("in_use");
+    }
+    if stock.status == "consumed" { return StockEligibility::Decided("consumed"); }
+    if stock.status != "available" || !stock.reserved_order_id.is_empty() || stock.qty <= 0.0 {
+        return StockEligibility::Decided("unavailable");
+    }
+    StockEligibility::CheckItem(stock)
+}
+
+fn is_roll_item(groups: &[crate::core::admin::models::AdminItemGroup], item: &SupplierItem) -> bool {
+    item_group_path(groups, &item.item_group).iter().any(|group| group.eq_ignore_ascii_case("Rulon"))
 }
 
 fn roll_execution_status(order_width: Option<f64>, roll_width: Option<f64>, allowance: f64) -> &'static str {
