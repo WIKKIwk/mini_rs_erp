@@ -65,20 +65,37 @@ async fn run(pool: &PgPool) -> Result<(), Box<dyn Error>> {
                 elapsed.push(micros);
             }
             if case == "change" && i < 2 {
-                let row: (f64, i32, String) = sqlx::query_as(
+                let row: (f64, i32, String, String) = sqlx::query_as(
                     "SELECT (m.map_json->>'base_length')::float8, o.calculation_revision::int,
-                         o.calculation_edit_log->-1->>'source'
+                         o.calculation_edit_log->-1->>'source',
+                         coalesce(o.calculation_json#>>'{layers,0,planned_alternative,material_id}',
+                                  o.calculation_json#>>'{layers,0,material_id}')
                      FROM mini_orders o JOIN mini_production_maps m ON m.id=o.id WHERE o.id=$1",
                 )
                 .bind(&order_id)
                 .fetch_one(pool)
                 .await?;
-                assert!(row.0 > 0. && row.1 > 0 && row.2 == "apparatus_material_scan");
+                let (length, material) = if barcode == "roll-pet" {
+                    (15_500.0, "builtin-pet")
+                } else {
+                    (16_000.0, "builtin-opp")
+                };
+                assert_eq!((row.0, row.1), (length, i as i32 + 1));
+                assert_eq!(
+                    (row.2.as_str(), row.3.as_str()),
+                    ("apparatus_material_scan", material)
+                );
                 println!("proof,{barcode},{},{},{}", row.0, row.1, row.2);
             }
         }
         elapsed.sort_unstable();
         let reads = catalog_reads(pool).await? - initial_reads;
+        let expected_reads = if matches!(case, "same" | "change") {
+            samples as i64
+        } else {
+            0
+        };
+        assert_eq!(reads, expected_reads, "catalog reads for {case}");
         println!(
             "result,{case},{samples},{reads},{},{}",
             elapsed[samples / 2 - 1],

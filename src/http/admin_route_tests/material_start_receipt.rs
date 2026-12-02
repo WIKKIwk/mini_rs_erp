@@ -598,3 +598,72 @@ async fn material_start_receipt_rechecks_deliverer_permission_after_selection() 
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn scanned_plan_store_error_preserves_committed_start() {
+    use crate::core::calculate_orders::CalculateOrderTemplate;
+    use crate::core::mini_orders::{MiniOrderError, MiniOrderSink};
+    use crate::core::production_map::{ProductionMapDefinition, QueueActionActor};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Default)]
+    struct FailingScanPlan(AtomicBool);
+
+    #[async_trait::async_trait]
+    impl MiniOrderSink for FailingScanPlan {
+        async fn save_order(
+            &self,
+            _: &ProductionMapDefinition,
+            _: &CalculateOrderTemplate,
+        ) -> Result<(), MiniOrderError> {
+            Ok(())
+        }
+
+        async fn apply_scanned_roll_plan(
+            &self,
+            order: &str,
+            apparatus: &str,
+            barcodes: &[String],
+            _: bool,
+            _: &QueueActionActor,
+        ) -> Result<bool, MiniOrderError> {
+            assert_eq!((order, apparatus), (ORDER, APPARATUS));
+            assert_eq!(barcodes, ["30AA"]);
+            self.0.store(true, Ordering::Relaxed);
+            Err(MiniOrderError::StoreFailed)
+        }
+    }
+
+    let (mut state, worker, _) = fixture().await;
+    let sink = Arc::new(FailingScanPlan::default());
+    state.production_orders = sink.clone();
+    let router = build_router(state);
+    let receipt = router
+        .clone()
+        .oneshot(request_with_body(
+            "POST",
+            ENDPOINT,
+            &worker,
+            &receipt_body("allowed-mover"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.status(), StatusCode::OK);
+
+    let start = router
+        .oneshot(request_with_body(
+            "POST",
+            "/v1/mobile/admin/production-maps/queue-action",
+            &worker,
+            &serde_json::json!({"order_id":ORDER,"apparatus":APPARATUS,"action":"start",
+            "material_barcodes":["30AA"]})
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let status = start.status();
+    let body = json_body(start).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["states"][ORDER], "in_progress");
+    assert!(sink.0.load(Ordering::Relaxed));
+}
