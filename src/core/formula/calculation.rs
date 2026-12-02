@@ -133,10 +133,9 @@ fn calculate_single(
     if !(0.0..100.0).contains(&waste_percent) {
         return Err("Atxod foiz noto'g'ri".to_string());
     }
-    let base_length = kg * 1_000_000.0 / (width_mm * total_gsm);
-    let production_length = base_length / (1.0 - waste_percent / 100.0);
+    let (base_length, production_length, rounded_length) =
+        production_lengths(kg, width_mm, total_gsm, waste_percent);
     let waste_length = production_length - base_length;
-    let rounded_length = round_up(production_length, 500.0);
 
     Ok(CalcResult {
         micron_overrides: Vec::new(),
@@ -151,6 +150,17 @@ fn calculate_single(
         waste_length,
         rounded_length,
     })
+}
+
+pub(super) fn production_lengths(
+    kg: f64,
+    width_mm: f64,
+    gsm: f64,
+    waste_percent: f64,
+) -> (f64, f64, f64) {
+    let net = kg * 1_000_000.0 / (width_mm * gsm);
+    let production = net / (1.0 - waste_percent / 100.0);
+    (net, production, round_up(production, 500.0))
 }
 
 fn parse_micron(value: &str) -> Result<u32, String> {

@@ -5,6 +5,7 @@ use crate::core::quantity::deserialize_optional_integer_count;
 mod calculation;
 mod materials;
 mod request_layers;
+pub(crate) mod runtime_mix;
 mod scan_plan;
 
 pub use self::calculation::{calculate, calculate_with_material_catalog, derive_width_mm};
