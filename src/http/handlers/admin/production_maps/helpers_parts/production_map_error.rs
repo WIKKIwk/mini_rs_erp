@@ -1,5 +1,6 @@
 pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMapError) -> AdminError {
     match error {
+        ProductionMapError::LayerRollCounterOpen => conflict("layer_roll_counter_open"),
         ProductionMapError::ReactivationDenied(reason) => {
             conflict(format!("reactivation_{reason}"))
         }

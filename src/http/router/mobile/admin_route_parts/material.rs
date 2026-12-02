@@ -1,5 +1,6 @@
 fn material_routes() -> Router<AppState> {
     Router::new()
+        .route("/v1/mobile/layer-roll-readings", any(admin::layer_roll_readings))
         .route("/v1/mobile/admin/raw-material-start-receipt", any(admin::raw_material_start_receipt))
         .route("/v1/mobile/material-link-requests", any(admin::material_link_requests))
         .route("/v1/mobile/worker-material-use", any(admin::worker_material_use))

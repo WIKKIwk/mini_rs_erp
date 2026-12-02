@@ -157,7 +157,13 @@ pub(super) async fn put_order_run_session_tx(
     .bind(&session.payload_json)
     .execute(&mut **tx)
     .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
+    .map_err(|error| {
+        if error.as_database_error().and_then(|e| e.constraint()) == Some("mini_layer_roll_counter_open") {
+            ProductionMapError::LayerRollCounterOpen
+        } else {
+            ProductionMapError::StoreFailed
+        }
+    })?;
     Ok(())
 }
 

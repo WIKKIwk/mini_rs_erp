@@ -70,7 +70,7 @@ pub use production_maps::{
     raw_material_intake, raw_material_intake_candidates, raw_material_rules,
     raw_material_start_receipt, raw_material_start_requirements, raw_material_stock,
     raw_material_stock_reprint_confirm, raw_material_stock_reprint_prepare, werka_paddon_preview,
-    werka_paddon_receive, werka_qr_preview, werka_wip_receive, worker_material_use,
+    layer_roll_readings, werka_paddon_receive, werka_qr_preview, werka_wip_receive, worker_material_use,
 };
 pub use supplier_mutations::{
     supplier_code_regenerate, supplier_item_add, supplier_item_remove, supplier_items,

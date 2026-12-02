@@ -97,6 +97,7 @@ mod transaction_locks;
 mod warehouse_wip;
 pub mod material_link_requests;
 pub(crate) mod worker_material_use;
+pub(crate) mod layer_roll_readings;
 
 pub(crate) async fn save_edited_map_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

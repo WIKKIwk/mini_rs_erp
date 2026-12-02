@@ -84,6 +84,7 @@ mod legacy_ws;
 mod inventory_movements;
 mod item_groups;
 mod material_start_receipt;
+mod layer_roll_readings;
 mod multi_product_orders;
 mod opening_wip;
 mod order_alerts;

@@ -53,7 +53,7 @@ pub(super) async fn can_finish_scanned_session_tx(
         else { return Ok(false); };
     let Some(control)=checkpoint.control.as_ref() else { return Ok(false); };
     if control.worker_ref!=session.worker_ref || control.session_id!=session.session_id { return Ok(false); }
-    let outputs: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_progress_batches WHERE session_id=$1)")
+    let outputs: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_progress_batches WHERE session_id=$1) OR EXISTS(SELECT 1 FROM mini_layer_roll_readings WHERE session_id=$1 AND revision>1)")
         .bind(&session.session_id).fetch_one(&mut **tx).await.map_err(failed)?;
     let map: Value=sqlx::query_scalar("SELECT map_json FROM mini_production_maps WHERE id=$1")
         .bind(&session.order_id).fetch_one(&mut **tx).await.map_err(failed)?;
@@ -172,6 +172,7 @@ pub(super) async fn execute(
         .and_then(|(_, policy)| crate::core::production_map::ApparatusQueuePolicy::parse(&policy))
         .ok_or(ProductionMapError::QueueActionNotAllowed)?;
     let changed: bool = sqlx::query_scalar("SELECT
+        EXISTS(SELECT 1 FROM mini_layer_roll_readings WHERE session_id=$1 AND revision>1) OR
         EXISTS(SELECT 1 FROM mini_order_progress_events WHERE session_id=$1 AND (event_id<>$2 OR action<>'start' OR produced_qty<>0)) OR
         EXISTS(SELECT 1 FROM mini_progress_batches WHERE session_id=$1)")
         .bind(session_id).bind(&checkpoint.progress_event).fetch_one(&mut *tx).await.map_err(failed)?;
