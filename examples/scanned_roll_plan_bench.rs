@@ -1,14 +1,8 @@
 //! Measures the PostgreSQL work after a successful barcode Start.
 //! SCAN_PLAN_BENCH_URL must identify a disposable, migrated roll_bench* database.
 use mini_rs_erp::{
-    core::{
-        calculate_materials::CalculateMaterialStorePort, mini_orders::MiniOrderSink,
-        production_map::QueueActionActor,
-    },
-    db::{
-        postgres, postgres_calculate_material::PostgresCalculateMaterialStore,
-        postgres_mini_order::PostgresMiniOrderSink,
-    },
+    core::{mini_orders::MiniOrderSink, production_map::QueueActionActor},
+    db::{postgres, postgres_mini_order::PostgresMiniOrderSink},
 };
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{env, error::Error, time::Instant};
@@ -38,8 +32,7 @@ async fn catalog_reads(pool: &PgPool) -> Result<i64, sqlx::Error> {
     .await
 }
 
-async fn run(url: &str, pool: &PgPool) -> Result<(), Box<dyn Error>> {
-    let materials = PostgresCalculateMaterialStore::new(PgPool::connect(url).await?);
+async fn run(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     let orders = PostgresMiniOrderSink::new(pool.clone());
     let actor = QueueActionActor {
         role: "aparatchi".into(),
@@ -63,9 +56,8 @@ async fn run(url: &str, pool: &PgPool) -> Result<(), Box<dyn Error>> {
             };
             let barcodes = [barcode.to_string()];
             let start = Instant::now();
-            let catalog = materials.list().await?;
             let changed = orders
-                .apply_scanned_roll_plan(&order_id, MACHINE, &barcodes, &catalog, true, &actor)
+                .apply_scanned_roll_plan(&order_id, MACHINE, &barcodes, true, &actor)
                 .await?;
             let micros = start.elapsed().as_micros();
             assert_eq!(changed, case == "change", "{case} at iteration {i}");
@@ -112,7 +104,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     match env::args().nth(1).as_deref() {
         Some("prepare") => prepare(&pool).await,
-        Some("run") => run(&url, &pool).await,
+        Some("run") => run(&pool).await,
         _ => Err("use prepare or run".into()),
     }
 }

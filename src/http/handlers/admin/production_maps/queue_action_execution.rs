@@ -249,35 +249,25 @@ async fn execute_queue_action(
             .notify_updated(&warehouse, "raw_material_stock");
     }
     if !scanned_barcodes_for_plan.is_empty() {
-        match state.calculate_materials.list().await {
-            Ok(catalog) => match state
-                .production_orders
-                .apply_scanned_roll_plan(
-                    &order_id,
-                    &input_apparatus,
-                    &scanned_barcodes_for_plan,
-                    &catalog,
-                    apparatus.is_pechat(),
-                    &queue_action_actor(principal),
-                )
-                .await
-            {
-                Ok(true) => state.production_maps.notify_live(),
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        ?error,
-                        order_id = %order_id,
-                        apparatus = %input_apparatus,
-                        "scanned roll plan auto-selection failed"
-                    );
-                }
-            },
+        match state
+            .production_orders
+            .apply_scanned_roll_plan(
+                &order_id,
+                &input_apparatus,
+                &scanned_barcodes_for_plan,
+                apparatus.is_pechat(),
+                &queue_action_actor(principal),
+            )
+            .await
+        {
+            Ok(true) => state.production_maps.notify_live(),
+            Ok(false) => {}
             Err(error) => {
                 tracing::warn!(
                     ?error,
                     order_id = %order_id,
-                    "failed to load calculate materials for scanned roll plan"
+                    apparatus = %input_apparatus,
+                    "scanned roll plan auto-selection failed"
                 );
             }
         }

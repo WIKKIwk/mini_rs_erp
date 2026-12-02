@@ -476,7 +476,6 @@ impl MiniOrderSink for PostgresMiniOrderSink {
         order_id: &str,
         apparatus: &str,
         scanned_barcodes: &[String],
-        catalog: &[crate::core::calculate_materials::CalculateMaterial],
         is_print_stage: bool,
         actor: &crate::core::production_map::QueueActionActor,
     ) -> Result<bool, MiniOrderError> {
@@ -485,7 +484,6 @@ impl MiniOrderSink for PostgresMiniOrderSink {
             order_id,
             apparatus,
             scanned_barcodes,
-            catalog,
             is_print_stage,
             actor,
         )

@@ -17,7 +17,7 @@ impl PostgresCalculateMaterialStore {
         Self { pool }
     }
 
-    async fn list_on(
+    pub(super) async fn list_on(
         conn: &mut PgConnection,
     ) -> Result<Vec<CalculateMaterial>, CalculateMaterialError> {
         let rows = sqlx::query(

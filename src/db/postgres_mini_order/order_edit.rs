@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::core::calculate_orders::CalculateOrderTemplate;
+use crate::db::postgres_calculate_material::PostgresCalculateMaterialStore;
 use crate::core::order_edit::{
     OrderEditError as Error, OrderEditRestrictions, OrderEditSource, check_queue_position,
     validate_material_edit,
@@ -500,7 +501,6 @@ pub(super) async fn apply_scanned_roll_plan(
     order_id: &str,
     apparatus: &str,
     scanned_barcodes: &[String],
-    catalog: &[crate::core::calculate_materials::CalculateMaterial],
     is_print_stage: bool,
     actor: &QueueActionActor,
 ) -> Result<bool, crate::core::mini_orders::MiniOrderError> {
@@ -569,8 +569,8 @@ pub(super) async fn apply_scanned_roll_plan(
         .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
     let original_template: CalculateOrderTemplate = serde_json::from_value(calculation_value)
         .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
-    if !original_template
-        .effective_layers()
+    let layers = original_template.effective_layers();
+    if !layers
         .iter()
         .any(crate::core::formula::LayerInput::has_alternatives)
     {
@@ -602,10 +602,16 @@ pub(super) async fn apply_scanned_roll_plan(
         .filter(|scan| !scan.item_code.trim().is_empty() || !scan.item_name.trim().is_empty())
         .collect();
 
+    if scans.is_empty() {
+        return Ok(false);
+    }
+    let catalog = PostgresCalculateMaterialStore::list_on(&mut tx)
+        .await
+        .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
     let Some(updated_layers) = crate::core::formula::select_planned_layers_from_scans(
-        &original_template.effective_layers(),
+        &layers,
         &scans,
-        catalog,
+        &catalog,
         is_print_stage,
     ) else {
         return Ok(false);
@@ -626,7 +632,7 @@ pub(super) async fn apply_scanned_roll_plan(
             layers: updated_template.effective_layers(),
             ..crate::core::formula::CalculateRequest::default()
         },
-        catalog,
+        &catalog,
     )
     .map_err(|_| crate::core::mini_orders::MiniOrderError::StoreFailed)?;
     let Some(planned_length) = calc_response

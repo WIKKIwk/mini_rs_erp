@@ -163,7 +163,6 @@ pub trait MiniOrderSink: Send + Sync {
         _order_id: &str,
         _apparatus: &str,
         _scanned_barcodes: &[String],
-        _catalog: &[crate::core::calculate_materials::CalculateMaterial],
         _is_print_stage: bool,
         _actor: &crate::core::production_map::QueueActionActor,
     ) -> Result<bool, MiniOrderError> {
