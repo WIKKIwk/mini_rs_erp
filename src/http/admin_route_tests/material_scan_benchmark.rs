@@ -103,7 +103,18 @@ async fn calls(pool: &PgPool) -> i64 {
 
 async fn exercise(pool: &PgPool, count: usize, sample: usize) {
     let state = routed_state(pool);
-    let token = session(&state, PrincipalRole::Admin).await;
+    state
+        .admin
+        .upsert_role_assignment(crate::core::authz::RoleAssignmentUpsert {
+            principal_role: PrincipalRole::Aparatchi,
+            principal_ref: "bench-worker".into(),
+            role_id: "aparatchi".into(),
+            assigned_apparatus: vec![MACHINE.into()],
+            assigned_item_groups: vec![],
+        })
+        .await
+        .unwrap();
+    let token = session_for(&state, PrincipalRole::Aparatchi, "bench-worker").await;
     let router = build_router(state);
     let codes: Vec<_> = (1..=count).map(|n| format!("ROLL-{n}")).collect();
     let uri = format!(
@@ -182,6 +193,14 @@ async fn benchmark_material_scan_and_start() {
         })
         .await;
         pool.close().await;
+        // CREATE DATABASE TEMPLATE needs exclusive access to this private seed.
+        sqlx::query(
+            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname=$1",
+        )
+        .bind(&template)
+        .execute(&admin)
+        .await
+        .unwrap();
         let mut outcome = seed;
         for sample in 0..samples {
             if outcome.is_err() {
