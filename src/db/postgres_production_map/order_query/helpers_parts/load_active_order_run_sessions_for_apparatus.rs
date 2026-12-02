@@ -146,7 +146,7 @@ pub(super) async fn load_progress_batches_for_orders(
     if order_ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let rows = sqlx::query_as::<_, ProgressBatchRow>(
+    let query = sqlx::query_as::<_, ProgressBatchRow>(
         "SELECT batch.batch_id, batch.revision, batch.session_id,
                 COALESCE(EXTRACT(EPOCH FROM batch.production_started_at)::bigint, 0) AS started_at_unix,
                 EXTRACT(EPOCH FROM batch.production_completed_at)::bigint AS completed_at_unix,
@@ -178,10 +178,21 @@ pub(super) async fn load_progress_batches_for_orders(
          WHERE batch.order_id = ANY($1)
          ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC",
     )
-    .bind(&order_ids)
-    .fetch_all(pool)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
+    .bind(&order_ids);
+    let rows = if order_ids.len() == 1 {
+        query.fetch_all(pool).await.map_err(|_| ProductionMapError::StoreFailed)?
+    } else {
+        // The full WIP rows are wide. Keep this sort's budget on its own connection
+        // for just this read, and respect larger preconfigured budgets.
+        let mut tx = pool.begin_with("BEGIN READ ONLY").await
+            .map_err(|_| ProductionMapError::StoreFailed)?;
+        sqlx::query("SELECT set_config('work_mem', '16MB', true)
+                     WHERE pg_size_bytes(current_setting('work_mem')) < 16777216")
+            .execute(&mut *tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+        let rows = query.fetch_all(&mut *tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+        tx.commit().await.map_err(|_| ProductionMapError::StoreFailed)?;
+        rows
+    };
     let mut batches = BTreeMap::new();
     for row in rows {
         let batch = progress_batch_from_row(row)?;
