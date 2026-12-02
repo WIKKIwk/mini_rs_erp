@@ -115,29 +115,43 @@ async fn mixed(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     let store = PostgresMiniOrderSink::new(pool.clone());
     for (material, micron) in [("PET", 18), ("OPP", 12)] {
         for reverse in [false, true] {
-            sqlx::query("UPDATE mini_orders SET calculation_json=jsonb_set(calculation_json,'{layers}',jsonb_build_array(jsonb_build_object(
+            let mut times = Vec::new();
+            for i in 0..88 {
+                sqlx::query("UPDATE mini_orders SET calculation_json=jsonb_set(calculation_json,'{layers}',jsonb_build_array(jsonb_build_object(
                 'material','PET','material_id','builtin-pet','micron','12','alternatives',
                 jsonb_build_array(jsonb_build_object('material',$1::text,'material_id','builtin-'||lower($1),'micron',$2::int))))),
                 calculation_revision=0, calculation_edit_log='[]' WHERE id='bench-change'")
                 .bind(material).bind(micron).execute(pool).await?;
-            sqlx::query("UPDATE mini_production_maps SET map_json=jsonb_set(map_json,'{base_length}','15500') WHERE id='bench-change'")
+                sqlx::query("UPDATE mini_production_maps SET map_json=jsonb_set(map_json,'{base_length}','15500') WHERE id='bench-change'")
                 .execute(pool).await?;
-            sqlx::query("UPDATE mini_raw_material_stock SET item_code=$1,item_name=$1,micron=$2 WHERE id='bench-opp'")
+                sqlx::query("UPDATE mini_raw_material_stock SET item_code=$1,item_name=$1,micron=$2 WHERE id='bench-opp'")
                 .bind(material).bind(micron).execute(pool).await?;
-            let mut rolls = ["roll-pet".to_string(), "roll-opp".to_string()];
-            if reverse {
-                rolls.reverse();
-            }
-            let changed = store
-                .apply_scanned_roll_plan("bench-change", MACHINE, &rolls, true, &actor)
-                .await?;
-            let row: (String, String, f64, i64, i32) = sqlx::query_as(
+                let mut rolls = ["roll-pet".to_string(), "roll-opp".to_string()];
+                if reverse {
+                    rolls.reverse();
+                }
+                let start = Instant::now();
+                let changed = store
+                    .apply_scanned_roll_plan("bench-change", MACHINE, &rolls, true, &actor)
+                    .await?;
+                if i >= 8 {
+                    times.push(start.elapsed().as_micros());
+                }
+                if i != 87 {
+                    continue;
+                }
+                let row: (String, String, f64, i64, i32) = sqlx::query_as(
                 "SELECT coalesce(calculation_json#>>'{layers,0,planned_alternative,material}',calculation_json#>>'{layers,0,material}'),
                         coalesce(calculation_json#>>'{layers,0,planned_alternative,micron}',calculation_json#>>'{layers,0,planned_micron}',calculation_json#>>'{layers,0,micron}'),
                         (map_json->>'base_length')::float8,calculation_revision::bigint,jsonb_array_length(calculation_edit_log)
                  FROM mini_orders o JOIN mini_production_maps m ON m.id=o.id WHERE o.id='bench-change'")
                 .fetch_one(pool).await?;
-            println!("mixed,{material}{micron},reverse={reverse},changed={changed},{row:?}");
+                times.sort_unstable();
+                println!(
+                    "mixed,{material}{micron},reverse={reverse},changed={changed},{row:?},p50_us={},p95_us={}",
+                    times[39], times[75]
+                );
+            }
         }
     }
     Ok(())
