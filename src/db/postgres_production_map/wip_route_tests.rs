@@ -23,6 +23,8 @@ const QR: &str = "400118DA2F17C3617F59DDC6";
 
 #[path = "wip_service_stress_tests.rs"]
 mod service_stress;
+#[path = "queue_page_read_tests.rs"]
+mod queue_page_reads;
 #[path = "printing_transfer_tests.rs"]
 mod printing_transfer;
 

@@ -213,6 +213,13 @@ impl ProductionMapService {
             self.store.order_control_states(),
         )?;
         let mut extra = scope.history.iter().cloned().collect::<BTreeSet<_>>();
+        if scope.only_orders
+            && let Some((maps, apparatus_ids)) = self.store.order_snapshot_maps(&scope.history).await?
+        {
+            return Ok(WorkerSnapshotInputs {
+                maps, sequences, queue_states, order_controls, order_ids: extra, apparatus_ids,
+            });
+        }
         for apparatus in &scope.apparatus {
             extra.extend(sequences.0.get(apparatus).into_iter().flatten().cloned());
         }
@@ -238,13 +245,9 @@ impl ProductionMapService {
             order_ids.extend(queue_orders.get(id).into_iter().flatten().cloned());
         }
         let mut apparatus_ids = scope.apparatus.iter().cloned().collect::<BTreeSet<_>>();
-        for map in candidates.iter().filter(|map| order_ids.contains(&map.id)) {
-            apparatus_ids.extend(
-                chain::linear_work_stages(map)
-                    .into_iter()
-                    .filter_map(|stage| stage.apparatus_id),
-            );
-        }
+        apparatus_ids.extend(chain::work_apparatus_ids(
+            candidates.iter().filter(|map| order_ids.contains(&map.id)),
+        ));
         // Retain competing queue orders for these stations. Strict queue
         // priority and roll-detached/re-entry blockers use the existing rules.
         // Their expensive controls/stage status and programs are not built.

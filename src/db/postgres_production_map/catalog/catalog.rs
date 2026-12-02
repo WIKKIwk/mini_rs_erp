@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -166,6 +166,82 @@ pub(super) async fn load_maps_for_snapshot_scope(
             None
         }
     }).collect())
+}
+
+/// Use the node index to fetch a superset, then apply the same Rust chain rules
+/// as worker_snapshot_inputs. Keeping SQL's membership and sort order preserves
+/// implicit queues, alternative stations and legacy map IDs.
+pub(super) async fn load_order_snapshot_maps(
+    pool: &PgPool,
+    order_ids: &[String],
+) -> Result<(Vec<ProductionMapDefinition>, BTreeSet<String>), ProductionMapError> {
+    use sqlx::{Row, types::Json};
+    let rows = sqlx::query(
+        "WITH stations(id) AS MATERIALIZED (
+             SELECT canonical_apparatus_id FROM mini_production_map_nodes WHERE map_id = ANY($1)
+             UNION
+             SELECT canonical_alternative_apparatus_id FROM mini_production_map_nodes WHERE map_id = ANY($1)
+         ), matches AS (
+             SELECT node.map_id, stations.id FROM stations JOIN mini_production_map_nodes node
+                 ON node.canonical_apparatus_id = stations.id
+             UNION ALL
+             SELECT node.map_id, stations.id FROM stations JOIN mini_production_map_nodes node
+                 ON node.canonical_alternative_apparatus_id = stations.id
+         ), peers AS (
+             SELECT map_id, array_agg(DISTINCT id) AS matched FROM matches GROUP BY map_id
+         )
+         SELECT m.id = ANY($1) AS seed, peers.matched, m.map_json
+         FROM mini_production_maps m LEFT JOIN peers ON peers.map_id = m.id
+         WHERE m.id = ANY($1) OR peers.map_id IS NOT NULL
+         ORDER BY m.updated_at DESC, m.id ASC"
+    ).bind(order_ids).fetch_all(pool).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    let requested: BTreeSet<_> = order_ids.iter().map(String::as_str).collect();
+    let mut maps = Vec::with_capacity(rows.len());
+    let mut indexed = BTreeSet::new();
+    for row in rows {
+        let seed: bool = row
+            .try_get("seed")
+            .map_err(|_| ProductionMapError::StoreFailed)?;
+        let matched: Option<Vec<String>> = row
+            .try_get("matched")
+            .map_err(|_| ProductionMapError::StoreFailed)?;
+        let matched = matched.unwrap_or_default();
+        if seed {
+            indexed.extend(matched.iter().cloned());
+        }
+        match row.try_get::<Json<ProductionMapDefinition>, _>("map_json") {
+            Ok(Json(map)) => maps.push((map, seed, matched)),
+            Err(error) => tracing::warn!(
+                ?error,
+                "skipping stored production map with invalid payload"
+            ),
+        }
+    }
+    let apparatus: BTreeSet<_> = crate::core::production_map::chain::work_apparatus_ids(
+        maps.iter()
+            .filter(|(map, seed, _)| *seed && requested.contains(map.id.as_str()))
+            .map(|(map, _, _)| map),
+    )
+    .collect();
+    if !apparatus.is_subset(&indexed) {
+        // A legacy seed may lack its node projection. Use its decoded graph to
+        // retrieve exactly the peer set that the original second query returned.
+        let peers = load_maps_for_snapshot_scope(
+            pool,
+            &apparatus.iter().cloned().collect::<Vec<_>>(),
+            order_ids,
+        )
+        .await?;
+        return Ok((peers, apparatus));
+    }
+    let maps = maps
+        .into_iter()
+        .filter(|(_, seed, matched)| {
+            *seed || matched.iter().any(|station| apparatus.contains(station))
+        })
+        .map(|(map, _, _)| map)
+        .collect();
+    Ok((maps, apparatus))
 }
 
 pub(super) async fn load_maps_by_lifecycle_statuses(

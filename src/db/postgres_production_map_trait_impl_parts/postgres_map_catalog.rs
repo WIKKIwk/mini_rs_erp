@@ -181,6 +181,14 @@ macro_rules! postgres_map_catalog {
                 catalog_helpers::load_maps_for_apparatus(&self.pool, apparatus).await
             }
 
+            async fn order_snapshot_maps(
+                &self, order_ids: &[String],
+            ) -> Result<Option<(Vec<ProductionMapDefinition>, std::collections::BTreeSet<String>)>, ProductionMapError> {
+                #[cfg(test)]
+                if self.legacy_queue_reads { return Ok(None); }
+                catalog_helpers::load_order_snapshot_maps(&self.pool, order_ids).await.map(Some)
+            }
+
             async fn maps_for_snapshot_scope(&self, apparatus: &[String], extra_order_ids: &[String]) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
                 #[cfg(test)]
                 if self.legacy_queue_reads { return self.maps().await; }

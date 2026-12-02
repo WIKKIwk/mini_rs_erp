@@ -22,6 +22,12 @@ pub struct ChainStage {
     pub station_title: String,
 }
 
+pub(crate) fn work_apparatus_ids<'a>(
+    maps: impl Iterator<Item = &'a ProductionMapDefinition>,
+) -> impl Iterator<Item = String> {
+    maps.flat_map(linear_work_stages).filter_map(|stage| stage.apparatus_id)
+}
+
 pub fn linear_work_stages(map: &ProductionMapDefinition) -> Vec<ChainStage> {
     let mut stages = Vec::new();
     let mut seen_stage_ids = BTreeSet::<String>::new();

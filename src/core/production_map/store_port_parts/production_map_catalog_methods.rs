@@ -92,6 +92,13 @@ macro_rules! production_map_catalog_methods {
             ) -> StoreResult<Vec<ProductionMapDefinition>> {
                 self.maps().await
             }
+            /// A projection-aware store may return both seed stations and their ordered
+            /// competing maps in a single read. Other stores use the service's two reads.
+            async fn order_snapshot_maps(
+                &self, _order_ids: &[String],
+            ) -> StoreResult<Option<(Vec<ProductionMapDefinition>, BTreeSet<String>)>> {
+                Ok(None)
+            }
             async fn raw_material_assignment_maps(&self) -> StoreResult<Vec<ProductionMapDefinition>> {
                 Ok(self.maps_by_lifecycle_statuses(&[
                     ProductionOrderLifecycleStatus::Released,
