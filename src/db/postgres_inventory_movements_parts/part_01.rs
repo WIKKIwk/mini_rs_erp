@@ -15,7 +15,7 @@ include!("../postgres_inventory_movements_impl_parts/part_03.rs");
 
 include!("../postgres_inventory_movements_trait_impl.rs");
 
-static ASSET_LIST_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+fn inventory_asset_projection(include_paddons: &str, packed_groups: &str) -> String {
     use super::postgres_preparation::{READY_ROLL_RECEIPT_SQL, RULON_GROUPS_SQL, SERIYO_GROUPS_SQL};
     format!(r#"
 WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
@@ -53,7 +53,7 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
         AND {READY_ROLL_RECEIPT_SQL}
     LEFT JOIN mini_inventory_transfers transfer
       ON transfer.id = stock.payload_json->>'inventory_transfer_id'
-    LEFT JOIN mini_raw_material_paddon_units unit ON $14
+    LEFT JOIN mini_raw_material_paddon_units unit ON {include_paddons}
         AND stock.status = 'on_paddon'
         AND unit.stock_id = stock.id AND unit.issue_id IS NULL AND unit.prepared_roll
     LEFT JOIN mini_raw_material_paddons paddon ON paddon.id = unit.paddon_id
@@ -61,7 +61,7 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
                     WHERE w.id = paddon.warehouse_id AND lower(w.name) = lower(stock.warehouse))
     WHERE stock.qty > 0 AND stock.status NOT IN ('consumed', 'deleted')
       AND (stock.status <> 'on_paddon' OR (
-          paddon.code IS NOT NULL AND ($15::text[] IS NULL OR lower(btrim(item.item_group)) = ANY($15))
+          paddon.code IS NOT NULL AND ({packed_groups} IS NULL OR lower(btrim(item.item_group)) = ANY({packed_groups}))
       ))
 
     UNION ALL
@@ -146,6 +146,12 @@ LEFT JOIN mini_inventory_placements placement
  AND lower(placement.asset_ref) = lower(assets.asset_ref)
 JOIN mini_inventory_locations location
   ON location.id = COALESCE(placement.physical_location_id, warehouse_location.id)
+"#)
+}
+
+static ASSET_LIST_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let projection = inventory_asset_projection("$14", "$15::text[]");
+    format!(r#"{projection}
 WHERE (
         $1 = true OR lower(assets.warehouse) = ANY($2)
         OR ($11 <> '' AND assets.asset_kind = 'raw_material' AND EXISTS (
@@ -183,6 +189,34 @@ WHERE (
 ORDER BY lower(assets.item_name), lower(assets.identifier), assets.asset_ref
 LIMIT $7 OFFSET $8
 "#)
+});
+
+// Batch relocation uses the same visible stock projection as an individual read.
+// Share the candidates but keep each selector's search, 50-row cutoff and exact match.
+static RELOCATED_ASSETS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let projection = inventory_asset_projection("false", "NULL::text[]");
+    format!(r#"
+        WITH candidates AS MATERIALIZED (
+            {projection}
+            WHERE assets.asset_kind = ANY($1)
+              AND (lower(assets.item_code) LIKE ANY($3)
+                OR lower(assets.item_name) LIKE ANY($3)
+                OR lower(assets.identifier) LIKE ANY($3)
+                OR lower(assets.asset_ref) LIKE ANY($3))
+        )
+        SELECT matched.* FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY
+            AS wanted(kind, ref, pattern, position)
+        CROSS JOIN LATERAL (
+            SELECT hit.* FROM (
+                SELECT c.* FROM candidates c WHERE c.asset_kind = wanted.kind
+                  AND (lower(c.item_code) LIKE wanted.pattern OR lower(c.item_name) LIKE wanted.pattern
+                    OR lower(c.identifier) LIKE wanted.pattern OR lower(c.asset_ref) LIKE wanted.pattern)
+                ORDER BY lower(c.item_name), lower(c.identifier), c.asset_ref LIMIT 50
+            ) hit
+            WHERE translate(hit.asset_ref, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') = wanted.ref
+            LIMIT 1
+        ) matched
+        ORDER BY wanted.position"#)
 });
 
 #[derive(sqlx::FromRow)]
@@ -377,6 +411,21 @@ async fn fetch_asset(
         .find(|row| row.asset_ref.eq_ignore_ascii_case(asset_ref))
         .ok_or(InventoryMovementError::AssetNotFound)
         .and_then(asset_from_row)
+}
+
+async fn fetch_relocated_assets(
+    pool: &PgPool,
+    selectors: &[InventoryAssetSelector],
+) -> Result<Vec<InventoryAsset>, InventoryMovementError> {
+    let kinds: Vec<_> = selectors.iter().map(|s| s.asset_kind.as_str()).collect();
+    let refs: Vec<_> = selectors.iter().map(|s| s.asset_ref.trim().to_ascii_lowercase()).collect();
+    let patterns: Vec<_> = refs.iter().map(|id| format!("%{id}%")).collect();
+    let rows = sqlx::query_as::<_, InventoryAssetRow>(&RELOCATED_ASSETS_SQL)
+        .bind(kinds).bind(refs).bind(patterns).fetch_all(pool).await.map_err(store_error)?;
+    if rows.len() != selectors.len() {
+        return Err(InventoryMovementError::AssetNotFound);
+    }
+    rows.into_iter().map(asset_from_row).collect()
 }
 
 async fn lock_asset_tx(

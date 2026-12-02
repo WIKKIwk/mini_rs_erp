@@ -246,13 +246,14 @@ async fn postgres_material_relocations_return_committed_assets_and_replay_safely
         .relocate_batch(&actor, &batch)
         .await
         .expect("warehouse-to-state and state-to-state batch returns committed assets");
-    assert_eq!(moved_batch.len(), 2);
+    assert_eq!(moved_batch.iter().map(|a| &a.asset_ref).collect::<Vec<_>>(),
+        selectors.iter().map(|s| &s.asset_ref).collect::<Vec<_>>());
     assert_placement(&moved_batch, &batch.physical_location_id);
     let replay_batch = store
         .relocate_batch(&actor, &batch)
         .await
         .expect("batch replay");
-    assert_eq!(replay_batch.len(), 2);
+    assert_eq!(replay_batch, moved_batch);
     assert_placement(&replay_batch, &batch.physical_location_id);
     for (replay, moved) in replay_batch.iter().zip(&moved_batch) {
         assert_eq!(replay.placement_version, moved.placement_version);

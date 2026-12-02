@@ -332,23 +332,11 @@ impl PostgresInventoryMovementStore {
             {
                 return Err(InventoryMovementError::IdempotencyConflict);
             }
-            tx.commit().await.map_err(store_error)?;
-            let mut saved = Vec::with_capacity(input.assets.len());
-            for selector in &input.assets {
-                saved
-                    .push(fetch_asset(&self.pool, selector.asset_kind, &selector.asset_ref).await?);
-            }
-            return Ok(saved);
+        } else {
+            Self::relocate_batch_assets_tx(&mut tx, actor, input).await?;
         }
-
-        Self::relocate_batch_assets_tx(&mut tx, actor, input).await?;
         tx.commit().await.map_err(store_error)?;
-
-        let mut saved = Vec::with_capacity(input.assets.len());
-        for selector in &input.assets {
-            saved.push(fetch_asset(&self.pool, selector.asset_kind, &selector.asset_ref).await?);
-        }
-        Ok(saved)
+        fetch_relocated_assets(&self.pool, &input.assets).await
     }
 
     pub(super) async fn relocate_batch_assets_tx(
