@@ -23,8 +23,25 @@ pub(super) async fn load_maps(
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
 
-    Ok(rows
-        .into_iter()
+    Ok(decode_list_maps(rows))
+}
+
+pub(super) async fn load_order_catalog_maps(
+    pool: &PgPool,
+) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
+    // Filter on the same ID the service sees after decoding, including legacy payloads.
+    let rows = sqlx::query_scalar(
+        "SELECT map_json FROM mini_production_maps
+         WHERE map_json->>'id' LIKE 'zakaz-%' ORDER BY updated_at DESC, id ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)?;
+    Ok(decode_list_maps(rows))
+}
+
+fn decode_list_maps(rows: Vec<serde_json::Value>) -> Vec<ProductionMapDefinition> {
+    rows.into_iter()
         .filter_map(|payload| {
             match serde_json::from_value::<ProductionMapDefinition>(payload) {
                 Ok(map) => Some(map),
@@ -36,7 +53,7 @@ pub(super) async fn load_maps(
                 }
             }
         })
-        .collect())
+        .collect()
 }
 
 pub(super) async fn load_map_by_id(
@@ -60,6 +77,26 @@ pub(super) async fn load_map_by_id(
 #[cfg(test)]
 mod map_read_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn catalog_matches_decoded_order_ids_and_keeps_ties_stable() {
+        let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://wikki@127.0.0.1:5432/postgres".into());
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1)
+            .connect(&url).await.unwrap();
+        sqlx::raw_sql(r#"
+            CREATE TEMP TABLE mini_production_maps (id TEXT PRIMARY KEY, map_json JSONB, updated_at INT);
+            INSERT INTO mini_production_maps VALUES
+                ('legacy', '{"id":"zakaz-old","product_code":"p","title":"old"}', 1),
+                ('zakaz-b', '{"id":"zakaz-b","product_code":"p","title":"second"}', 1),
+                ('zakaz-new','{"id":"zakaz-new","product_code":"p","title":"new"}', 2),
+                ('zakaz-template', '{"id":"template","product_code":"p","title":"t"}', 3),
+                ('broken', '{"id":"zakaz-broken"}', 4);
+        "#).execute(&pool).await.unwrap();
+        let maps = load_order_catalog_maps(&pool).await.unwrap();
+        assert_eq!(maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["zakaz-new", "zakaz-old", "zakaz-b"]);
+    }
 
     #[tokio::test]
     async fn stored_invalid_map_is_an_error_not_a_missing_map() {

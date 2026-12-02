@@ -72,6 +72,9 @@ macro_rules! production_map_catalog_methods {
             ) -> StoreResult<()> { Err(ProductionMapError::StoreFailed) }
             // Maps and apparatus sequence persistence.
             async fn maps(&self) -> StoreResult<Vec<ProductionMapDefinition>>;
+            async fn order_catalog_maps(&self) -> StoreResult<Vec<ProductionMapDefinition>> {
+                Ok(self.maps().await?.into_iter().filter(|map| map.id.starts_with("zakaz-")).collect())
+            }
             /// Fresh point read; persistent stores override the compatibility fallback.
             async fn map_by_id(&self, map_id: &str) -> StoreResult<Option<ProductionMapDefinition>> {
                 Ok(self.maps().await?.into_iter().find(|map| map.id.trim() == map_id.trim()))

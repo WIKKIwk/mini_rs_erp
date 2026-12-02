@@ -163,6 +163,10 @@ macro_rules! postgres_map_catalog {
                 PostgresProductionMapStore::maps(self).await
             }
 
+            async fn order_catalog_maps(&self) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
+                catalog_helpers::load_order_catalog_maps(&self.pool).await
+            }
+
             async fn map_by_id(&self, map_id: &str) -> Result<Option<ProductionMapDefinition>, ProductionMapError> {
                 #[cfg(test)]
                 if self.legacy_queue_reads {

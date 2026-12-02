@@ -30,7 +30,7 @@ impl ProductionMapService {
                 .maps_for_snapshot_scope(&[apparatus.to_string()], &[])
                 .await?
         } else {
-            self.store.maps().await?
+            self.store.order_catalog_maps().await?
         };
         maps.retain(|map| map.id.starts_with("zakaz-"));
         let ids = maps.iter().map(|map| map.id.clone()).collect::<Vec<_>>();
