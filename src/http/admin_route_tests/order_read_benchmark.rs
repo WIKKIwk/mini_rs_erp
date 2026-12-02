@@ -8,12 +8,11 @@ use crate::db::{
 };
 use std::time::Instant;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
-#[ignore = "requires ERP_ORDER_BENCH_URL pointing to an isolated erp_opt_clone database"]
-async fn order_and_audit_pages_on_clone() {
+async fn clone_read_state(max_connections: u32, wait: Duration) -> AppState {
     let url = std::env::var("ERP_ORDER_BENCH_URL").unwrap();
     let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(24)
+        .max_connections(max_connections)
+        .acquire_timeout(wait)
         .after_connect(|conn, _| {
             Box::pin(async {
                 sqlx::query("SET default_transaction_read_only = on")
@@ -40,6 +39,13 @@ async fn order_and_audit_pages_on_clone() {
     );
     state.pending_orders = Some(Arc::new(PostgresPendingOrderStore(pool.clone())));
     state.production_orders = Arc::new(PostgresMiniOrderSink::new(pool.clone()));
+    state
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "requires ERP_ORDER_BENCH_URL pointing to an isolated erp_opt_clone database"]
+async fn order_and_audit_pages_on_clone() {
+    let state = clone_read_state(24, Duration::from_secs(30)).await;
     let token = session(&state, PrincipalRole::Admin).await;
     let app = build_router(state.clone());
     let fetch = |path: String| {
@@ -93,5 +99,127 @@ async fn order_and_audit_pages_on_clone() {
         ))
         .await;
         println!("BENCH audit {round} {cold} {next} {first} {second}");
+    }
+}
+
+const QUEUE_PAGE: &str = "/v1/mobile/admin/production-maps/order-page?view=orders&projection=orders_list_v1&compression=identity";
+
+fn digest(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(data))
+}
+
+async fn read_queue_page(
+    app: axum::Router,
+    uri: String,
+    token: &str,
+) -> (StatusCode, u128, String, Option<String>) {
+    let start = Instant::now();
+    let response = app.oneshot(request("GET", &uri, token)).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 64 * 1024 * 1024)
+        .await
+        .unwrap();
+    let micros = start.elapsed().as_micros();
+    let mut data: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let cursor = data["next_cursor"].as_str().map(str::to_owned);
+    for field in ["epoch", "rev", "version", "next_cursor"] {
+        data.as_object_mut().unwrap().remove(field);
+    }
+    (
+        status,
+        micros,
+        digest(&serde_json::to_vec(&data).unwrap()),
+        cursor,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "parallel HTTP benchmark on a private erp_opt_clone"]
+async fn parallel_queue_pages_on_clone() {
+    let wait_ms = std::env::var("ERP_QUEUE_POOL_WAIT_MS")
+        .map(|v| v.parse().unwrap())
+        .unwrap_or(5000);
+    let state = clone_read_state(16, Duration::from_millis(wait_ms)).await;
+    let app = build_router(state.clone());
+    let mut tokens = Vec::new();
+    for i in 0..10 {
+        tokens.push(session_for(&state, PrincipalRole::Admin, &format!("queue-bench-{i}")).await);
+    }
+    for round in 0..3 {
+        for clients in [1, 10] {
+            state.production_maps.notify_live();
+            let start = Arc::new(tokio::sync::Barrier::new(clients + 1));
+            let mut tasks = tokio::task::JoinSet::new();
+            for (index, token) in tokens.iter().take(clients).cloned().enumerate() {
+                let start = start.clone();
+                let app = app.clone();
+                tasks.spawn(async move {
+                    start.wait().await;
+                    let (status, micros, hash, _) =
+                        read_queue_page(app, format!("{QUEUE_PAGE}&limit={}", 20 + index), &token)
+                            .await;
+                    (index, status.as_u16(), micros, hash)
+                });
+            }
+            start.wait().await;
+            while let Some(result) = tasks.join_next().await {
+                let (index, status, micros, hash) = result.unwrap();
+                println!("QUEUE {round} {clients} {index} {status} {micros} {hash}");
+                if wait_ms >= 5000 {
+                    assert_eq!(status, 200);
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "reference and candidate digests on a private erp_opt_clone"]
+async fn queue_page_parity_on_clone() {
+    let state = clone_read_state(16, Duration::from_secs(5)).await;
+    let app = build_router(state.clone());
+    let token = session_for(&state, PrincipalRole::Admin, "queue-parity").await;
+    for search in ["", "bosma"] {
+        state.production_maps.notify_live();
+        let mut cursor = String::new();
+        let mut page = 0;
+        loop {
+            let (status, _, hash, next) = read_queue_page(
+                app.clone(),
+                format!("{QUEUE_PAGE}&limit=20&search={search}&cursor={cursor}"),
+                &token,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            println!("PAGE {search:?} {page} {hash}");
+            let Some(next) = next else { break };
+            assert_ne!(next, cursor);
+            cursor = next;
+            page += 1;
+        }
+    }
+    let (maps, _) = state
+        .production_maps
+        .admin_order_catalog(None)
+        .await
+        .unwrap();
+    let ids: Vec<_> = maps.into_iter().map(|m| m.id).collect();
+    let scattered = (0..11)
+        .flat_map(|i| ids.iter().skip(i).step_by(11).cloned())
+        .collect();
+    for (layout, orders) in [ids, scattered].iter().enumerate() {
+        state.production_maps.notify_live();
+        for (page, group) in orders.chunks(20).enumerate() {
+            let (snapshot, _) = state
+                .production_maps
+                .order_snapshot_shared_with_revision(group)
+                .await
+                .unwrap();
+            println!(
+                "SNAP {layout} {page} {}",
+                digest(&serde_json::to_vec(&*snapshot).unwrap())
+            );
+        }
     }
 }
