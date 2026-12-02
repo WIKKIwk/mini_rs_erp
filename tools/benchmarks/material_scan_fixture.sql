@@ -10,3 +10,6 @@ INSERT INTO mini_orders(id,code,order_number,product_name) VALUES ('background',
 INSERT INTO mini_production_maps(id,order_id,product_code,title,code,order_number,map_json)
 VALUES ('background','background','other','Other','BENCH-OTHER','0572',
         '{"id":"background","product_code":"other","title":"Other","order_kg":1}');
+INSERT INTO mini_orders(id,code,order_number,product_name)
+VALUES ('zakaz-test','BENCH-SCAN','0571','Scan benchmark') ON CONFLICT (id) DO NOTHING;
+UPDATE mini_production_maps SET order_id='zakaz-test' WHERE id='zakaz-test';

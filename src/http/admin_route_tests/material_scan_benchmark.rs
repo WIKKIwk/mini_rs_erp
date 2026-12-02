@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use std::time::Instant;
 
 const MACHINE: &str = "apparatus:default:bosma_7";
-const ORDER: &str = "scan-bench";
+const ORDER: &str = "zakaz-test";
 
 fn routed_state(pool: &PgPool) -> AppState {
     let mut state = test_state();
@@ -86,7 +86,7 @@ async fn fixture(pool: &PgPool, count: usize) {
         SELECT code,ord,'Bosma',$2,'ROLL-765','Rulon',jsonb_build_object('order_id',ord,'barcode',code,'item_code','ROLL-765',
             'item_name','Roll','item_group','Rulon','assigned_by_role','admin','assigned_by_ref','bench',
             'assigned_by_display_name','bench','assigned_at','2026-01-01T00:00:00Z')
-        FROM (SELECT 'ROLL-'||n code,CASE WHEN n <= $1 THEN 'scan-bench' ELSE 'background' END ord
+        FROM (SELECT 'ROLL-'||n code,CASE WHEN n <= $1 THEN 'zakaz-test' ELSE 'background' END ord
               FROM generate_series(1,399) n) s")
         .bind(count as i32).bind(MACHINE).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO mini_inventory_placements(asset_kind,asset_ref,physical_location_id)
