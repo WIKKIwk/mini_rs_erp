@@ -43,6 +43,7 @@ struct ProductionSnapshotCache {
     revision: AtomicU64,
     snapshot: RwLock<Option<CachedProductionSnapshot>>,
     rebuild_lock: Mutex<()>,
+    audit_page: Mutex<Option<(u64, std::sync::Arc<ProductionWorkflowAuditReport>)>>,
     worker_snapshots: Mutex<
         BTreeMap<WorkerSnapshotScope, std::sync::Arc<Mutex<Option<CachedProductionSnapshot>>>>,
     >,
@@ -79,6 +80,7 @@ impl Default for ProductionSnapshotCache {
             revision: AtomicU64::new(0),
             snapshot: RwLock::new(None),
             rebuild_lock: Mutex::new(()),
+            audit_page: Mutex::new(None),
             worker_snapshots: Mutex::new(BTreeMap::new()),
             committed_events: std::sync::Mutex::new(CommittedLiveEvents::default()),
         }

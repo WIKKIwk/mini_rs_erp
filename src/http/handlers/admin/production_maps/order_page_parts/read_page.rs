@@ -83,38 +83,40 @@ pub(super) async fn read_page(
     offset(&query.cursor, &initial_version)?;
 
     if query.view == "audit" {
-        let mut report = state
-            .production_maps
-            .audit_production_workflow()
-            .await
+        let report = state.production_maps.audit_report_for_page(revision).await
             .map_err(production_map_error)?;
         if state.production_maps.snapshot_revision() != revision {
             return Err(conflict("order_page_changed"));
         }
-        let total_violations = report.violations.len();
-        report.violations.sort_by(|a, b| {
-            (&a.order_id, &a.code, &a.subject, &a.detail).cmp(&(
-                &b.order_id,
-                &b.code,
-                &b.subject,
-                &b.detail,
-            ))
-        });
-        report.violations.retain(|item| {
-            query.search.is_empty()
-                || [&item.order_id, &item.code, &item.subject, &item.detail]
-                    .iter()
-                    .any(|text| text.to_lowercase().contains(&query.search))
-        });
-        let total = report.violations.len();
         let start = offset(&query.cursor, &initial_version)?;
+        let mut violations = Vec::with_capacity(limit);
+        let total = if query.search.is_empty() {
+            violations.extend(report.violations.iter().skip(start).take(limit));
+            report.violations.len()
+        } else {
+            let matches = report.violations.iter().filter(|item| {
+                [&item.order_id, &item.code, &item.subject, &item.detail]
+                    .iter().any(|text| text.to_lowercase().contains(&query.search))
+            });
+            let mut count = 0;
+            for item in matches {
+                if count >= start && violations.len() < limit {
+                    violations.push(item);
+                }
+                count += 1;
+            }
+            count
+        };
         if start > total {
             return Err(conflict("order_page_changed"));
         }
-        let end = start.saturating_add(limit).min(total);
-        report.violations = report.violations[start..end].to_vec();
-        let mut report = serde_json::to_value(report).unwrap();
-        report["total_violations"] = total_violations.into();
+        let end = start + violations.len();
+        let report = serde_json::json!({
+            "ok": report.ok, "checked_order_count": report.checked_order_count,
+            "checked_batch_count": report.checked_batch_count,
+            "checked_session_count": report.checked_session_count,
+            "total_violations": report.violations.len(), "violations": violations,
+        });
         return Ok(Some(serde_json::json!({
             "ok": true, "version": initial_version, "epoch": epoch, "rev": revision,
             "total": total, "offset": start,

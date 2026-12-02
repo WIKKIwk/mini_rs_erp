@@ -860,7 +860,7 @@ async fn admin_order_pages_audit_keeps_global_counts_and_pages_findings() {
         ))
     });
     assert!(reference.violations.len() >= 25);
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let first = app
         .clone()
         .oneshot(request(
@@ -883,7 +883,7 @@ async fn admin_order_pages_audit_keeps_global_counts_and_pages_findings() {
         serde_json::json!(&reference.violations[..20])
     );
     let cursor = page["next_cursor"].as_str().unwrap();
-    let next = app
+    let next = app.clone()
         .oneshot(request(
             "GET",
             &format!("/v1/mobile/admin/production-maps/order-page?view=audit&cursor={cursor}"),
@@ -898,6 +898,28 @@ async fn admin_order_pages_audit_keeps_global_counts_and_pages_findings() {
         next["workflow_audit"]["violations"],
         serde_json::json!(&reference.violations[20..reference.violations.len().min(40)])
     );
+    let revision = state.production_maps.snapshot_revision();
+    let first_report = state.production_maps.audit_report_for_page(revision).await.unwrap();
+    let same_report = state.production_maps.audit_report_for_page(revision).await.unwrap();
+    assert!(Arc::ptr_eq(&first_report, &same_report));
+
+    let path = "/v1/mobile/admin/production-maps/order-page?view=audit&search=MISSING-0001";
+    let filtered = json_body(app.clone().oneshot(request("GET", path, &token)).await.unwrap()).await;
+    let expected: Vec<_> = reference.violations.iter()
+        .filter(|v| v.order_id.contains("missing-0001")).collect();
+    assert_eq!(filtered["workflow_audit"]["violations"], serde_json::json!(expected));
+    assert_eq!(filtered["workflow_audit"]["total_violations"], reference.violations.len());
+
+    store.put_apparatus_queue_states(PAGE_APPARATUS, BTreeMap::new()).await.unwrap();
+    state.production_maps.notify_live();
+    let stale = app.clone().oneshot(request("GET",
+        &format!("/v1/mobile/admin/production-maps/order-page?view=audit&cursor={cursor}"), &token,
+    )).await.unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let refreshed = json_body(app.oneshot(request("GET", path, &token)).await.unwrap()).await;
+    assert_eq!(refreshed["total"], 0);
+    assert_ne!(refreshed["workflow_audit"]["total_violations"], reference.violations.len());
+
 }
 
 #[tokio::test]

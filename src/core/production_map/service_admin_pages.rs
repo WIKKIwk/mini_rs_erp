@@ -3,6 +3,30 @@ use crate::core::apparatus_standard::{ExecutionOperation, RuntimeApparatusConfig
 use std::sync::Arc;
 
 impl ProductionMapService {
+    /// A single sorted report serves every audit page at the same live revision.
+    pub(crate) async fn audit_report_for_page(
+        &self,
+        revision: u64,
+    ) -> Result<Arc<ProductionWorkflowAuditReport>, ProductionMapError> {
+        let mut cache = self.snapshot_cache.audit_page.lock().await;
+        if let Some((cached_revision, report)) = cache.as_ref()
+            && *cached_revision == revision
+        {
+            return Ok(Arc::clone(report));
+        }
+        let mut report = self.audit_production_workflow().await?;
+        report.violations.sort_by(|a, b| {
+            (&a.order_id, &a.code, &a.subject, &a.detail)
+                .cmp(&(&b.order_id, &b.code, &b.subject, &b.detail))
+        });
+        let report = Arc::new(report);
+        // A notification during the read makes the caller retry its original cursor.
+        if self.snapshot_revision() == revision {
+            *cache = Some((revision, Arc::clone(&report)));
+        }
+        Ok(report)
+    }
+
     /// Lightweight list readers pass metadata and stripped topology, never a
     /// compiled map or a production snapshot. Keep candidate/sequence semantics
     /// in the same helpers as canonical queue reads.
