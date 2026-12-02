@@ -914,3 +914,54 @@ async fn verify_runtime_history_locks(pool: &PgPool) {
         .fetch_one(pool).await.unwrap();
     assert!(!public_execute);
 }
+
+#[tokio::test]
+#[ignore = "uses temporary tables on MINI_ERP_TEST_ADMIN_DATABASE_URL"]
+async fn scanned_roll_lookup_preserves_legacy_barcodes_and_join_multiplicity() {
+    let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL").unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE mini_raw_material_stock
+            (barcode text, item_code text, item_name text, micron double precision) ON COMMIT DROP;
+         CREATE TEMP TABLE mini_raw_material_assignments
+            (barcode text, order_id text, item_code text, payload_json jsonb) ON COMMIT DROP;
+         INSERT INTO mini_raw_material_stock VALUES
+            ('PET-A', 'PET', 'Film A', 12), (' pet-A ', 'PET', 'Film B', 18),
+            (' PADDED ', '', '', 12), ('OTHER', 'OPP', '', 20), ('case-1', 'PE', '', 40);
+         INSERT INTO mini_raw_material_assignments VALUES
+            ('PET-A', 'work', 'A', '{}'), (' pet-A ', 'work', 'B', '{}'),
+            (' PADDED ', 'work', 'legacy', '{\"item_name\":\"assigned\"}'),
+            ('OTHER', 'other-order', 'wrong', '{\"item_name\":\"wrong\"}');",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let keys = vec!["pet-a", "padded", "missing", "pet-a", "other", "case-1"];
+    let rows: Vec<(String, String, Option<f64>)> =
+        sqlx::query_as(include_str!("../scanned_roll_rows.sql"))
+            .bind(&keys)
+            .bind("work")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 12);
+    for (code, name, micron, count) in [
+        // Two assignment matches for each of two identical scans.
+        ("PET", "Film A", Some(12.0), 4),
+        ("PET", "Film B", Some(18.0), 4),
+        ("legacy", "assigned", Some(12.0), 1),
+        ("", "", None, 1),
+        ("OPP", "", Some(20.0), 1),
+        ("PE", "", Some(40.0), 1),
+    ] {
+        let matched = rows
+            .iter()
+            .filter(|(item, label, thickness)| {
+                item == code && label == name && *thickness == micron
+            })
+            .count();
+        assert_eq!(matched, count, "{code} {name} {micron:?}");
+    }
+    tx.rollback().await.unwrap();
+}
