@@ -242,24 +242,20 @@ pub async fn raw_material_start_requirements(
         .iter()
         .map(|barcode| barcode.trim().to_ascii_uppercase())
         .collect::<BTreeSet<_>>();
-    let mut assignments = state
-        .production_maps
-        .raw_material_assignments()
-        .await
-        .map_err(production_map_error)?;
-    assignments.retain(|assignment| assignment.order_id.trim() == query.order_id.trim());
-    let mut start_assignments = assignments
-        .iter()
-        .filter(|assignment| {
-            apparatus_id_matches_text(&assignment.apparatus_id, &query.apparatus)
-                && eligible_barcodes.contains(&assignment.barcode.trim().to_ascii_uppercase())
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    sort_raw_material_assignments(&mut assignments);
-    sort_raw_material_assignments(&mut start_assignments);
-    let assignments = raw_material_assignment_responses(&state, assignments).await;
-    let start_assignments = raw_material_assignment_responses(&state, start_assignments).await;
+    let mut rows = state.production_maps.raw_material_assignments_for_order(&query.order_id)
+        .await.map_err(production_map_error)?;
+    sort_raw_material_assignments(&mut rows);
+    let mut assignments = Vec::with_capacity(rows.len());
+    let mut start_assignments = Vec::new();
+    for row in rows {
+        let eligible = apparatus_id_matches_text(&row.apparatus_id, &query.apparatus)
+            && eligible_barcodes.contains(&row.barcode.trim().to_ascii_uppercase());
+        let response = raw_material_assignment_response(&state, row).await;
+        if eligible {
+            start_assignments.push(response.clone());
+        }
+        assignments.push(response);
+    }
     Ok(json_response(serde_json::json!({
         "policy": requirements.policy,
         "requires_material": requirements.requires_material,
