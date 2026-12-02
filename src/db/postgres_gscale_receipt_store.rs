@@ -203,6 +203,32 @@ impl MaterialReceiptStorePort for PostgresGscaleReceiptStore {
         .map_err(|error| GscalePortError::StoreWrite(error.to_string()))
     }
 
+    async fn raw_material_stock_by_barcodes(
+        &self,
+        barcodes: &[String],
+    ) -> Result<BTreeMap<String, RawMaterialStockEntry>, GscalePortError> {
+        #[derive(sqlx::FromRow)]
+        struct Match {
+            requested: String,
+            #[sqlx(flatten)]
+            stock: RawMaterialStockRow,
+        }
+        let rows = sqlx::query_as::<_, Match>(
+            "SELECT input.requested, s.id, s.warehouse, s.item_code, s.item_name, s.barcode,
+                    s.qty::float8 AS qty, s.width_mm::float8 AS width_mm,
+                    s.micron::float8 AS micron, s.length_m::float8 AS length_m, s.uom,
+                    s.status, s.reserved_order_id, s.source_receipt_id, s.is_metalayzer
+             FROM unnest($1::text[]) AS input(requested)
+             JOIN mini_raw_material_stock s ON lower(s.barcode) = lower(input.requested)
+             WHERE s.status <> 'deleted'",
+        )
+        .bind(barcodes)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
+        Ok(rows.into_iter().map(|row| (row.requested, row_to_stock(row.stock))).collect())
+    }
+
     async fn mark_raw_material_metalayzer(
         &self,
         barcode: &str,

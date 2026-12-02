@@ -27,6 +27,20 @@ pub trait MaterialReceiptStorePort: Send + Sync {
         Ok(None)
     }
 
+    /// Keys are the caller's trimmed barcodes, including their original spelling.
+    async fn raw_material_stock_by_barcodes(
+        &self,
+        barcodes: &[String],
+    ) -> Result<std::collections::BTreeMap<String, RawMaterialStockEntry>, GscalePortError> {
+        let mut result = std::collections::BTreeMap::new();
+        for barcode in barcodes {
+            if let Some(stock) = self.raw_material_stock_by_barcode(barcode).await? {
+                result.insert(barcode.clone(), stock);
+            }
+        }
+        Ok(result)
+    }
+
     /// Mark a roll without changing its quantity, reservation or stock status.
     async fn mark_raw_material_metalayzer(
         &self,

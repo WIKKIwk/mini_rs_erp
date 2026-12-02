@@ -37,6 +37,22 @@ impl GscaleService {
             .map_err(|error| GscaleServiceError::StoreWrite(error.to_string()))
     }
 
+    pub async fn raw_material_stock_by_barcodes(
+        &self,
+        barcodes: &[String],
+    ) -> Result<std::collections::BTreeMap<String, RawMaterialStockEntry>, GscaleServiceError> {
+        let mut keys = barcodes.iter()
+            .map(|barcode| required_barcode(barcode).map(str::to_owned))
+            .collect::<Result<Vec<_>, _>>()?;
+        if keys.is_empty() {
+            return Ok(Default::default());
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        self.receipt_store()?.raw_material_stock_by_barcodes(&keys)
+            .await.map_err(|error| GscaleServiceError::StoreWrite(error.to_string()))
+    }
+
     pub async fn mark_raw_material_metalayzer(
         &self,
         barcode: &str,
