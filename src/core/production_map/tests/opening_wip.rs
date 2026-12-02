@@ -1105,3 +1105,39 @@ async fn opening_wip_merge_control_requires_another_waiting_roll() {
         );
     }
 }
+
+#[tokio::test]
+async fn hidden_completed_order_with_opening_wip_keeps_strict_queue_priority() {
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let service = ProductionMapService::new_for_test(store.clone());
+    let head = "zakaz-opening-hidden";
+    let next = "zakaz-opening-visible";
+    for id in [head, next] {
+        service
+            .upsert_map(apparatus_stage_map(id, LAMINATION_ID))
+            .await
+            .unwrap();
+    }
+    service
+        .create_opening_wip(opening_input(head, "hidden-opening"), admin_actor())
+        .await
+        .unwrap();
+    service
+        .set_apparatus_sequence(LAMINATION_ID, vec![head.into(), next.into()])
+        .await
+        .unwrap();
+    store
+        .put_apparatus_queue_states(LAMINATION_ID, [(head.into(), "completed".into())].into())
+        .await
+        .unwrap();
+    service.notify_live();
+
+    let (page, _) = service
+        .order_snapshot_shared_with_revision(&[next.into()])
+        .await
+        .unwrap();
+    let full = service.queue_action_controls().await.unwrap();
+    let visible = &page.queue_action_controls[LAMINATION_ID][next];
+    assert_eq!(visible, &full[LAMINATION_ID][next]);
+    assert_eq!(visible.interaction.blocking_reason_code, "waiting_sequence");
+}

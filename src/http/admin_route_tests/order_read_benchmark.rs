@@ -223,3 +223,55 @@ async fn queue_page_parity_on_clone() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "checks simultaneous page reads and revision changes on a private erp_opt_clone"]
+async fn parallel_queue_pages_retry_after_invalidation_on_clone() {
+    let state = clone_read_state(16, Duration::from_millis(500)).await;
+    let app = build_router(state.clone());
+    let mut readers = Vec::new();
+    for i in 0..10 {
+        let token = session_for(
+            &state,
+            PrincipalRole::Admin,
+            &format!("revision-reader-{i}"),
+        )
+        .await;
+        let uri = format!("{QUEUE_PAGE}&limit={}", 20 + i);
+        let (status, _, expected, _) = read_queue_page(app.clone(), uri.clone(), &token).await;
+        assert_eq!(status, StatusCode::OK);
+        readers.push((token, uri, expected));
+    }
+    for round in 0..3 {
+        state.production_maps.notify_live();
+        let barrier = Arc::new(tokio::sync::Barrier::new(readers.len() + 1));
+        let mut tasks = tokio::task::JoinSet::new();
+        for (index, (token, uri, _)) in readers.iter().enumerate() {
+            let (app, token, uri, barrier) =
+                (app.clone(), token.clone(), uri.clone(), barrier.clone());
+            tasks.spawn(async move {
+                barrier.wait().await;
+                (index, read_queue_page(app, uri, &token).await)
+            });
+        }
+        barrier.wait().await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        state.production_maps.notify_live();
+        let mut conflicts = 0;
+        while let Some(result) = tasks.join_next().await {
+            let (index, (status, _, hash, _)) = result.unwrap();
+            if status == StatusCode::CONFLICT {
+                conflicts += 1;
+            } else {
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(hash, readers[index].2);
+            }
+        }
+        for (token, uri, expected) in &readers {
+            let (status, _, actual, _) = read_queue_page(app.clone(), uri.clone(), token).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(&actual, expected);
+        }
+        println!("INVALIDATION {round} {conflicts} conflicts, 10 verified rereads");
+    }
+}
