@@ -11,6 +11,7 @@ pub use self::calculation::{calculate, calculate_with_material_catalog, derive_w
 pub(crate) use self::calculation::rubber_size;
 pub use self::materials::planned_material_kg;
 pub(crate) use self::request_layers::validate_micron_options;
+pub(crate) use self::scan_plan::match_scanned_roll;
 pub use self::scan_plan::{ScannedRollSpec, select_planned_layers_from_scans};
 use self::calculation::{close, normalize, parse_micron_parts, split_parts};
 

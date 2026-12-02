@@ -426,3 +426,34 @@ fn catalog_still_rejects_an_unknown_material_name() {
 
     assert_eq!(error, "material katalogdan tanlanmagan: PE white");
 }
+
+#[test]
+fn mixed_scans_preserve_the_layer_plan_and_resolve_other_layers() {
+    let catalog = default_calculate_materials();
+    let option = |material: &str, micron| LayerAlternative::new(material, micron);
+    let scan = |material: &str, micron| ScannedRollSpec {
+        item_code: material.into(), item_name: material.into(), micron: Some(micron),
+    };
+    let layers = [
+        LayerInput {
+            alternatives: vec![option("PET", 18), option("OPP", 12)],
+            ..LayerInput::new("PET", "12")
+        },
+        LayerInput { alternative_microns: vec![25], ..LayerInput::new("PE", "20") },
+    ];
+    for alternative in [scan("PET", 18.), scan("OPP", 12.)] {
+        for mut scans in [
+            vec![scan("PET", 12.), alternative.clone()],
+            vec![alternative.clone(), scan("PET", 12.)],
+        ] {
+            let mixed = select_planned_layers_from_scans(&layers, &scans, &catalog, true);
+            assert!(mixed.is_none(), "unexpected rewrite for {scans:?}: {mixed:?}");
+            scans.push(scan("PE", 25.));
+            let updated = select_planned_layers_from_scans(&layers, &scans, &catalog, true).unwrap();
+            assert_eq!(updated[0], layers[0]);
+            assert_eq!(updated[1].effective_planned().unwrap().micron, 25);
+        }
+        let duplicate = [alternative.clone(), alternative];
+        assert!(select_planned_layers_from_scans(&layers, &duplicate, &catalog, true).is_some());
+    }
+}
