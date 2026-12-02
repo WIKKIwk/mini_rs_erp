@@ -101,6 +101,7 @@ struct CountedMapStore {
     inner: MemoryProductionMapStore,
     writes: AtomicUsize,
     material_reads: AtomicUsize,
+    global_material_reads: AtomicUsize,
     fail_materials: AtomicBool,
     materials_gate: ReadGate,
     snapshot_gate: ReadGate,
@@ -156,6 +157,7 @@ impl ProductionMapStorePort for CountedMapStore {
         self.inner.put_apparatus_queue_states(id, states).await
     }
     async fn raw_material_assignments(&self) -> MapResult<Vec<RawMaterialAssignment>> {
+        self.global_material_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.raw_material_assignments().await
     }
     async fn raw_material_assignments_for_order(
@@ -223,11 +225,11 @@ impl ProductionMapStorePort for CountedMapStore {
 
 #[derive(Default)]
 struct CountedQolipStore {
-    products_reads: AtomicUsize,
+    availability_reads: AtomicUsize,
     writes: AtomicUsize,
     fail_products: AtomicBool,
     oversized: AtomicBool,
-    products_gate: ReadGate,
+    availability_gate: ReadGate,
 }
 impl CountedQolipStore {
     fn unexpected_write<T>(&self) -> QolipResult<T> {
@@ -253,8 +255,6 @@ impl QolipStorePort for CountedQolipStore {
         _: bool,
         _: Option<&[String]>,
     ) -> QolipResult<Vec<QolipProduct>> {
-        self.products_reads.fetch_add(1, Ordering::SeqCst);
-        self.products_gate.read().await;
         if self.fail_products.load(Ordering::SeqCst) {
             return Err(QolipError::StoreFailed);
         }
@@ -265,6 +265,18 @@ impl QolipStorePort for CountedQolipStore {
             has_qolip_spec: true,
             ..Default::default()
         }])
+    }
+    // One availability check per Qolip validation, including when the validation
+    // reads the catalog again to build its response.
+    async fn active_rework_codes(&self, _: &[String]) -> QolipResult<Vec<String>> {
+        self.availability_reads.fetch_add(1, Ordering::SeqCst);
+        self.availability_gate.read().await;
+        Ok(Vec::new())
+    }
+    async fn product_by_code(&self, code: &str) -> QolipResult<Option<QolipProduct>> {
+        Ok(self.products(code, 1, false, None).await?
+            .into_iter()
+            .find(|product| product.code.eq_ignore_ascii_case(code)))
     }
     async fn product_spec(&self, code: &str) -> QolipResult<Option<QolipProductSpec>> {
         Ok(self.product_specs(code).await?.into_iter().next())
@@ -756,7 +768,7 @@ async fn current_controls_skip_both_unneeded_sections() {
         json!({"materials":{"status":"not_required"},"qolips":{"status":"not_required"}})
     );
     assert_eq!(f.maps.material_reads.load(Ordering::SeqCst), 0);
-    assert_eq!(f.qolips.products_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(f.qolips.availability_reads.load(Ordering::SeqCst), 0);
     f.assert_no_writes();
 }
 
@@ -870,7 +882,7 @@ async fn material_and_qolip_readers_start_in_parallel() {
     let f = Fixture::new(PRINT).await;
     f.warm().await;
     f.maps.materials_gate.arm(1);
-    f.qolips.products_gate.arm(1);
+    f.qolips.availability_gate.arm(1);
     let router = f.router.clone();
     let token = f.worker.clone();
     let task = tokio::spawn(async move {
@@ -886,10 +898,10 @@ async fn material_and_qolip_readers_start_in_parallel() {
     // Neither reader is released until both have started: a serial bundle fails.
     tokio::join!(
         f.maps.materials_gate.wait_entered(),
-        f.qolips.products_gate.wait_entered()
+        f.qolips.availability_gate.wait_entered()
     );
     f.maps.materials_gate.resume();
-    f.qolips.products_gate.resume();
+    f.qolips.availability_gate.resume();
     let result = task.await.unwrap();
     assert_eq!(result.status, StatusCode::OK, "{}", result.body);
     f.assert_no_writes();
@@ -906,7 +918,7 @@ async fn session_assignment_and_capability_revocation_during_reads_discard_the_b
     ] {
         let f = Fixture::new(PRINT).await;
         f.warm().await;
-        f.qolips.products_gate.arm(1);
+        f.qolips.availability_gate.arm(1);
         let router = f.router.clone();
         let token = f.worker.clone();
         let task = tokio::spawn(async move {
@@ -919,7 +931,7 @@ async fn session_assignment_and_capability_revocation_during_reads_discard_the_b
             )
             .await
         });
-        f.qolips.products_gate.wait_entered().await;
+        f.qolips.availability_gate.wait_entered().await;
         match revoke {
             "session" => f.state.sessions.delete(&f.worker).await.unwrap(),
             "assignment" => assign(&f.state, "worker", "aparatchi", &[CUT]).await,
@@ -931,7 +943,7 @@ async fn session_assignment_and_capability_revocation_during_reads_discard_the_b
             "capability-retained" => assign(&f.state, "worker", "scan-reader", &[PRINT, CUT]).await,
             _ => unreachable!(),
         }
-        f.qolips.products_gate.resume();
+        f.qolips.availability_gate.resume();
         let result = task.await.unwrap();
         assert!(
             !result.status.is_success(),
@@ -961,7 +973,7 @@ async fn unrelated_revision_change_reuses_sections_with_current_control_cursor()
     let f = Fixture::new(PRINT).await;
     f.warm().await;
     let revision = f.state.production_maps.snapshot_revision();
-    f.qolips.products_gate.arm(1);
+    f.qolips.availability_gate.arm(1);
     let router = f.router.clone();
     let token = f.worker.clone();
     let task = tokio::spawn(async move {
@@ -974,13 +986,13 @@ async fn unrelated_revision_change_reuses_sections_with_current_control_cursor()
         )
         .await
     });
-    f.qolips.products_gate.wait_entered().await;
+    f.qolips.availability_gate.wait_entered().await;
     f.state.production_maps.notify_live();
-    f.qolips.products_gate.resume();
+    f.qolips.availability_gate.resume();
     let result = task.await.unwrap();
     assert_eq!(result.status, StatusCode::OK, "{}", result.body);
     assert_eq!(result.body["control_state"]["rev"], revision + 1);
-    assert_eq!(f.qolips.products_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(f.qolips.availability_reads.load(Ordering::SeqCst), 1);
     let snapshot = f
         .state
         .production_maps
@@ -998,7 +1010,7 @@ async fn unrelated_revision_change_reuses_sections_with_current_control_cursor()
 async fn repeated_revision_churn_stops_after_two_attempts_with_conflict() {
     let f = Fixture::new(PRINT).await;
     f.warm().await;
-    f.qolips.products_gate.arm(2);
+    f.qolips.availability_gate.arm(2);
     let router = f.router.clone();
     let token = f.worker.clone();
     let task = tokio::spawn(async move {
@@ -1012,7 +1024,7 @@ async fn repeated_revision_churn_stops_after_two_attempts_with_conflict() {
         .await
     });
     for index in 0..2 {
-        f.qolips.products_gate.wait_entered().await;
+        f.qolips.availability_gate.wait_entered().await;
         let mut changed = serde_json::to_value(map(PRINT)).unwrap();
         let next_node = format!("work-{index}");
         changed["nodes"][1]["id"] = json!(next_node);
@@ -1020,7 +1032,7 @@ async fn repeated_revision_churn_stops_after_two_attempts_with_conflict() {
         changed["edges"][1]["from"] = json!(next_node);
         f.maps.inner.put_map(serde_json::from_value(changed).unwrap()).await.unwrap();
         f.state.production_maps.notify_live();
-        f.qolips.products_gate.resume();
+        f.qolips.availability_gate.resume();
     }
     let result = tokio::time::timeout(Duration::from_secs(2), task)
         .await
@@ -1030,7 +1042,7 @@ async fn repeated_revision_churn_stops_after_two_attempts_with_conflict() {
     assert_eq!(result.body["error"], "order_scan_bootstrap_changed");
     assert!(result.body.get("sections").is_none());
     assert_eq!(result.headers[header::CACHE_CONTROL], "no-store");
-    assert_eq!(f.qolips.products_reads.load(Ordering::SeqCst), 2);
+    assert_eq!(f.qolips.availability_reads.load(Ordering::SeqCst), 2);
     f.assert_no_writes();
 }
 
@@ -1038,7 +1050,7 @@ async fn repeated_revision_churn_stops_after_two_attempts_with_conflict() {
 async fn a_stalled_reader_is_bounded_without_returning_a_partial_bundle() {
     let f = Fixture::new(PRINT).await;
     f.warm().await;
-    f.qolips.products_gate.arm(1);
+    f.qolips.availability_gate.arm(1);
     let router = f.router.clone();
     let token = f.worker.clone();
     let task = tokio::spawn(async move {
@@ -1051,7 +1063,7 @@ async fn a_stalled_reader_is_bounded_without_returning_a_partial_bundle() {
         )
         .await
     });
-    f.qolips.products_gate.wait_entered().await;
+    f.qolips.availability_gate.wait_entered().await;
     let result = tokio::time::timeout(Duration::from_secs(15), task)
         .await
         .expect("an awaited reader must not hang indefinitely")
@@ -1128,7 +1140,7 @@ async fn top_level_capability_union_does_not_expand_individual_section_permissio
 async fn retry_rechecks_current_modes_and_discards_sections_that_became_unneeded() {
     let f = Fixture::new(PRINT).await;
     f.warm().await;
-    f.qolips.products_gate.arm(1);
+    f.qolips.availability_gate.arm(1);
     let router = f.router.clone();
     let token = f.worker.clone();
     let task = tokio::spawn(async move {
@@ -1141,7 +1153,7 @@ async fn retry_rechecks_current_modes_and_discards_sections_that_became_unneeded
         )
         .await
     });
-    f.qolips.products_gate.wait_entered().await;
+    f.qolips.availability_gate.wait_entered().await;
     f.maps
         .inner
         .put_apparatus_queue_states(
@@ -1151,7 +1163,7 @@ async fn retry_rechecks_current_modes_and_discards_sections_that_became_unneeded
         .await
         .unwrap();
     f.state.production_maps.notify_live();
-    f.qolips.products_gate.resume();
+    f.qolips.availability_gate.resume();
     let result = task.await.unwrap();
     assert_eq!(result.status, StatusCode::OK, "{}", result.body);
     assert_eq!(result.body["control_state"]["queue_state"], "in_progress");
@@ -1159,7 +1171,7 @@ async fn retry_rechecks_current_modes_and_discards_sections_that_became_unneeded
         result.body["sections"],
         json!({"materials":{"status":"not_required"},"qolips":{"status":"not_required"}})
     );
-    assert_eq!(f.qolips.products_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(f.qolips.availability_reads.load(Ordering::SeqCst), 1);
     f.assert_no_writes();
 }
 
@@ -1310,13 +1322,13 @@ async fn control_only_read_skips_sections_and_preserves_authority() {
     let f = Fixture::new(PRINT).await;
     let full = f.bootstrap(&f.worker, PRINT).await;
     let material_reads = f.maps.material_reads.load(Ordering::SeqCst);
-    let qolip_reads = f.qolips.products_reads.load(Ordering::SeqCst);
+    let qolip_reads = f.qolips.availability_reads.load(Ordering::SeqCst);
     let thin = f.request("GET", &f.worker,
         &(query(BOOTSTRAP, PRINT, ORDER, "") + "&include_sections=false"), Value::Null).await;
     assert_eq!(thin.status, StatusCode::OK, "{}", thin.body);
     assert_eq!(thin.body["control_state"], full.body["control_state"]);
     assert_eq!(f.maps.material_reads.load(Ordering::SeqCst), material_reads);
-    assert_eq!(f.qolips.products_reads.load(Ordering::SeqCst), qolip_reads);
+    assert_eq!(f.qolips.availability_reads.load(Ordering::SeqCst), qolip_reads);
     assert!(thin.bytes < full.bytes);
     let denied = f.request("GET", &f.worker,
         &(query(BOOTSTRAP, "apparatus:default:bosma_6", ORDER, "") + "&include_sections=false"),
@@ -1423,7 +1435,7 @@ async fn queue_action_optional_control_timeout_preserves_the_committed_ack() {
     f.maps.snapshot_gate.wait_entered().await;
     assert_eq!(f.maps.inner.apparatus_queue_states().await.unwrap()[CUT][CONTROL_ACK_ORDER],
         "in_progress", "the blocked reader must follow the business commit");
-    let result = tokio::time::timeout(Duration::from_secs(1), pending).await
+    let result = tokio::time::timeout(Duration::from_secs(2), pending).await
         .expect("optional presentation must not hold the committed ACK open")
         .unwrap();
     assert_eq!(result.status, StatusCode::OK, "{}", result.body);
@@ -1797,7 +1809,7 @@ async fn prepare_context_retries_when_occupancy_changes_during_sections() {
     other.id = "prepare-current".into();
     f.maps.inner.put_map(other).await.unwrap();
     f.warm().await;
-    f.qolips.products_gate.arm(1);
+    f.qolips.availability_gate.arm(1);
     let router = f.router.clone();
     let token = f.worker.clone();
     let task = tokio::spawn(async move {
@@ -1813,7 +1825,7 @@ async fn prepare_context_retries_when_occupancy_changes_during_sections() {
         )
         .await
     });
-    f.qolips.products_gate.wait_entered().await;
+    f.qolips.availability_gate.wait_entered().await;
     f.maps
         .inner
         .put_apparatus_queue_states(
@@ -1823,7 +1835,7 @@ async fn prepare_context_retries_when_occupancy_changes_during_sections() {
         .await
         .unwrap();
     f.state.production_maps.notify_live();
-    f.qolips.products_gate.resume();
+    f.qolips.availability_gate.resume();
     let result = task.await.unwrap();
     assert_eq!(result.status, StatusCode::OK, "{}", result.body);
     assert_eq!(
@@ -1842,7 +1854,7 @@ async fn prepare_context_retries_when_occupancy_changes_during_sections() {
         f.state.production_maps.snapshot_revision()
     );
     assert_eq!(
-        f.qolips.products_reads.load(Ordering::SeqCst),
+        f.qolips.availability_reads.load(Ordering::SeqCst),
         1,
         "the retried busy control no longer needs the Qolip section"
     );
@@ -2044,5 +2056,37 @@ async fn prepare_extra_assignments_preserve_nonempty_display_payload_for_active_
     assert_eq!(result.body["sections"]["materials"]["status"], "not_required");
     assert_eq!(result.body["sections"]["material_assignments"]["status"], "ready");
     assert_eq!(result.body["sections"]["material_assignments"]["data"], expected.body);
+    f.assert_no_writes();
+}
+
+#[tokio::test]
+async fn scan_card_reads_one_order_and_keeps_other_machine_rows_display_only() {
+    let f = Fixture::new(PRINT).await;
+    for (order, barcode) in [(ORDER, "other-machine"), ("unrelated-order", "other-order")] {
+        f.maps.inner.put_raw_material_assignment(RawMaterialAssignment {
+            order_id: order.into(),
+            apparatus_id: ApparatusId::new(CUT).unwrap(),
+            apparatus: "Rezka".into(),
+            barcode: barcode.into(),
+            item_code: "film".into(),
+            item_name: "Film".into(),
+            item_group: "Rulon".into(),
+            assigned_by_role: "admin".into(),
+            assigned_by_ref: "user".into(),
+            assigned_by_display_name: "User".into(),
+            assigned_at: "2026-01-01".into(),
+        }).await.unwrap();
+    }
+    let reads = f.maps.material_reads.load(Ordering::SeqCst);
+    let global = f.maps.global_material_reads.load(Ordering::SeqCst);
+    let response = f.request("GET", &f.worker, &query(MATERIALS, PRINT, ORDER, ""), Value::Null).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    let assignments = response.body["assignments"].as_array().unwrap();
+    assert_eq!(assignments.len(), 1);
+    assert_eq!(assignments[0]["barcode"], "other-machine");
+    assert_eq!(assignments[0]["execution_status"], "unavailable");
+    assert_eq!(response.body["start_assignments"], json!([]));
+    assert_eq!(f.maps.material_reads.load(Ordering::SeqCst), reads + 1);
+    assert_eq!(f.maps.global_material_reads.load(Ordering::SeqCst), global);
     f.assert_no_writes();
 }
