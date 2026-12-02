@@ -68,9 +68,37 @@ pub fn first_actionable_order_id<'a>(
             ApparatusQueueOrderState::Pending | ApparatusQueueOrderState::Paused => {
                 first_waiting.get_or_insert(id);
             }
-            ApparatusQueueOrderState::Frozen
-            | ApparatusQueueOrderState::Completed => {}
+            ApparatusQueueOrderState::Frozen | ApparatusQueueOrderState::Completed => {}
         }
     }
     first_waiting
+}
+
+/// A peer can change strict priority only by re-entering a completed stage
+/// before a visible order that could otherwise be the first actionable order.
+pub(super) fn add_reentry_predecessors(
+    sequence: &[String],
+    states: &BTreeMap<String, ApparatusQueueOrderState>,
+    outputs: &BTreeSet<String>,
+    peers: &mut BTreeSet<String>,
+) {
+    let head = first_actionable_order_id(sequence, states);
+    if head
+        .and_then(|id| states.get(id))
+        .is_some_and(|state| state.is_active())
+    {
+        return;
+    }
+    let end = head
+        .and_then(|id| sequence.iter().position(|order| order == id))
+        .map_or(sequence.len(), |position| position + 1);
+    let mut visible_candidate = false;
+    for id in sequence[..end].iter().rev() {
+        let completed = states.get(id) == Some(&ApparatusQueueOrderState::Completed);
+        if outputs.contains(id) {
+            visible_candidate |= completed || head == Some(id.as_str());
+        } else if completed && visible_candidate {
+            peers.insert(id.clone());
+        }
+    }
 }

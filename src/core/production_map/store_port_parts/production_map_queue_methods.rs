@@ -226,6 +226,17 @@ macro_rules! production_map_queue_methods {
                 }
                 Ok(batches)
             }
+            /// Visible controls require complete histories. For off-page peers the
+            /// caller only tests whether a waiting route reaches the station.
+            async fn queue_control_batches(
+                &self, detail_ids: &[String], peer_ids: &[String],
+            ) -> StoreResult<BTreeMap<String, Vec<OrderProgressBatch>>> {
+                if peer_ids.is_empty() {
+                    return self.progress_batches_for_orders(detail_ids).await;
+                }
+                let ids = detail_ids.iter().chain(peer_ids).cloned().collect::<Vec<_>>();
+                self.progress_batches_for_orders(&ids).await
+            }
             async fn progress_batch_corrections_for_order(
                 &self,
                 _order_id: &str,

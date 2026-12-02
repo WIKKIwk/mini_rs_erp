@@ -249,6 +249,12 @@ macro_rules! postgres_map_execution {
                 PostgresProductionMapStore::progress_batches_for_orders(self, order_ids).await
             }
 
+            async fn queue_control_batches(
+                &self, detail_ids: &[String], peer_ids: &[String],
+            ) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
+                load_queue_control_batches(&self.pool, detail_ids, peer_ids).await
+            }
+
             async fn progress_batch_corrections_for_order(
                 &self,
                 order_id: &str,

@@ -19,21 +19,29 @@ async fn strict_rezka_rejects_waiting_lamination_wip_outside_queue_head() {
     assert_rezka_start_with_waiting_wip(QueueDiscipline::StrictSequence).await;
 }
 
-async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
+const TARGET_ORDER: &str = "zakaz-rezka-partial-wip";
+const QUEUE_HEAD: &str = "zakaz-rezka-head";
+
+async fn waiting_lamination_roll(
+    discipline: QueueDiscipline,
+) -> (
+    ProductionMapService,
+    Arc<MemoryProductionMapStore>,
+    QueueActionActor,
+    String,
+) {
     let store = Arc::new(MemoryProductionMapStore::new());
     let lamination =
         runtime_configuration(TestApparatusSpec::laminate(LAMINATION_ID, "Laminatsiya 1"));
     let mut rezka = runtime_configuration(TestApparatusSpec::cut(REZKA_ID, "Rezka"));
     rezka.queue.discipline = discipline;
     let service = ProductionMapService::new(
-        store,
+        store.clone(),
         Arc::new(TestCanonicalApparatusResolver::new([lamination, rezka])),
     );
 
-    let target_order = "zakaz-rezka-partial-wip";
-    let queue_head = "zakaz-rezka-head";
     let mut target_map = canonical_two_stage_map(
-        target_order,
+        TARGET_ORDER,
         LAMINATION_ID,
         "Laminatsiya 1",
         REZKA_ID,
@@ -46,25 +54,22 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
         .expect("Rezka node")
         .rezka_kadr_count = Some(1);
     service.upsert_map(target_map).await.expect("target map");
-    let mut queue_head_map = canonical_apparatus_stage_map(queue_head, REZKA_ID, "Rezka");
-    queue_head_map
+    let mut head_map = canonical_apparatus_stage_map(QUEUE_HEAD, REZKA_ID, "Rezka");
+    head_map
         .nodes
         .iter_mut()
         .find(|node| node.id == "apparatus")
         .expect("queue-head Rezka node")
         .rezka_kadr_count = Some(1);
+    service.upsert_map(head_map).await.expect("queue-head map");
     service
-        .upsert_map(queue_head_map)
-        .await
-        .expect("queue-head map");
-    service
-        .set_apparatus_sequence(LAMINATION_ID, vec![target_order.to_string()])
+        .set_apparatus_sequence(LAMINATION_ID, vec![TARGET_ORDER.to_string()])
         .await
         .expect("lamination sequence");
     service
         .set_apparatus_sequence(
             REZKA_ID,
-            vec![queue_head.to_string(), target_order.to_string()],
+            vec![QUEUE_HEAD.to_string(), TARGET_ORDER.to_string()],
         )
         .await
         .expect("rezka sequence");
@@ -77,7 +82,7 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
     service
         .apply_apparatus_queue_action_with_progress(
             LAMINATION_ID,
-            target_order,
+            TARGET_ORDER,
             queue_state::ApparatusQueueAction::Start,
             &[LAMINATION_ID.to_string()],
             actor.clone(),
@@ -88,7 +93,7 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
     let paused = service
         .apply_apparatus_queue_action_with_progress(
             LAMINATION_ID,
-            target_order,
+            TARGET_ORDER,
             queue_state::ApparatusQueueAction::Pause,
             &[LAMINATION_ID.to_string()],
             actor.clone(),
@@ -101,6 +106,11 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
         .await
         .expect("lamination waiting WIP");
     let qr_payload = paused.progress_batch.expect("lamination WIP").qr_payload;
+    (service, store, actor, qr_payload)
+}
+
+async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
+    let (service, _, actor, qr_payload) = waiting_lamination_roll(discipline).await;
     let states_before = service.apparatus_queue_states().await.expect("states");
 
     let controls = service
@@ -109,7 +119,7 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
         .expect("queue controls");
     let rezka_control = controls
         .get(REZKA_ID)
-        .and_then(|orders| orders.get(target_order))
+        .and_then(|orders| orders.get(TARGET_ORDER))
         .expect("target Rezka control");
 
     assert!(!rezka_control.previous_stage_ready);
@@ -128,7 +138,7 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
     let start = service
         .apply_apparatus_queue_action_with_progress(
             REZKA_ID,
-            target_order,
+            TARGET_ORDER,
             queue_state::ApparatusQueueAction::Start,
             &[REZKA_ID.to_string()],
             actor,
@@ -149,7 +159,7 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
         );
         let started = start.expect("free-pick start outside queue head");
         assert_eq!(
-            started.states.get(target_order).map(String::as_str),
+            started.states.get(TARGET_ORDER).map(String::as_str),
             Some("in_progress")
         );
     } else {
@@ -175,4 +185,48 @@ async fn assert_rezka_start_with_waiting_wip(discipline: QueueDiscipline) {
             OrderProgressBatchWipStatus::Waiting
         }
     );
+}
+
+#[tokio::test]
+async fn scoped_rezka_includes_hidden_reentry_only_when_it_can_block_the_visible_order() {
+    for discipline in [QueueDiscipline::StrictSequence, QueueDiscipline::FreePick] {
+        let (service, store, _, _) = waiting_lamination_roll(discipline).await;
+        for peer_first in [true, false] {
+            let sequence = if peer_first {
+                [TARGET_ORDER, QUEUE_HEAD]
+            } else {
+                [QUEUE_HEAD, TARGET_ORDER]
+            };
+            store
+                .put_apparatus_sequence(REZKA_ID, sequence.map(str::to_owned).to_vec())
+                .await
+                .unwrap();
+            for state in ["completed", "frozen", "in_progress", "paused"] {
+                store
+                    .put_apparatus_queue_states(
+                        REZKA_ID,
+                        [(TARGET_ORDER.to_owned(), state.to_owned())].into(),
+                    )
+                    .await
+                    .unwrap();
+                service.notify_live();
+                let (page, _) = service
+                    .order_snapshot_shared_with_revision(&[QUEUE_HEAD.into()])
+                    .await
+                    .unwrap();
+                let full = service.queue_action_controls().await.unwrap();
+                let visible = &page.queue_action_controls[REZKA_ID][QUEUE_HEAD];
+                assert_eq!(visible, &full[REZKA_ID][QUEUE_HEAD]);
+                if state == "completed" {
+                    let may_start = discipline == QueueDiscipline::FreePick || !peer_first;
+                    assert_eq!(
+                        visible
+                            .allowed_actions
+                            .contains(&queue_state::ApparatusQueueAction::Start),
+                        may_start
+                    );
+                }
+            }
+        }
+    }
 }

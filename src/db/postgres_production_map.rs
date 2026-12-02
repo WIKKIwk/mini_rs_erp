@@ -188,7 +188,7 @@ use self::order_query_helpers::{
     load_order_run_sessions_for_audit, load_order_run_sessions_for_order,
     load_order_run_sessions_for_orders, load_progress_batch, load_progress_batch_by_qr,
     load_progress_batches_for_audit, load_progress_batches_for_order,
-    load_progress_batches_for_orders, load_progress_batches_for_worker,
+    load_progress_batches_for_orders, load_progress_batches_for_worker, load_queue_control_batches,
     load_queue_action_logs_for_orders, load_queue_action_logs_for_worker,
     load_queue_snapshot_logs_for_orders,
 };

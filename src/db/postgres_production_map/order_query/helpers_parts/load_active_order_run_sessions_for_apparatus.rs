@@ -138,16 +138,23 @@ pub(super) async fn load_progress_batches_for_orders(
     pool: &PgPool,
     order_ids: &[String],
 ) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
+    load_queue_control_batches(pool, order_ids, &[]).await
+}
+
+pub(super) async fn load_queue_control_batches(
+    pool: &PgPool,
+    order_ids: &[String],
+    peer_ids: &[String],
+) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
     let order_ids = order_ids
         .iter()
         .map(|order_id| order_id.trim().to_string())
         .filter(|order_id| !order_id.is_empty())
         .collect::<Vec<_>>();
-    if order_ids.is_empty() {
+    if order_ids.is_empty() && peer_ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let query = sqlx::query_as::<_, ProgressBatchRow>(
-        "SELECT batch.batch_id, batch.revision, batch.session_id,
+    const SELECT_BATCHES: &str = "SELECT batch.batch_id, batch.revision, batch.session_id,
                 COALESCE(EXTRACT(EPOCH FROM batch.production_started_at)::bigint, 0) AS started_at_unix,
                 EXTRACT(EPOCH FROM batch.production_completed_at)::bigint AS completed_at_unix,
                 batch.canonical_apparatus_id AS apparatus, batch.order_id, batch.action, batch.status,
@@ -174,12 +181,28 @@ pub(super) async fn load_progress_batches_for_orders(
                 diameter::float8 AS diameter,
                 description,
                 payload_json
-         FROM mini_progress_batches AS batch
-         WHERE batch.order_id = ANY($1)
-         ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC",
-    )
-    .bind(&order_ids);
-    let rows = if order_ids.len() == 1 {
+         FROM mini_progress_batches AS batch";
+    // Keep peers partitioned by every persisted input to chain::ProjectionMap::route.
+    // Raw values deliberately distinguish even more cases than the route cache.
+    // Detail rows retain their full identity and chronological order.
+    const WITH_PEERS: &str = "batch.order_id = ANY($1) OR batch.batch_id IN (
+        SELECT min(peer.batch_id) FROM mini_progress_batches peer
+        WHERE peer.order_id = ANY($2)
+        GROUP BY peer.order_id, peer.action, peer.status, peer.wip_status,
+                 peer.canonical_apparatus_id, peer.canonical_next_apparatus_id,
+                 peer.canonical_current_apparatus_id, peer.canonical_used_by_apparatus_id,
+                 peer.used_by_session_id, peer.canonical_processed_by_apparatus_id,
+                 peer.processed_by_session_id, peer.payload_json->'stage_node_id',
+                 peer.payload_json->'next_stage_node_id', peer.payload_json->'wip_route_binding'
+    )";
+    let predicate = if peer_ids.is_empty() { "batch.order_id = ANY($1)" } else { WITH_PEERS };
+    let sql = format!("{SELECT_BATCHES} WHERE {predicate}
+        ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC");
+    let mut query = sqlx::query_as::<_, ProgressBatchRow>(&sql).bind(&order_ids);
+    if !peer_ids.is_empty() {
+        query = query.bind(peer_ids);
+    }
+    let rows = if order_ids.len() == 1 && peer_ids.is_empty() {
         query.fetch_all(pool).await.map_err(|_| ProductionMapError::StoreFailed)?
     } else {
         // The full WIP rows are wide. Keep this sort's budget on its own connection

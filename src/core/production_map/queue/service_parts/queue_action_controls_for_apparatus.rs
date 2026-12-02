@@ -141,6 +141,18 @@ impl ProductionMapService {
         let projections = projections.unwrap_or_else(|| {
             owned_projections.as_deref().expect("standalone projections are initialized")
         });
+        let mut queue_orders_by_apparatus = queue_order_ids_by_projection(projections);
+        apparatus::filter_unselected_print_orders(
+            maps,
+            canonical_apparatuses,
+            &mut queue_orders_by_apparatus,
+        );
+        let frozen_order_ids = order_controls
+            .iter()
+            .filter_map(|(order_id, control)| {
+                (control.state == OrderControlState::Frozen).then_some(order_id.clone())
+            })
+            .collect::<BTreeSet<_>>();
         let scoped_order_ids = only_apparatus.map(|apparatus| {
             queue_order_ids_by_projection(projections)
                 .remove(apparatus)
@@ -148,17 +160,38 @@ impl ProductionMapService {
                 .into_iter()
                 .collect::<BTreeSet<_>>()
         });
-        let order_ids = maps
+        let detail_order_ids = maps
             .iter()
             .map(|map| map.id.trim())
             .filter(|order_id| {
                 !order_id.is_empty()
+                    && output_order_ids.is_none_or(|orders| orders.contains(*order_id))
                     && scoped_order_ids
                         .as_ref()
                         .is_none_or(|orders| orders.contains(*order_id))
             })
             .map(str::to_string)
             .collect::<Vec<_>>();
+        let mut peer_orders = BTreeSet::new();
+        if let Some(outputs) = output_order_ids {
+            for canonical in canonical_apparatuses {
+                let id = canonical.runtime.apparatus_id.as_str();
+                if output_apparatus_ids.is_some_and(|ids| !ids.contains(id))
+                    || effective_apparatus_queue_policy(canonical) != ApparatusQueuePolicy::StrictSequence
+                {
+                    continue;
+                }
+                let sequence = queue_state::effective_apparatus_sequence_excluding(
+                    sequences.get(id).map(Vec::as_slice).unwrap_or_default(),
+                    queue_orders_by_apparatus.get(id).map(Vec::as_slice).unwrap_or_default(),
+                    &frozen_order_ids,
+                );
+                let states = all_states.get(id).map(parsed_queue_states).unwrap_or_default();
+                super::sequence::add_reentry_predecessors(&sequence, &states, outputs, &mut peer_orders);
+            }
+        }
+        let peer_order_ids: Vec<_> = peer_orders.into_iter().collect();
+        let opening_order_ids = detail_order_ids.iter().chain(&peer_order_ids).cloned().collect::<Vec<_>>();
         let opening_wip_query = OpeningWipQuery {
             order_id: String::new(),
             wip_status: None,
@@ -174,17 +207,17 @@ impl ProductionMapService {
             async {
                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
                     self.store
-                        .raw_material_assignments_for_orders(&order_ids)
+                        .raw_material_assignments_for_orders(&detail_order_ids)
                         .await
                 } else {
                     self.store.raw_material_assignments().await
                 }
             },
-            self.store.order_run_sessions_for_orders(&order_ids),
-            self.store.progress_batches_for_orders(&order_ids),
+            self.store.order_run_sessions_for_orders(&detail_order_ids),
+            self.store.queue_control_batches(&detail_order_ids, &peer_order_ids),
             async {
                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
-                    self.store.opening_wip_records_for_orders(&order_ids).await
+                    self.store.opening_wip_records_for_orders(&opening_order_ids).await
                 } else {
                     self.store.opening_wip_records(opening_wip_query).await
                 }
@@ -289,18 +322,6 @@ impl ProductionMapService {
                 .or_default()
                 .push(assignment);
         }
-        let mut queue_orders_by_apparatus = queue_order_ids_by_projection(projections);
-        apparatus::filter_unselected_print_orders(
-            maps,
-            canonical_apparatuses,
-            &mut queue_orders_by_apparatus,
-        );
-        let frozen_order_ids = order_controls
-            .iter()
-            .filter_map(|(order_id, control)| {
-                (control.state == OrderControlState::Frozen).then_some(order_id.clone())
-            })
-            .collect::<BTreeSet<_>>();
         let canonical_by_id = canonical_apparatuses
             .iter()
             .map(|configuration| {
