@@ -58,6 +58,8 @@ pub use service_lamination_astatka_shift::{
 mod service_bosma_astatka;
 pub use service_bosma_astatka::BosmaAstatkaReport;
 mod service_audit;
+#[cfg(test)]
+pub(crate) use service_audit::full_duplicate_qr_audit;
 #[path = "progress_session/service_completion.rs"]
 mod service_completion;
 #[path = "capacity/service.rs"]

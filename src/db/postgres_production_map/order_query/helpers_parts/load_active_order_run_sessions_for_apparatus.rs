@@ -227,8 +227,8 @@ pub(super) async fn load_queue_control_batches(
     Ok(batches)
 }
 
-pub(super) async fn load_progress_batches_for_audit<'a>(
-    pool: impl sqlx::PgExecutor<'a>,
+pub(super) async fn load_progress_batches_for_audit(
+    pool: &PgPool,
 ) -> Result<Vec<OrderProgressBatch>, ProductionMapError> {
     let rows = sqlx::query_as::<_, ProgressBatchRow>(
         "SELECT batch.batch_id, batch.revision, batch.session_id,

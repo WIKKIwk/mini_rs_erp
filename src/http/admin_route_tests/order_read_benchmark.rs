@@ -296,6 +296,7 @@ async fn private_order_page_node() {
     let socket = std::path::PathBuf::from(std::env::var_os("ERP_BENCH_SOCKET").unwrap());
     let mut state = clone_read_state(16, Duration::from_secs(5)).await;
     let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    state.calculate_orders = Arc::new(crate::db::postgres_calculate_order::PostgresCalculateOrderStore::new(pool.clone()));
     state.preparation = Some(crate::db::postgres_preparation::PostgresPreparationStore::new(pool.clone()));
     // The database clock must also work while a node has no LISTEN connection.
     if std::env::var_os("ERP_BENCH_LISTEN").is_some() {
@@ -326,7 +327,7 @@ async fn duplicate_qr_audit_on_clone() {
         (SELECT to_jsonb(b) FROM mini_progress_batches b WHERE payload_json->>'origin' IS DISTINCT FROM 'layer_remainder'
         ORDER BY batch_id LIMIT 1) || jsonb_build_object('batch_id',$1::text,'qr_payload',$2::text))");
     let validate = || async {
-        let full = state.production_maps.workflow_audit_with_qr_candidates(false).await.unwrap();
+        let full = state.production_maps.workflow_audit_with_qr_cache(false).await.unwrap();
         let indexed = state.production_maps.audit_production_workflow().await.unwrap();
         assert_eq!(full, indexed);
         indexed.violations.into_iter().filter(|v| v.code == "duplicate_qr_payload"
@@ -352,4 +353,38 @@ async fn duplicate_qr_audit_on_clone() {
     assert_eq!(validate().await, 1);
     clear().await.unwrap();
     assert_eq!(validate().await, 0);
+}
+
+#[tokio::test]
+#[ignore = "isolated QR grouping costs on a private erp_opt_clone"]
+async fn qr_audit_group_cost_on_clone() {
+    use crate::core::production_map::{ProductionMapStorePort, full_duplicate_qr_audit};
+    let state = clone_read_state(16, Duration::from_secs(5)).await;
+    let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    let store = PostgresProductionMapStore::new(pool);
+    let mut batches: std::collections::BTreeMap<_, _> = ProductionMapStorePort::progress_batches_for_audit(&store)
+        .await.unwrap().into_iter().filter(|b| !b.batch_id.trim().is_empty())
+        .map(|b| (b.batch_id.trim().to_owned(), b)).collect();
+    let id = batches.keys().next().unwrap().clone();
+    let original = batches[&id].qr_payload.clone();
+    for round in 0..30 {
+        let start = Instant::now();
+        let full = full_duplicate_qr_audit(&batches);
+        let full_us = start.elapsed().as_micros();
+        let start = Instant::now();
+        let groups = state.production_maps.audit_duplicate_qr_groups(&batches).await;
+        let cached_us = start.elapsed().as_micros();
+        assert_eq!(groups, full);
+        println!("QR_GROUP {round} {full_us} {cached_us}");
+        // Odd rounds have the same rows. Even rounds after cold start compare
+        // two changed QR groups with a complete regroup of the same snapshot.
+        if round % 2 == 1 {
+            let row = batches.get_mut(&id).unwrap();
+            row.qr_payload = if row.qr_payload == original {
+                "accord-group-cost".to_owned()
+            } else {
+                original.clone()
+            };
+        }
+    }
 }

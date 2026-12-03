@@ -149,3 +149,24 @@ fn audit_test_batch(batch_id: &str, order_id: &str, qr_payload: &str) -> OrderPr
         payload_json: serde_json::json!({}),
     }
 }
+
+#[tokio::test]
+async fn duplicate_qr_groups_match_full_audit_across_replacements_and_older_reads() {
+    let service = service_with_default_apparatus(Arc::new(MemoryProductionMapStore::new())).await;
+    let initial = BTreeMap::from([
+        ("a".to_owned(), audit_test_batch(" a ", "order-2", " First ")),
+        ("b".to_owned(), audit_test_batch("b", " order-1 ", "FIRST")),
+        ("c".to_owned(), audit_test_batch("c", "order-3", "Other")),
+        ("d".to_owned(), audit_test_batch("d", "order-3", " other ")),
+    ]);
+    let mut edited = initial.clone();
+    edited.get_mut("a").unwrap().qr_payload = "FIRST".into();
+    edited.get_mut("b").unwrap().order_id = "order-8".into();
+    edited.remove("c");
+    let mut cleared = edited.clone();
+    cleared.get_mut("b").unwrap().qr_payload = " ".into();
+    cleared.insert("x".into(), audit_test_batch("x", "order-x", "Other"));
+    for rows in [&initial, &edited, &cleared, &initial, &BTreeMap::new(), &edited] {
+        assert_eq!(service.audit_duplicate_qr_groups(rows).await, full_duplicate_qr_audit(rows));
+    }
+}

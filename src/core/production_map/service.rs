@@ -40,7 +40,11 @@ use worker_snapshot::WorkerSnapshotScope;
 
 type OrderCatalog = (Vec<ProductionMapDefinition>, BTreeSet<String>);
 
+#[path = "audit_qr.rs"]
+mod audit_qr;
+
 struct ProductionSnapshotCache {
+    audit_qr: Mutex<audit_qr::AuditQrGroups>,
     order_catalog: Option<tokio::sync::OnceCell<std::sync::Arc<OrderCatalog>>>,
     order_reader: Mutex<Option<ProductionMapService>>,
     epoch: String,
@@ -80,6 +84,7 @@ impl CommittedLiveEvents {
 impl Default for ProductionSnapshotCache {
     fn default() -> Self {
         Self {
+            audit_qr: Mutex::default(),
             order_catalog: None,
             order_reader: Mutex::default(),
             epoch: format!("{:032x}", rand::random::<u128>()),
