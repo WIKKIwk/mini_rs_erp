@@ -95,9 +95,14 @@ class HTTP:
 
 
 class WS:
-    def __init__(self, port, token, query, compression=False):
+    def __init__(self, port, token, query, compression=False, unix_path=None):
         assert port in (18091, 18092)
-        self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
+        if unix_path is None:
+            self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
+        else:
+            self.socket = socket.socket(socket.AF_UNIX)
+            self.socket.settimeout(30)
+            self.socket.connect(str(unix_path))
         self.buffer = b""
         self.received = self.sent = 0
         self.fragments = []

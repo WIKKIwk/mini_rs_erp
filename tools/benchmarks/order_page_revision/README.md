@@ -31,3 +31,20 @@ Oldingi bir hisoblagichli va 32 hisoblagichli tajribalar [prototip hisobotida](p
 - Rulon barkodini topish, skaner kartasi va Start uchun asosiy loyihadagi [o‘lchovlar va dastlabki tadqiqot fayllari](../../../docs/research/scanned-roll-plan/).
 - Buyurtma o‘qish, WIP va audit sahifalash bo‘yicha [birinchi klon solishtiruvi](../erp_order_reads_2026-12-02.md).
 - Navbat sahifalari, parallel so‘rovlar va mazmun tengligi bo‘yicha [keyingi klon solishtiruvi](../erp_parallel_queue_pages_2026-12-02.md).
+
+## Katalog snapshotini sinash
+
+Bir xil dumpdan ikkita xususiy PostgreSQL 18 klonini tiklang. Har bir yurishda dastur faqat `erp_opt_clone` bazasini qabul qiladi. Eski va yangi ERP lib-test binarlarini alohida ishga tushiring. `BINARY` o‘sha yurishda tekshiriladigan binar, `PG_BIN` PostgreSQL binarlari joylashgan papka.
+
+```sh
+python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 1000 --clients 1 10 --rate 100
+python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 1000 --clients 1 10 --steady
+python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 100 --clients 1 --cold
+python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --live-only
+"$BINARY" order_page_snapshot_survives_commits_and_nested_store_reads_on_clone --ignored --nocapture
+"$BINARY" whole_order_window_uses_one_snapshot_during_intake_commit_on_clone --ignored --nocapture
+```
+
+Yozuvchi bitta tranzaksiyada ochiq buyurtmani yopadi, kutilayotgan buyurtma qo‘shadi va navbatdagi ikkita o‘rinni almashtiradi. Keyingi tranzaksiyada ishlab chiqarish ma’lumotlarini dastlabki holatiga qaytaradi. Shu ikki holat avval alohida HTTP o‘qishlari bilan qayd etiladi. Har bir 200 javobning biznes maydonlari ulardan biri bilan, foydalanuvchi esa so‘rov egasi bilan tekshiriladi. Sinov klonda navbat reviziyasini oldinga siljitadi. `--steady` vaqtni o‘lchash paytida yozuv yubormaydi. `--cold` har ochilishdan oldin reviziyani yangilaydi. `--live-only` birinchi oynani kutayotgan ikkita haqiqiy WebSocket mijozini alohida ERP jarayonlariga ulaydi.
+
+`--reference-binary "$BEFORE"` bilan bir xil klonda eski va yangi serverlar ikkala proyeksiyaning oddiy va `bosma` qidiruvidagi barcha HTTP sahifalarini solishtiradi. Har server keyingi sahifaga o‘z kursori bilan o‘tadi.
