@@ -1,7 +1,16 @@
 //! Small read catalogue for the preparation order list. No inventory, operation
 //! history, compiled programs or full map payloads are read on this path.
 use super::*;
+use crate::core::calculate_orders::CalculateOrderTemplate;
+use crate::core::formula::LayerInput;
 use crate::core::production_map::ProductionMapDefinition;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub(crate) struct PreparationOrderMaterialLayer {
+    material_name: String,
+    micron: Option<u32>,
+}
 
 pub(crate) struct PreparationOrderCandidate {
     pub map: ProductionMapDefinition,
@@ -201,6 +210,98 @@ impl PostgresPreparationStore {
         let allowed = active && super::order_matches_responsibility(&mut tx, owner, id).await?;
         tx.commit().await?;
         Ok(allowed)
+    }
+
+    pub(crate) async fn order_detail_material_layers(
+        &self,
+        owner: &str,
+        order_id: &str,
+        mut layers: Vec<LayerInput>,
+    ) -> Result<Vec<PreparationOrderMaterialLayer>, PreparationError> {
+        if layers.is_empty() {
+            layers = self.legacy_order_material_layers(order_id).await?;
+        }
+
+        let mut planned = Vec::new();
+        for layer in layers {
+            let mut id = layer.planned_material_id();
+            if id.is_empty() {
+                let name = layer.planned_material();
+                if name.is_empty() {
+                    continue;
+                }
+                let Some((resolved, _)) = calculate_material_id_by_name(&self.pool, &name).await?
+                else {
+                    continue;
+                };
+                id = resolved;
+            }
+            let micron = layer
+                .planned_micron_text()
+                .parse::<u32>()
+                .ok()
+                .filter(|&value| value > 0);
+            planned.push((id.to_lowercase(), micron));
+        }
+        let assigned: BTreeMap<String, String> = sqlx::query_as(
+            "SELECT lower(material_id), material_name
+             FROM mini_preparation_material_responsibilities
+             WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1",
+        )
+        .bind(owner)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect();
+        Ok(planned
+            .into_iter()
+            .filter_map(|(id, micron)| {
+                Some(PreparationOrderMaterialLayer {
+                    material_name: assigned.get(&id)?.clone(),
+                    micron,
+                })
+            })
+            .collect())
+    }
+
+    async fn legacy_order_material_layers(
+        &self,
+        order_id: &str,
+    ) -> Result<Vec<LayerInput>, PreparationError> {
+        // Products sharing a specification use the same physical film layers.
+        let product_specs = sqlx::query_scalar::<_, sqlx::types::Json<Vec<LayerInput>>>(
+            "SELECT DISTINCT CASE WHEN layers_json <> '[]'::jsonb THEN layers_json
+               ELSE jsonb_build_array(
+                 jsonb_build_object('material', first_layer_material, 'micron', first_layer_micron),
+                 jsonb_build_object('material', second_layer_material, 'micron', second_layer_micron),
+                 jsonb_build_object('material', third_layer_material, 'micron', third_layer_micron)
+               ) END AS spec
+             FROM mini_order_products WHERE order_id = $1 ORDER BY spec",
+        )
+        .bind(order_id)
+        .fetch_all(&self.pool)
+        .await?;
+        if !product_specs.is_empty() {
+            return Ok(product_specs.into_iter().flat_map(|spec| spec.0).collect());
+        }
+
+        let templates = sqlx::query_scalar::<_, sqlx::types::Json<CalculateOrderTemplate>>(
+            "SELECT payload_json FROM mini_quick_order_templates
+             WHERE btrim(COALESCE(payload_json->>'source_map_id','')) = $1",
+        )
+        .bind(order_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut specs = templates
+            .into_iter()
+            .map(|template| template.0.effective_layers())
+            .filter(|layers| !layers.is_empty());
+        let layers = specs.next().unwrap_or_default();
+        if specs.all(|other| other == layers) {
+            Ok(layers)
+        } else {
+            Ok(Vec::new())
+        }
     }
 
     pub(crate) async fn fill_order_customer(

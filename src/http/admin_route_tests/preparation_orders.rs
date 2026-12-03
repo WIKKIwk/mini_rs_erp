@@ -732,6 +732,86 @@ async fn assert_preparation_orders_live(all_apparatus: bool) {
 }
 
 #[tokio::test]
+async fn preparation_order_detail_returns_only_assigned_planned_material_layers() {
+    let _serial = DATABASE_GATE.lock().await;
+    let mut fixture = Fixture::create().await;
+    fixture.state.production_orders = Arc::new(
+        crate::db::postgres_mini_order::PostgresMiniOrderSink::new(fixture.pool.clone()),
+    );
+    let order = fixture.seed_order("8402", "list-film", false).await;
+    let layers = json!([
+        {"material_id":"list-film","material":"List film","micron":"12"},
+        {"material_id":"list-foil","material":"List foil","micron":"18"},
+        {"material_id":"list-foil","material":"List foil","micron":"20",
+         "alternatives":[{"material_id":"list-film","material":"List film","micron":14}],
+         "planned_alternative":{"material_id":"list-film","material":"List film","micron":14}},
+        {"material":"List film","micron":""}
+    ]);
+    sqlx::query("UPDATE mini_order_products SET layers_json = $2 WHERE order_id = $1")
+        .bind(&order)
+        .bind(&layers)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+
+    let path = format!("{LIST}/{order}");
+    let response = fixture.get(&path, &fixture.master).await;
+    let status = response.status();
+    let detail = json_body(response).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["preparation_material_layers"],
+        json!([
+            {"material_name":"List film","micron":12},
+            {"material_name":"List film","micron":14},
+            {"material_name":"List film","micron":null}
+        ])
+    );
+    let detail = json_body(fixture.get(&path, &fixture.other).await).await;
+    assert_eq!(
+        detail["preparation_material_layers"],
+        json!([{"material_name":"List foil","micron":18}])
+    );
+
+    sqlx::query("UPDATE mini_orders SET calculation_json = $2 WHERE id = $1")
+        .bind(&order)
+        .bind(json!({"layers":[{"material_id":"list-film","material":"List film",
+            "micron":"12","planned_micron":16}]}))
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let detail = json_body(fixture.get(&path, &fixture.master).await).await;
+    assert_eq!(
+        detail["preparation_material_layers"],
+        json!([{"material_name":"List film","micron":16}])
+    );
+
+    let legacy = fixture.seed_order("8403", "list-film", false).await;
+    sqlx::query("DELETE FROM mini_order_products WHERE order_id = $1")
+        .bind(&legacy)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO mini_quick_order_templates
+         (id, owner_key, code, name, product_name, payload_json, quick_key)
+         VALUES ('preparation-legacy-layer-template', 'master', '8403',
+                 'Legacy layers', 'Master label 8403', $1, 'preparation-legacy-layers')",
+    )
+        .bind(json!({"source_map_id":legacy,"first_layer_material":"List film",
+            "first_layer_micron":"25"}))
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let detail = json_body(fixture.get(&format!("{LIST}/{legacy}"), &fixture.master).await).await;
+    assert_eq!(
+        detail["preparation_material_layers"],
+        json!([{"material_name":"List film","micron":25}])
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn preparation_orders_detail_and_reassignment_recheck_current_master_scope() {
     let _serial = DATABASE_GATE.lock().await;
     let fixture = Fixture::create().await;

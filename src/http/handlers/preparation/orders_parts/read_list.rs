@@ -352,6 +352,16 @@ pub async fn order_detail(
                 .map_err(error)?;
             let templates =
                 order_page::page_calculation_templates(&state, std::slice::from_ref(&saved)).await;
+            let layers = state
+                .production_orders
+                .order_calculation(&id)
+                .await
+                .map(|calculation| calculation.effective_layers())
+                .unwrap_or_default();
+            let material_layers = store(&state)?
+                .order_detail_material_layers(&principal.ref_, &id, layers)
+                .await
+                .map_err(error)?;
             if state.production_maps.snapshot_revision() != revision {
                 continue;
             }
@@ -378,6 +388,7 @@ pub async fn order_detail(
             .into();
             payload["order_customers"] = customers;
             payload["calculation_templates"] = json!(templates);
+            payload["preparation_material_layers"] = json!(material_layers);
             return Ok(payload);
         }
         Err(api_error(
