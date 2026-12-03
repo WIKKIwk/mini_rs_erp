@@ -15,6 +15,15 @@ macro_rules! memory_map_scheduling {
             async fn put_map(&self, map: ProductionMapDefinition) -> Result<(), ProductionMapError> {
                 MemoryProductionMapStore::put_map(self, map).await
             }
+            async fn put_map_if_current(
+                &self,
+                map: ProductionMapDefinition,
+                expected_revision: &str,
+            ) -> Result<String, ProductionMapError> {
+                let revision = super::wip_route::production_map_fingerprint(&map);
+                maps::put_map(self, map, Some(expected_revision)).await?;
+                Ok(revision)
+            }
 
             async fn put_maps_batch(
                 &self,

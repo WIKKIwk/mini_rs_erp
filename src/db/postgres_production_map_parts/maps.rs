@@ -40,7 +40,7 @@ impl PostgresProductionMapStore {
     async fn put_map(&self, map: ProductionMapDefinition) -> Result<(), ProductionMapError> {
         reject_order_number_immutable(&self.pool, &map).await?;
         reject_duplicate_order_number(&self.pool, &map).await?;
-        put_map_inner(&self.pool, &map).await
+        put_map_inner(&self.pool, &map, None).await.map(|_| ())
     }
 
     async fn put_maps_batch(

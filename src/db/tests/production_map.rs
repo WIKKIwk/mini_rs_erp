@@ -94,6 +94,21 @@ async fn postgres_production_map_store_persists_maps_sequences_and_queue_states(
     .await
     .unwrap();
     assert!(queue_position_preserved);
+    let (opened, revision, _) = service.map_for_edit("zakaz-1001").await.unwrap();
+    let mut first_edit = opened.map.clone();
+    first_edit.nodes[1].x += 20.0;
+    let (_, saved_revision) = service.upsert_map_if_current(first_edit.clone(), &revision).await.unwrap();
+    assert_eq!(service.map_for_edit("zakaz-1001").await.unwrap().1, saved_revision);
+    let mut second_edit = opened.map;
+    second_edit.nodes[1].y += 20.0;
+    assert_eq!(
+        store.put_map_if_current(second_edit, &revision).await,
+        Err(ProductionMapError::MapEditConflict),
+    );
+    assert_eq!(
+        service.raw_map("zakaz-1001").await.unwrap().unwrap().nodes[1].x,
+        first_edit.nodes[1].x,
+    );
     assert_eq!(
         service.raw_map("zakaz-1001").await.unwrap().unwrap().duplicate_rezka_labels,
         Some(false)

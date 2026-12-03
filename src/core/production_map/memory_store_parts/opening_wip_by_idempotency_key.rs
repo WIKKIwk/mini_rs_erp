@@ -364,7 +364,7 @@ impl MemoryProductionMapStore {
             }
         }
         if let Some(map) = write.map_update.clone() {
-            maps::put_map(self, map).await?;
+            maps::put_map(self, map, None).await?;
         }
         let schedule_reservation_status = write.schedule_reservation_status;
         let sequence_updates = write.sequence_updates;

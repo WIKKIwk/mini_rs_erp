@@ -411,8 +411,8 @@ pub(super) async fn load_order_run_session<'e, E: sqlx::Executor<'e, Database = 
     row.map(progress_session_from_row).transpose()
 }
 
-pub(super) async fn load_order_run_sessions_for_order(
-    pool: &PgPool,
+pub(super) async fn load_order_run_sessions_for_order<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
     order_id: &str,
 ) -> Result<Vec<OrderRunSession>, ProductionMapError> {
     let order_id = order_id.trim();
@@ -420,12 +420,12 @@ pub(super) async fn load_order_run_sessions_for_order(
         return Ok(Vec::new());
     }
     let order_ids = vec![order_id.to_string()];
-    let mut sessions = load_order_run_sessions_for_orders(pool, &order_ids).await?;
+    let mut sessions = load_order_run_sessions_for_orders(executor, &order_ids).await?;
     Ok(sessions.remove(order_id).unwrap_or_default())
 }
 
-pub(super) async fn load_order_run_sessions_for_orders(
-    pool: &PgPool,
+pub(super) async fn load_order_run_sessions_for_orders<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
     order_ids: &[String],
 ) -> Result<BTreeMap<String, Vec<OrderRunSession>>, ProductionMapError> {
     let order_ids = order_ids
@@ -447,7 +447,7 @@ pub(super) async fn load_order_run_sessions_for_orders(
          ORDER BY order_id ASC, started_at ASC, session_id ASC",
     )
     .bind(&order_ids)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
     let mut sessions = BTreeMap::new();

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::production_map::*;
 use crate::core::{
@@ -134,6 +134,58 @@ async fn started_stage_is_immutable_but_future_stage_can_be_replaced() {
         .upsert_map(replaced_future_stage)
         .await
         .expect("future route removal");
+}
+
+#[tokio::test]
+async fn map_edit_locks_a_started_occurrence_and_keeps_legacy_fallback() {
+    let store = std::sync::Arc::new(MemoryProductionMapStore::new());
+    let service = service_with_default_apparatus(store.clone()).await;
+    let order_id = "zakaz-repeat-laminator";
+    let mut original = canonical_two_stage_map(
+        order_id, LAMINATION_ID, "First pass", LAMINATION_ID, "Second pass",
+    );
+    original.order_number = "1234".into();
+    original.image_id = "original-photo".into();
+    service.upsert_map(original.clone()).await.unwrap();
+    store.put_apparatus_queue_states(
+        LAMINATION_ID,
+        BTreeMap::from([(order_id.into(), "in_progress".into())]),
+    ).await.unwrap();
+    let (_, _, locked) = service.map_for_edit(order_id).await.unwrap();
+    assert_eq!(locked, BTreeSet::from(["apparatus".into(), "second".into()]));
+    store.put_order_run_session(OrderRunSession {
+        session_id: "first-pass-session".into(),
+        apparatus: LAMINATION_ID.into(),
+        order_id: order_id.into(),
+        stage_node_id: "apparatus".into(),
+        status: OrderRunStatus::Active,
+        worker_role: "aparatchi".into(),
+        worker_ref: "worker".into(),
+        worker_display_name: "Worker".into(),
+        started_at_unix: 1,
+        updated_at_unix: 1,
+        payload_json: serde_json::json!({}),
+    }).await.unwrap();
+
+    let (opened, revision, locked) = service.map_for_edit(order_id).await.unwrap();
+    assert_eq!(locked, BTreeSet::from(["apparatus".into()]));
+    let mut changed = opened.map.clone();
+    changed.nodes[1].x += 10.0;
+    assert_eq!(
+        service.upsert_map_if_current(changed, &revision).await,
+        Err(ProductionMapError::StartedProductionMapStageLocked),
+    );
+    let mut changed = opened.map;
+    changed.nodes[2].x += 20.0;
+    changed.image_id.clear();
+    let (saved, saved_revision) = service.upsert_map_if_current(changed.clone(), &revision).await.unwrap();
+    assert_eq!(saved.map.nodes[2].x, changed.nodes[2].x);
+    assert_eq!(saved.map.image_id, "original-photo");
+    assert_ne!(saved_revision, revision);
+    assert_eq!(
+        service.upsert_map_if_current(changed, &revision).await,
+        Err(ProductionMapError::MapEditConflict),
+    );
 }
 
 #[tokio::test]

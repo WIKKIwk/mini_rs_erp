@@ -14,9 +14,16 @@ pub(super) async fn maps(
 pub(super) async fn put_map(
     store: &MemoryProductionMapStore,
     map: ProductionMapDefinition,
+    expected_revision: Option<&str>,
 ) -> Result<(), ProductionMapError> {
     let order_id = map.id.trim().to_string();
     let mut maps = store.maps.write().await;
+    if let Some(expected) = expected_revision
+        && maps.get(&order_id).map(super::super::wip_route::production_map_fingerprint).as_deref()
+            != Some(expected)
+    {
+        return Err(ProductionMapError::MapEditConflict);
+    }
     reject_order_number_immutable(&maps, &map)?;
     let order_number = map.order_number.trim();
     if !order_number.is_empty() {

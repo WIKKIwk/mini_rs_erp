@@ -348,12 +348,6 @@ fn closed_order_freeze_log_entry(freeze: &OrderFreezeAuditRecord) -> ProductionO
     }
 }
 
-fn insert_apparatus_id(target: &mut BTreeSet<ApparatusId>, value: &str) {
-    if let Ok(apparatus_id) = ApparatusId::new(value.trim().to_string()) {
-        target.insert(apparatus_id);
-    }
-}
-
 fn effective_apparatus_id(node: &ProductionMapNode) -> Option<ApparatusId> {
     node.canonical_apparatus_id()
 }

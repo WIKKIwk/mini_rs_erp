@@ -38,6 +38,7 @@ pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMa
         ProductionMapError::StartedProductionMapStageLocked => {
             conflict("production_map_started_stage_locked")
         }
+        ProductionMapError::MapEditConflict => conflict("production_map_edit_conflict"),
         ProductionMapError::ApparatusTransferReasonRequired => {
             bad_request("apparatus_transfer_reason_required")
         }

@@ -11,7 +11,7 @@ impl MemoryProductionMapStore {
     }
 
     async fn put_map(&self, map: ProductionMapDefinition) -> Result<(), ProductionMapError> {
-        maps::put_map(self, map).await
+        maps::put_map(self, map, None).await
     }
 
     async fn put_maps_batch(

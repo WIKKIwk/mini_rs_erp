@@ -248,14 +248,31 @@ impl ProductionMapService {
         if map_id.is_empty() {
             return Err(ProductionMapError::MissingId);
         }
-        let Some(mut map) = self.raw_map(map_id).await? else {
+        let Some(map) = self.raw_map(map_id).await? else {
             return Ok(None);
         };
+        Self::saved_map_for_read(map).map(Some)
+    }
+
+    pub(crate) async fn map_for_edit(
+        &self,
+        map_id: &str,
+    ) -> Result<(ProductionMapSaved, String, BTreeSet<String>), ProductionMapError> {
+        let map = self.raw_map(map_id).await?.ok_or(ProductionMapError::MapNotFound)?;
+        let revision = super::wip_route::production_map_fingerprint(&map);
+        let facts = self.store.map_edit_facts(map.id.trim()).await?;
+        let locked = facts.locked_nodes(&map, false);
+        Ok((Self::saved_map_for_read(map)?, revision, locked))
+    }
+
+    fn saved_map_for_read(
+        mut map: ProductionMapDefinition,
+    ) -> Result<ProductionMapSaved, ProductionMapError> {
         if map.code.trim().is_empty() && !map.order_number.trim().is_empty() {
             map.code = map.order_number.trim().to_string();
         }
         let program = compile_map(&map)?;
-        Ok(Some(ProductionMapSaved { map, program }))
+        Ok(ProductionMapSaved { map, program })
     }
 
     async fn reject_started_stage_changes(
@@ -266,107 +283,10 @@ impl ProductionMapService {
         let Some(previous) = self.raw_map(&next.id).await? else {
             return Ok(());
         };
-        let order_id = previous.id.trim();
-        for control in self.store.stage_order_control_states().await? {
-            if control.order_id != order_id || control.state == OrderControlState::Active { continue; }
-            let apparatus = control.freeze_request.as_ref().map(|r| r.target_apparatus.as_str()).unwrap_or_default();
-            if !chain::linear_work_stages(next).iter().any(|stage|
-                stage.node_id == control.stage_node_id && stage.apparatus_id.as_deref() == Some(apparatus)) {
-                return Err(ProductionMapError::StartedProductionMapStageLocked);
-            }
-        }
-        let mut started_apparatus = BTreeSet::<ApparatusId>::new();
-
-        for (apparatus, states) in self.store.apparatus_queue_states().await? {
-            let Some(state) = states.get(order_id) else {
-                continue;
-            };
-            let state = queue_state::ApparatusQueueOrderState::parse(state);
-            if state != Some(queue_state::ApparatusQueueOrderState::Pending)
-                && !(allow_preflight_edit
-                    && state == Some(queue_state::ApparatusQueueOrderState::PrintPreflight))
-            {
-                insert_apparatus_id(&mut started_apparatus, &apparatus);
-            }
-        }
-        for session in self.store.order_run_sessions_for_order(order_id).await? {
-            insert_apparatus_id(&mut started_apparatus, &session.apparatus);
-        }
-        let batches = self.store.progress_batches_for_order(order_id).await?;
-        super::wip_route::validate_map_wip_routes(&previous, next, &batches)?;
-        for batch in batches {
-            insert_apparatus_id(&mut started_apparatus, &batch.apparatus);
-            insert_apparatus_id(&mut started_apparatus, &batch.current_apparatus);
-            insert_apparatus_id(&mut started_apparatus, &batch.used_by_apparatus);
-            insert_apparatus_id(&mut started_apparatus, &batch.processed_by_apparatus);
-        }
-        if started_apparatus.is_empty() {
-            return Ok(());
-        }
-        if previous.products != next.products {
-            return Err(ProductionMapError::StartedProductionMapStageLocked);
-        }
-
-        let mut locked_node_ids = previous
-            .nodes
-            .iter()
-            .filter(|node| node.kind == ProductionMapNodeKind::Apparatus)
-            .filter(|node| {
-                node.canonical_apparatus_id()
-                    .is_some_and(|apparatus_id| started_apparatus.contains(&apparatus_id))
-            })
-            .map(|node| node.id.clone())
-            .collect::<BTreeSet<_>>();
-        let locked_group_ids = previous
-            .nodes
-            .iter()
-            .filter(|node| locked_node_ids.contains(&node.id))
-            .map(|node| node.alternative_group_id.trim())
-            .filter(|group_id| !group_id.is_empty())
-            .map(str::to_string)
-            .collect::<BTreeSet<_>>();
-        if !locked_group_ids.is_empty() {
-            locked_node_ids.extend(
-                previous
-                    .nodes
-                    .iter()
-                    .filter(|node| locked_group_ids.contains(node.alternative_group_id.trim()))
-                    .map(|node| node.id.clone()),
-            );
-        }
-        if locked_node_ids.is_empty() {
-            return Ok(());
-        }
-
-        let locked_node_changed = locked_node_ids.iter().any(|node_id| {
-            let previous_node = previous.nodes.iter().find(|node| node.id == *node_id);
-            let next_node = next.nodes.iter().find(|node| node.id == *node_id);
-            previous_node != next_node
-        });
-        if locked_node_changed {
-            return Err(ProductionMapError::StartedProductionMapStageLocked);
-        }
-
-        // An incoming edge is part of the already executed route. Outgoing
-        // edges may still be rewired so admins can replace future stages.
-        let previous_incoming = previous
-            .edges
-            .iter()
-            .filter(|edge| locked_node_ids.contains(&edge.to))
-            .collect::<Vec<_>>();
-        let next_incoming = next
-            .edges
-            .iter()
-            .filter(|edge| locked_node_ids.contains(&edge.to))
-            .collect::<Vec<_>>();
-        let incoming_edges_changed = previous_incoming.len() != next_incoming.len()
-            || previous_incoming
-                .iter()
-                .any(|edge| !next_incoming.contains(edge));
-        if incoming_edges_changed {
-            return Err(ProductionMapError::StartedProductionMapStageLocked);
-        }
-        Ok(())
+        let facts = self.store.map_edit_facts(previous.id.trim()).await?;
+        let locked = facts.locked_nodes(&previous, allow_preflight_edit);
+        super::wip_route::validate_map_wip_routes(&previous, next, &facts.batches)?;
+        super::map_edit::validate_locked_stages(&previous, next, &locked, &facts.controls)
     }
 
     pub(crate) async fn set_order_print_side(
@@ -390,17 +310,50 @@ impl ProductionMapService {
         &self,
         map: ProductionMapDefinition,
     ) -> Result<ProductionMapSaved, ProductionMapError> {
-        if !map.id.starts_with("template-")
-            && let Some(previous) = self.store.map_by_id(map.id.trim()).await?
-            && !previous.order_number.trim().is_empty()
-            && crate::core::order_edit::calculation_map_changed(&previous, &map)
+        self.save_map_edit(map, None).await.map(|(saved, _)| saved)
+    }
+
+    pub(crate) async fn upsert_map_if_current(
+        &self,
+        map: ProductionMapDefinition,
+        expected_revision: &str,
+    ) -> Result<(ProductionMapSaved, String), ProductionMapError> {
+        let _guard = self.queue_action_guard().await;
+        let (saved, revision) = self.save_map_edit(map, Some(expected_revision)).await?;
+        Ok((saved, revision.ok_or(ProductionMapError::StoreFailed)?))
+    }
+
+    async fn save_map_edit(
+        &self,
+        mut map: ProductionMapDefinition,
+        expected_revision: Option<&str>,
+    ) -> Result<(ProductionMapSaved, Option<String>), ProductionMapError> {
+        let previous = self.raw_map(map.id.trim()).await?;
+        if let Some(expected) = expected_revision
+            && previous.as_ref().map(super::wip_route::production_map_fingerprint).as_deref()
+                != Some(expected)
         {
-            return Err(ProductionMapError::OpenedOrderCalculationLocked);
+            return Err(ProductionMapError::MapEditConflict);
+        }
+        if let Some(previous) = previous {
+            let opened_order = !previous.id.starts_with("template-")
+                && !previous.order_number.trim().is_empty();
+            if opened_order && crate::core::order_edit::calculation_map_changed(&previous, &map) {
+                return Err(ProductionMapError::OpenedOrderCalculationLocked);
+            }
+            if expected_revision.is_some() || (opened_order && map.image_id.trim().is_empty()) {
+                map.image_id = previous.image_id;
+            }
         }
         let saved = self.prepare_map_for_save(map).await?;
-        self.store.put_map(saved.map.clone()).await?;
+        let revision = if let Some(expected) = expected_revision {
+            Some(self.store.put_map_if_current(saved.map.clone(), expected).await?)
+        } else {
+            self.store.put_map(saved.map.clone()).await?;
+            None
+        };
         self.notify_live();
-        Ok(saved)
+        Ok((saved, revision))
     }
 
     /// Validation shared by ordinary saves and atomic Telegram order completion.

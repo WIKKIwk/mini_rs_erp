@@ -227,6 +227,27 @@ pub async fn production_maps(
                         .ok_or_else(|| not_found("map_not_found"))?;
                     return Ok(json_response(saved));
                 }
+                if query.edit {
+                    authorize_any_capability(
+                        &state,
+                        &headers,
+                        &[
+                            Capability::AdminAccess,
+                            Capability::ProductionMapManage,
+                            Capability::ProductionMapEdit,
+                        ],
+                    )
+                    .await?;
+                    let (saved, revision, locked) = state.production_maps.map_for_edit(query.id.trim())
+                        .await
+                        .map_err(production_map_error)?;
+                    return Ok(json_response(serde_json::json!({
+                        "map": saved.map,
+                        "program": saved.program,
+                        "edit_revision": revision,
+                        "locked_node_ids": locked,
+                    })));
+                }
                 let saved = state
                     .production_maps
                     .map(&query.id)
@@ -267,6 +288,14 @@ pub async fn production_maps(
             }
             super::combos::validate_combo_map_catalog_identity(&state, &input).await?;
             super::combos::validate_combo_map_update(&input, previous_combo.as_ref())?;
+            if let Some(expected) = query.expected_revision {
+                let (saved, revision) = state.production_maps.upsert_map_if_current(input, &expected)
+                    .await
+                    .map_err(production_map_error)?;
+                return Ok(json_response(serde_json::json!({
+                    "map": saved.map, "program": saved.program, "edit_revision": revision,
+                })));
+            }
             assign_order_number_if_missing(&state, &mut input)
                 .await
                 .map_err(production_map_error)?;
@@ -298,6 +327,9 @@ pub async fn production_maps(
 pub struct ProductionMapsQuery {
     #[serde(default)]
     id: String,
+    #[serde(default)]
+    edit: bool,
+    expected_revision: Option<String>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]

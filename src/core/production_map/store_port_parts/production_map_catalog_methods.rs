@@ -162,6 +162,25 @@ macro_rules! production_map_catalog_methods {
                 Ok(records)
             }
             async fn put_map(&self, map: ProductionMapDefinition) -> StoreResult<()>;
+            async fn map_edit_facts(&self, order_id: &str) -> StoreResult<super::map_edit::MapEditFacts> {
+                Ok(super::map_edit::MapEditFacts {
+                    queue_states: self.apparatus_queue_states().await?.into_iter()
+                        .filter_map(|(apparatus, mut states)| states.remove(order_id).map(|state| (apparatus, state)))
+                        .collect(),
+                    sessions: self.order_run_sessions_for_order(order_id).await?,
+                    batches: self.progress_batches_for_order(order_id).await?,
+                    controls: self.stage_order_control_states().await?.into_iter()
+                        .filter(|record| record.order_id == order_id)
+                        .collect(),
+                })
+            }
+            async fn put_map_if_current(
+                &self,
+                _map: ProductionMapDefinition,
+                _expected_revision: &str,
+            ) -> StoreResult<String> {
+                Err(ProductionMapError::StoreFailed)
+            }
             async fn put_maps_batch(&self, maps: &[ProductionMapDefinition]) -> StoreResult<()>;
             /// Persist a pending apparatus move and its queue positions together.
             /// Reject stale queue snapshots instead of overwriting a concurrent reorder.

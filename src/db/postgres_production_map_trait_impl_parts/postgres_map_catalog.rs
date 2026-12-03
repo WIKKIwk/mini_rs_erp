@@ -283,6 +283,24 @@ macro_rules! postgres_map_catalog {
             async fn put_map(&self, map: ProductionMapDefinition) -> Result<(), ProductionMapError> {
                 PostgresProductionMapStore::put_map(self, map).await
             }
+            async fn map_edit_facts(
+                &self,
+                order_id: &str,
+            ) -> Result<crate::core::production_map::map_edit::MapEditFacts, ProductionMapError> {
+                let mut conn = self.pool.acquire().await.map_err(|_| ProductionMapError::StoreFailed)?;
+                map_helpers::load_map_edit_facts(&mut conn, order_id).await
+            }
+            async fn put_map_if_current(
+                &self,
+                map: ProductionMapDefinition,
+                expected_revision: &str,
+            ) -> Result<String, ProductionMapError> {
+                reject_order_number_immutable(&self.pool, &map).await?;
+                reject_duplicate_order_number(&self.pool, &map).await?;
+                put_map_inner(&self.pool, &map, Some(expected_revision))
+                    .await?
+                    .ok_or(ProductionMapError::StoreFailed)
+            }
 
             async fn put_maps_batch(
                 &self,

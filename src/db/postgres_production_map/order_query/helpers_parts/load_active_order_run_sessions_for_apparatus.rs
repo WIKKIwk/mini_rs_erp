@@ -121,40 +121,7 @@ pub(super) async fn load_progress_batches_for_worker(
 }
 
 
-pub(super) async fn load_progress_batches_for_order(
-    pool: &PgPool,
-    order_id: &str,
-) -> Result<Vec<OrderProgressBatch>, ProductionMapError> {
-    let order_id = order_id.trim();
-    if order_id.is_empty() {
-        return Ok(Vec::new());
-    }
-    let order_ids = vec![order_id.to_string()];
-    let mut batches = load_progress_batches_for_orders(pool, &order_ids).await?;
-    Ok(batches.remove(order_id).unwrap_or_default())
-}
-
-pub(super) async fn load_progress_batches_for_orders(
-    pool: &PgPool,
-    order_ids: &[String],
-) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
-    load_queue_control_batches(pool, order_ids, &[]).await
-}
-
-pub(super) async fn load_queue_control_batches(
-    pool: &PgPool,
-    order_ids: &[String],
-    peer_ids: &[String],
-) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
-    let order_ids = order_ids
-        .iter()
-        .map(|order_id| order_id.trim().to_string())
-        .filter(|order_id| !order_id.is_empty())
-        .collect::<Vec<_>>();
-    if order_ids.is_empty() && peer_ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    const SELECT_BATCHES: &str = "SELECT batch.batch_id, batch.revision, batch.session_id,
+const SELECT_ORDER_PROGRESS_BATCHES: &str = "SELECT batch.batch_id, batch.revision, batch.session_id,
                 COALESCE(EXTRACT(EPOCH FROM batch.production_started_at)::bigint, 0) AS started_at_unix,
                 EXTRACT(EPOCH FROM batch.production_completed_at)::bigint AS completed_at_unix,
                 batch.canonical_apparatus_id AS apparatus, batch.order_id, batch.action, batch.status,
@@ -182,6 +149,47 @@ pub(super) async fn load_queue_control_batches(
                 description,
                 payload_json
          FROM mini_progress_batches AS batch";
+
+pub(super) async fn load_progress_batches_for_order<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
+    order_id: &str,
+) -> Result<Vec<OrderProgressBatch>, ProductionMapError> {
+    let order_id = order_id.trim();
+    if order_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!("{SELECT_ORDER_PROGRESS_BATCHES} WHERE batch.order_id = $1
+        ORDER BY updated_at DESC, created_at DESC, batch_id DESC");
+    sqlx::query_as::<_, ProgressBatchRow>(&sql)
+        .bind(order_id)
+        .fetch_all(executor)
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?
+        .into_iter()
+        .map(progress_batch_from_row)
+        .collect()
+}
+
+pub(super) async fn load_progress_batches_for_orders(
+    pool: &PgPool,
+    order_ids: &[String],
+) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
+    load_queue_control_batches(pool, order_ids, &[]).await
+}
+
+pub(super) async fn load_queue_control_batches(
+    pool: &PgPool,
+    order_ids: &[String],
+    peer_ids: &[String],
+) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
+    let order_ids = order_ids
+        .iter()
+        .map(|order_id| order_id.trim().to_string())
+        .filter(|order_id| !order_id.is_empty())
+        .collect::<Vec<_>>();
+    if order_ids.is_empty() && peer_ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     // Keep peers partitioned by every persisted input to chain::ProjectionMap::route.
     // Raw values deliberately distinguish even more cases than the route cache.
     // Detail rows retain their full identity and chronological order.
@@ -196,7 +204,7 @@ pub(super) async fn load_queue_control_batches(
                  peer.payload_json->'next_stage_node_id', peer.payload_json->'wip_route_binding'
     )";
     let predicate = if peer_ids.is_empty() { "batch.order_id = ANY($1)" } else { WITH_PEERS };
-    let sql = format!("{SELECT_BATCHES} WHERE {predicate}
+    let sql = format!("{SELECT_ORDER_PROGRESS_BATCHES} WHERE {predicate}
         ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC");
     let mut query = sqlx::query_as::<_, ProgressBatchRow>(&sql).bind(&order_ids);
     if !peer_ids.is_empty() {
