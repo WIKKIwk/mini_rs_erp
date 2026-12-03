@@ -405,7 +405,7 @@ async fn verify_legacy_bin_access(bins: &PostgresWasteBinStore, receiver: &Queue
         .unwrap();
     let access = bin_access("Eski bo‘sh quti", &[APPARATUS]);
     let configured = bins
-        .configure("OLD-EMPTY", &access, receiver)
+        .configure("OLD-EMPTY", None, None, &access, receiver)
         .await
         .unwrap();
     assert_eq!(configured["qr_payload"], empty["qr_payload"]);
@@ -440,10 +440,13 @@ async fn verify_bin_race_and_scope(
     let shared_code = bin["code"].as_str().unwrap();
     let access = bin_access("Plyonka qutisi", &[FIRST, SECOND]);
     assert_eq!(
-        bins.configure(shared_code, &access, &ali).await,
+        bins.configure(shared_code, None, None, &access, &ali).await,
         Err(WasteBinError::Forbidden),
     );
-    let edited = bins.configure(shared_code, &access, receiver).await.unwrap();
+    let edited = bins
+        .configure(shared_code, None, None, &access, receiver)
+        .await
+        .unwrap();
     assert_eq!(edited["name"], "Plyonka qutisi");
     assert_eq!(edited["qr_payload"], bin["qr_payload"]);
     // A bin configured by the old app already has an apparatus assignment.

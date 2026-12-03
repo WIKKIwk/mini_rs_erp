@@ -87,6 +87,12 @@ async fn waste_bin_lifecycle() {
     .execute(&mut *init)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/postgres/0224_waste_bin_weight_configuration.sql"
+    ))
+    .execute(&mut *init)
+    .await
+    .unwrap();
     drop(init);
 
     let pool = PgPoolOptions::new()
@@ -123,7 +129,7 @@ async fn waste_bin_lifecycle() {
         Err(WasteBinError::Forbidden)
     );
     let renamed = store
-        .configure("OLD-EMPTY", &access, &receiver)
+        .configure("OLD-EMPTY", None, None, &access, &receiver)
         .await
         .unwrap();
     assert_eq!(renamed["name"], "Quruq chiqindi");
@@ -206,6 +212,12 @@ async fn waste_bin_lifecycle() {
     let initial = store.assign(first_code, REZKA, &ali).await.unwrap();
     assert_eq!(initial["cycle"]["apparatus_name"], "Rezka");
     assert_eq!(initial["cycle"]["expected_kg"], 0.0);
+    assert_eq!(
+        store
+            .configure(first_code, Some(6.0), Some(1.0), &access, &receiver)
+            .await,
+        Err(WasteBinError::Conflict)
+    );
     let first = initial["cycle"]["id"].as_str().unwrap();
     assert_eq!(
         store.assign(second_code, REZKA, &vali).await,
@@ -340,6 +352,24 @@ async fn waste_bin_lifecycle() {
         store.history(first_code).await.unwrap()["cycles"][0]["receipt"],
         *receipt
     );
+    assert_eq!(
+        store
+            .configure(first_code, None, Some(-1.0), &access, &receiver)
+            .await,
+        Err(WasteBinError::InvalidInput)
+    );
+    let changed = store
+        .configure(first_code, Some(6.25), None, &access, &receiver)
+        .await
+        .unwrap();
+    assert_eq!(changed["tare_kg"], 6.25);
+    assert_eq!(changed["tolerance_kg"], 0.5);
+    let changed = store
+        .configure(first_code, None, Some(1.0), &access, &receiver)
+        .await
+        .unwrap();
+    assert_eq!(changed["tare_kg"], 6.25);
+    assert_eq!(changed["tolerance_kg"], 1.0);
     let reopened = store.assign(first_code, BOSMA, &vali).await.unwrap();
     assert_ne!(reopened["cycle"]["id"], first);
     assert_eq!(
@@ -359,6 +389,14 @@ async fn waste_bin_lifecycle() {
             .len(),
         2
     );
+    let next = reopened["cycle"]["id"].as_str().unwrap();
+    let received = store
+        .receive(first_code, next, "main", 7.0, "manual", "", &receiver)
+        .await
+        .unwrap();
+    assert_eq!(received["cycle"]["receipt"]["tare_kg"], 6.25);
+    assert_eq!(received["cycle"]["receipt"]["net_kg"], 0.75);
+    assert_eq!(received["cycle"]["receipt"]["outside_tolerance"], false);
 
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))

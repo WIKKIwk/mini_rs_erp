@@ -226,6 +226,14 @@ async fn receiver_can_configure_bins_with_apparatuses_and_no_operator_selection(
         call(&router, CONFIGURE, &receiver, Some(legacy_input)).await.0,
         StatusCode::SERVICE_UNAVAILABLE
     );
+    input["tare_kg"] = json!(6.25);
+    input["tolerance_kg"] = json!(0);
+    assert_eq!(
+        call(&router, CONFIGURE, &receiver, Some(input.clone()))
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
     input["apparatus_ids"] = json!(["apparatus:default:missing"]);
     assert_eq!(
         call(&router, CONFIGURE, &receiver, Some(input)).await.0,

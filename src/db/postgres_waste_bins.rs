@@ -332,19 +332,40 @@ impl PostgresWasteBinStore {
     pub async fn configure(
         &self,
         raw_code: &str,
+        tare_kg: Option<f64>,
+        tolerance_kg: Option<f64>,
         access: &WasteBinAccessInput,
         actor: &QueueActionActor,
     ) -> Result<Value, WasteBinError> {
         receiver(actor)?;
         let access = access.normalized()?;
         let code = code(raw_code)?;
+        let tare = tare_kg.map(units).transpose()?;
+        let tolerance = tolerance_kg.map(units).transpose()?;
         let mut tx = self.pool.begin().await?;
         let bins = lock_bins(&mut tx, std::slice::from_ref(&code)).await?;
-        if !bins[0].matches_access(&access) {
-            if read::current_cycle(&mut tx, &code).await?.is_some() {
-                return Err(WasteBinError::Conflict);
-            }
+        let bin = &bins[0];
+        let tare = tare.unwrap_or(bin.tare_units);
+        let tolerance = tolerance.unwrap_or(bin.tolerance_units);
+        let access_changed = !bin.matches_access(&access);
+        let weights_changed = tare != bin.tare_units || tolerance != bin.tolerance_units;
+        if (access_changed || weights_changed)
+            && read::current_cycle(&mut tx, &code).await?.is_some()
+        {
+            return Err(WasteBinError::Conflict);
+        }
+        if access_changed {
             access::write(&mut tx, &code, &access).await?;
+        }
+        if weights_changed {
+            sqlx::query(
+                "UPDATE mini_waste_bins SET tare_units = $2, tolerance_units = $3 WHERE code = $1",
+            )
+            .bind(&code)
+            .bind(tare)
+            .bind(tolerance)
+            .execute(&mut *tx)
+            .await?;
         }
         let result = read::bin_snapshot(&mut tx, &code, None).await?;
         tx.commit().await?;

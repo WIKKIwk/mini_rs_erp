@@ -402,6 +402,8 @@ async fn register(
 #[serde(deny_unknown_fields)]
 struct ConfigureRequest {
     code: String,
+    tare_kg: Option<f64>,
+    tolerance_kg: Option<f64>,
     name: String,
     apparatus_ids: Vec<String>,
     #[serde(rename = "operators")]
@@ -419,7 +421,17 @@ async fn configure(
         apparatus_ids: input.apparatus_ids,
     };
     operators::validate_apparatuses(&state, &access.apparatus_ids).await?;
-    result(store(&state)?.configure(&input.code, &access, &actor).await)
+    result(
+        store(&state)?
+            .configure(
+                &input.code,
+                input.tare_kg,
+                input.tolerance_kg,
+                &access,
+                &actor,
+            )
+            .await,
+    )
 }
 
 #[derive(Deserialize)]
