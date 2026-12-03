@@ -163,6 +163,12 @@ macro_rules! postgres_map_catalog {
                 PostgresProductionMapStore::maps(self).await
             }
 
+            async fn order_page_stamp(&self) -> Result<Option<(String, u64)>, ProductionMapError> {
+                let (epoch, rev): (String, i64) = sqlx::query_as(
+                    "SELECT epoch::text, SUM(ticks)::bigint FROM mini_order_page_revision GROUP BY epoch"
+                ).fetch_one(&self.pool).await.map_err(|_| ProductionMapError::StoreFailed)?;
+                Ok(Some((epoch, u64::try_from(rev).map_err(|_| ProductionMapError::StoreFailed)?)))
+            }
             async fn order_catalog_maps(&self) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
                 catalog_helpers::load_order_catalog_maps(&self.pool).await
             }

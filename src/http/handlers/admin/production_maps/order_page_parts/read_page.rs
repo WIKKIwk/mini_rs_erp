@@ -3,7 +3,42 @@
 pub(super) async fn read_page(
     state: &AppState,
     principal: &Principal,
+    query: OrderPageQuery,
+) -> Result<Option<serde_json::Value>, AdminError> {
+    let Some((epoch, revision)) = order_page_stamp(state, &query.view, &query.projection).await?
+    else {
+        return read_page_at(state, principal, query, None).await;
+    };
+    let mut scoped = state.clone();
+    scoped.production_maps = state.production_maps
+        .order_page_reader(&epoch, revision, &state.apparatus).await;
+    // V2 compares the public clock with detail, queue and mutation replies.
+    // The cursor alone uses the database clock across processes.
+    let wire = (state.production_maps.snapshot_epoch(), state.production_maps.snapshot_revision());
+    let result = read_page_at(&scoped, principal, query, Some(wire)).await?;
+    let after = state.production_maps.order_page_stamp().await.map_err(production_map_error)?;
+    if after != Some((epoch, revision)) {
+        return Err(conflict("order_page_changed"));
+    }
+    Ok(result)
+}
+
+pub(super) async fn order_page_stamp(
+    state: &AppState,
+    view: &str,
+    projection: &str,
+) -> Result<Option<(String, u64)>, AdminError> {
+    if view == "orders" && (projection.is_empty() || projection == ORDERS_LIST_PROJECTION) {
+        return state.production_maps.order_page_stamp().await.map_err(production_map_error);
+    }
+    Ok(None)
+}
+
+async fn read_page_at(
+    state: &AppState,
+    principal: &Principal,
     mut query: OrderPageQuery,
+    wire: Option<(&str, u64)>,
 ) -> Result<Option<serde_json::Value>, AdminError> {
     query.search = query.search.trim().to_lowercase();
     query.apparatus = query.apparatus.trim().to_string();
@@ -77,7 +112,11 @@ pub(super) async fn read_page(
         return Err(conflict("order_page_changed"));
     }
     let initial_version = version(&scope, &epoch, revision, &pending_version);
-    if query.cursor.is_empty() && query.if_version == initial_version {
+    let response_version = |cursor_version: &str| match wire {
+        Some((epoch, revision)) => version(&scope, epoch, revision, cursor_version),
+        None => cursor_version.to_owned(),
+    };
+    if query.cursor.is_empty() && query.if_version == response_version(&initial_version) {
         return Ok(None);
     }
     offset(&query.cursor, &initial_version)?;
@@ -173,11 +212,12 @@ pub(super) async fn read_page(
     let (ids, mut customers, snapshot, revision, existing_ids) = if query.view == "orders"
         || query.apparatus == "unassigned"
     {
-        let (catalog, existing_ids) = state
+        let catalog = state
             .production_maps
-            .admin_order_catalog((query.view == "move").then_some(apparatus.as_str()))
+            .shared_order_catalog((query.view == "move").then_some(apparatus.as_str()))
             .await
             .map_err(production_map_error)?;
+        let (catalog, existing_ids) = catalog.as_ref();
         let customers = if query.projection == ORDERS_LIST_PROJECTION && query.search.is_empty() {
             BTreeMap::new()
         } else {
@@ -206,7 +246,7 @@ pub(super) async fn read_page(
             })
             .map(|map| map.id.clone())
             .collect::<Vec<_>>();
-        (ids, customers, None, revision, existing_ids)
+        (ids, customers, None, revision, existing_ids.clone())
     } else {
         let (snapshot, revision) = state
             .production_maps
@@ -375,10 +415,12 @@ pub(super) async fn read_page(
         return Err(conflict("order_page_changed"));
     }
     payload["ok"] = true.into();
+    let (epoch, revision) = wire.unwrap_or((epoch, revision));
+    let validator = response_version(&page_version);
     payload["epoch"] = epoch.into();
     payload["rev"] = revision.into();
     payload["scope"] = scope.into();
-    payload["version"] = page_version.clone().into();
+    payload["version"] = validator.into();
     payload["offset"] = start.into();
     payload["total"] = total.into();
     payload["order_ids"] = serde_json::json!(selected);

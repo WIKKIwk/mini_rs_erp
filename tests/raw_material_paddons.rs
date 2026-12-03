@@ -576,6 +576,7 @@ async fn verify_seriyo_workflow(
     store.update_owned_material_warehouses(&master.ref_, MaterialWarehousesUpdate {
         item_code: item_code.into(),
         warehouses: vec!["Own".into(), "Shared".into()],
+        ..Default::default()
     }).await.unwrap();
     assert_eq!(
         sqlx::query_scalar::<_, String>("SELECT scope_kind FROM mini_preparation_material_warehouse_scopes

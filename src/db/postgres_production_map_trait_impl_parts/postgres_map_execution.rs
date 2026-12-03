@@ -271,6 +271,21 @@ macro_rules! postgres_map_execution {
                 PostgresProductionMapStore::correct_progress_batch(self, current, input, actor).await
             }
 
+            async fn audit_batches_and_duplicate_candidates(&self)
+                -> Result<(Vec<OrderProgressBatch>, Option<std::collections::BTreeSet<String>>), ProductionMapError> {
+                let failed = |_| ProductionMapError::StoreFailed;
+                let mut tx = self.pool.begin().await.map_err(failed)?;
+                sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    .execute(&mut *tx).await.map_err(failed)?;
+                let candidates: Vec<String> = sqlx::query_scalar(
+                    "SELECT b.batch_id FROM mini_audit_qr_groups g JOIN mini_progress_batches b
+                     ON mini_audit_qr_key(b.qr_payload)=g.key WHERE g.members>1"
+                ).fetch_all(&mut *tx).await.map_err(failed)?;
+                let batches = load_progress_batches_for_audit(&mut *tx).await?;
+                tx.commit().await.map_err(failed)?;
+                Ok((batches, Some(candidates.into_iter().collect())))
+            }
+
             async fn progress_batches_for_audit(
                 &self,
             ) -> Result<Vec<OrderProgressBatch>, ProductionMapError> {

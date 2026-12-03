@@ -337,11 +337,13 @@ pub struct MaterialDelete {
     pub item_code: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialWarehousesUpdate {
     pub item_code: String,
     pub warehouses: Vec<String>,
+    pub expected_version: Option<String>,
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

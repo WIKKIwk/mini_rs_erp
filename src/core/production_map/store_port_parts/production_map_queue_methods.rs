@@ -251,6 +251,10 @@ macro_rules! production_map_queue_methods {
             ) -> StoreResult<OrderProgressBatch> {
                 Err(ProductionMapError::StoreFailed)
             }
+            async fn audit_batches_and_duplicate_candidates(&self)
+                -> StoreResult<(Vec<OrderProgressBatch>, Option<BTreeSet<String>>)> {
+                Ok((self.progress_batches_for_audit().await?, None))
+            }
             async fn progress_batches_for_audit(&self) -> StoreResult<Vec<OrderProgressBatch>> {
                 self.wip_progress_batches(WipProgressBatchQuery::new(
                     "", "", "", None, true, "", 10_000,

@@ -67,6 +67,62 @@ impl ProductionMapService {
         Ok((maps, ids.into_iter().collect()))
     }
 
+    /// Only the common catalogue belongs to this cache. Paging, search and
+    /// principal-bound responses are computed for each caller.
+    pub(crate) async fn shared_order_catalog(
+        &self,
+        apparatus: Option<&str>,
+    ) -> Result<Arc<OrderCatalog>, ProductionMapError> {
+        if let (Some(cell), None) = (&self.snapshot_cache.order_catalog, apparatus) {
+            return cell
+                .get_or_try_init(|| async { self.admin_order_catalog(None).await.map(Arc::new) })
+                .await
+                .cloned();
+        }
+        self.admin_order_catalog(apparatus).await.map(Arc::new)
+    }
+
+    pub(crate) async fn order_page_stamp(
+        &self,
+    ) -> Result<Option<(String, u64)>, ProductionMapError> {
+        self.store.order_page_stamp().await
+    }
+
+    /// The per-generation reader owns both its projection and apparatus caches.
+    /// Readers in flight keep their generation until their final database check.
+    pub(crate) async fn order_page_reader(
+        &self,
+        epoch: &str,
+        revision: u64,
+        apparatus: &crate::core::apparatus_standard::CanonicalApparatusService,
+    ) -> Self {
+        let mut slot = self.snapshot_cache.order_reader.lock().await;
+        if let Some(reader) = slot.as_ref()
+            && reader.snapshot_epoch() == epoch
+            && reader.snapshot_revision() == revision
+        {
+            return reader.clone();
+        }
+
+        let mut reader = self.clone();
+        reader.apparatus_resolver = Arc::new(CanonicalServiceApparatusResolver::new(
+            apparatus.independent_reader(),
+        ));
+        reader.snapshot_cache = Arc::new(ProductionSnapshotCache {
+            epoch: epoch.to_owned(),
+            revision: AtomicU64::new(revision),
+            order_catalog: Some(Default::default()),
+            ..Default::default()
+        });
+        // An older request can reach this lock after a newer one.
+        if slot.as_ref().is_none_or(|latest| {
+            latest.snapshot_epoch() != epoch || latest.snapshot_revision() < revision
+        }) {
+            *slot = Some(reader.clone());
+        }
+        reader
+    }
+
     pub async fn admin_move_page_configurations(
         &self,
     ) -> Result<Vec<Arc<RuntimeApparatusConfiguration>>, ProductionMapError> {

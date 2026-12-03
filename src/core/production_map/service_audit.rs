@@ -11,6 +11,11 @@ impl ProductionMapService {
     pub async fn audit_production_workflow(
         &self,
     ) -> Result<ProductionWorkflowAuditReport, ProductionMapError> {
+        self.workflow_audit_with_qr_candidates(true).await
+    }
+
+    pub(crate) async fn workflow_audit_with_qr_candidates(&self, use_candidates: bool)
+        -> Result<ProductionWorkflowAuditReport, ProductionMapError> {
         let maps = self.store.maps().await?;
         let maps_by_id = maps
             .iter()
@@ -68,7 +73,11 @@ impl ProductionMapService {
             );
         }
 
-        let stored_batches = self.store.progress_batches_for_audit().await?;
+        let (stored_batches, duplicate_candidates) = if use_candidates {
+            self.store.audit_batches_and_duplicate_candidates().await?
+        } else {
+            (self.store.progress_batches_for_audit().await?, None)
+        };
         let mut batches_by_id = BTreeMap::<String, OrderProgressBatch>::new();
         for batch in stored_batches {
             let batch_id = batch.batch_id.trim().to_string();
@@ -100,6 +109,9 @@ impl ProductionMapService {
                 batch,
                 &mut violations,
             );
+            if duplicate_candidates.as_ref().is_some_and(|ids| !ids.contains(&batch.batch_id)) {
+                continue;
+            }
             let qr = batch.qr_payload.trim();
             if !qr.is_empty() {
                 qr_owners

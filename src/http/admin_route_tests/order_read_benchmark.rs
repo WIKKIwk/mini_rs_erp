@@ -42,6 +42,18 @@ async fn clone_read_state(max_connections: u32, wait: Duration) -> AppState {
     state
 }
 
+// Benchmarks that intentionally model a cold generation advance the private
+// clone's durable clock as well as the legacy process-local clock.
+async fn advance_clone_revision(state: &AppState) {
+    let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    let name: String = sqlx::query_scalar("SELECT current_database()").fetch_one(&pool).await.unwrap();
+    assert_eq!(name, "erp_opt_clone");
+    sqlx::query("UPDATE mini_order_page_revision SET ticks=ticks+1 WHERE bucket=0")
+        .execute(&pool).await.unwrap();
+    pool.close().await;
+    state.production_maps.notify_live();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 #[ignore = "requires ERP_ORDER_BENCH_URL pointing to an isolated erp_opt_clone database"]
 async fn order_and_audit_pages_on_clone() {
@@ -70,7 +82,7 @@ async fn order_and_audit_pages_on_clone() {
     const PAGE: &str = "/v1/mobile/admin/production-maps/order-page";
     for clients in [1usize, 5, 10] {
         for round in 0..5 {
-            state.production_maps.notify_live();
+            advance_clone_revision(&state).await;
             let mut tasks = tokio::task::JoinSet::new();
             for index in 0..clients {
                 tasks.spawn(fetch(format!(
@@ -91,7 +103,7 @@ async fn order_and_audit_pages_on_clone() {
         }
     }
     for round in 0..5 {
-        state.production_maps.notify_live();
+        advance_clone_revision(&state).await;
         let (cold, first, cursor) = fetch(format!("{PAGE}?view=audit&limit=1")).await;
         let (next, second, _) = fetch(format!(
             "{PAGE}?view=audit&limit=1&cursor={}",
@@ -148,7 +160,7 @@ async fn parallel_queue_pages_on_clone() {
     }
     for round in 0..3 {
         for clients in [1, 10] {
-            state.production_maps.notify_live();
+            advance_clone_revision(&state).await;
             let start = Arc::new(tokio::sync::Barrier::new(clients + 1));
             let mut tasks = tokio::task::JoinSet::new();
             for (index, token) in tokens.iter().take(clients).cloned().enumerate() {
@@ -181,7 +193,7 @@ async fn queue_page_parity_on_clone() {
     let app = build_router(state.clone());
     let token = session_for(&state, PrincipalRole::Admin, "queue-parity").await;
     for search in ["", "bosma"] {
-        state.production_maps.notify_live();
+        advance_clone_revision(&state).await;
         let mut cursor = String::new();
         let mut page = 0;
         loop {
@@ -209,7 +221,7 @@ async fn queue_page_parity_on_clone() {
         .flat_map(|i| ids.iter().skip(i).step_by(11).cloned())
         .collect();
     for (layout, orders) in [ids, scattered].iter().enumerate() {
-        state.production_maps.notify_live();
+        advance_clone_revision(&state).await;
         for (page, group) in orders.chunks(20).enumerate() {
             let (snapshot, _) = state
                 .production_maps
@@ -243,7 +255,7 @@ async fn parallel_queue_pages_retry_after_invalidation_on_clone() {
         readers.push((token, uri, expected));
     }
     for round in 0..3 {
-        state.production_maps.notify_live();
+        advance_clone_revision(&state).await;
         let barrier = Arc::new(tokio::sync::Barrier::new(readers.len() + 1));
         let mut tasks = tokio::task::JoinSet::new();
         for (index, (token, uri, _)) in readers.iter().enumerate() {
@@ -256,7 +268,7 @@ async fn parallel_queue_pages_retry_after_invalidation_on_clone() {
         }
         barrier.wait().await;
         tokio::time::sleep(Duration::from_millis(80)).await;
-        state.production_maps.notify_live();
+        advance_clone_revision(&state).await;
         let mut conflicts = 0;
         while let Some(result) = tasks.join_next().await {
             let (index, (status, _, hash, _)) = result.unwrap();
@@ -274,4 +286,70 @@ async fn parallel_queue_pages_retry_after_invalidation_on_clone() {
         }
         println!("INVALIDATION {round} {conflicts} conflicts, 10 verified rereads");
     }
+}
+
+/// Serve the real router on a private Unix socket. Only the session store is
+/// local to the test. The driver starts two OS processes against one clone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "private ERP_ORDER_BENCH_URL and ERP_BENCH_SOCKET required"]
+async fn private_order_page_node() {
+    let socket = std::path::PathBuf::from(std::env::var_os("ERP_BENCH_SOCKET").unwrap());
+    let mut state = clone_read_state(16, Duration::from_secs(5)).await;
+    let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    state.preparation = Some(crate::db::postgres_preparation::PostgresPreparationStore::new(pool.clone()));
+    // The database clock must also work while a node has no LISTEN connection.
+    if std::env::var_os("ERP_BENCH_LISTEN").is_some() {
+        crate::db::postgres_production_map::realtime::start_listener(pool, state.production_maps.clone(), state.apparatus.clone()).unwrap();
+    }
+    let mut tokens = Vec::new();
+    for index in 0..10 {
+        tokens.push(session_for(&state, PrincipalRole::Admin, &format!("bench-reader-{index}")).await);
+    }
+    for owner in ["probe-owner", "other-owner"] {
+        tokens.push(session_for(&state, PrincipalRole::TayyorlovMasteri, owner).await);
+    }
+    std::fs::write(socket.with_extension("sessions"), serde_json::to_vec(&tokens).unwrap()).unwrap();
+    let app = build_router(state);
+    axum::serve(tokio::net::UnixListener::bind(socket).unwrap(), app).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "full audit parity on private ERP_ORDER_BENCH_URL"]
+async fn duplicate_qr_audit_on_clone() {
+    let state = clone_read_state(16, Duration::from_secs(5)).await;
+    let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    let columns: String = sqlx::query_scalar("SELECT string_agg(quote_ident(attname),',' ORDER BY attnum)
+        FROM pg_attribute WHERE attrelid='mini_progress_batches'::regclass AND attnum>0
+        AND NOT attisdropped AND attgenerated='' AND attidentity=''").fetch_one(&pool).await.unwrap();
+    let insert = format!("INSERT INTO mini_progress_batches({columns}) SELECT {columns}
+        FROM jsonb_populate_record(null::mini_progress_batches,
+        (SELECT to_jsonb(b) FROM mini_progress_batches b WHERE payload_json->>'origin' IS DISTINCT FROM 'layer_remainder'
+        ORDER BY batch_id LIMIT 1) || jsonb_build_object('batch_id',$1::text,'qr_payload',$2::text))");
+    let validate = || async {
+        let full = state.production_maps.workflow_audit_with_qr_candidates(false).await.unwrap();
+        let indexed = state.production_maps.audit_production_workflow().await.unwrap();
+        assert_eq!(full, indexed);
+        indexed.violations.into_iter().filter(|v| v.code == "duplicate_qr_payload"
+            && v.detail.contains("accord-audit-trial")).count()
+    };
+    let ids = ["accord-audit-trial-a", "accord-audit-trial-b", "accord-audit-trial-c"];
+    let clear = || sqlx::query("DELETE FROM mini_progress_batches WHERE batch_id=ANY($1)").bind(&ids[..]).execute(&pool);
+    clear().await.unwrap();
+    assert_eq!(validate().await, 0);
+    for (id, qr) in ids.iter().zip(["\u{2003}Test-ÄX", "TeSt-Äx ", "next-key"]) {
+        sqlx::query(&insert).bind(id).bind(qr).execute(&pool).await.unwrap();
+    }
+    assert_eq!(validate().await, 1);
+    let change = "UPDATE mini_progress_batches SET qr_payload=$2 WHERE batch_id=$1";
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(change).bind(ids[1]).bind("next-KEY").execute(&mut *tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(validate().await, 1);
+    let (a,b) = tokio::join!(
+        sqlx::query(change).bind(ids[0]).bind("Next-KEY").execute(&pool),
+        sqlx::query(change).bind(ids[1]).bind("next-KEY").execute(&pool));
+    a.unwrap(); b.unwrap();
+    assert_eq!(validate().await, 1);
+    clear().await.unwrap();
+    assert_eq!(validate().await, 0);
 }

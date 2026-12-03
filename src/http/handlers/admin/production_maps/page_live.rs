@@ -111,6 +111,7 @@ impl WindowRequest {
 }
 
 struct Window {
+    order_stamp: Option<(String, u64)>,
     pages: Vec<Value>,
     version: String,
     epoch: String,
@@ -210,8 +211,9 @@ impl Feed {
         request: &WindowRequest,
     ) -> Result<Arc<Window>, AdminError> {
         let revision = state.production_maps.snapshot_revision();
+        let stamp = super::order_page::order_page_stamp(state, &request.view, &request.projection).await?;
         if let Some(current) = &self.current {
-            if current.revision == revision {
+            if current.revision == revision && current.order_stamp == stamp {
                 return Ok(current.clone());
             }
         }
@@ -261,6 +263,7 @@ async fn read_window(
     // A write during pagination must retry the whole staged window. No mixed
     // revisions reach clients, including closed/pending/audit views.
     for attempt in 0..3 {
+        let order_stamp = super::order_page::order_page_stamp(state, &request.view, &request.projection).await?;
         let mut pages = Vec::new();
         let mut cursor = String::new();
         let mut bytes = 0;
@@ -291,10 +294,13 @@ async fn read_window(
                 let revision = first["rev"]
                     .as_u64()
                     .ok_or_else(|| conflict("order_page_changed"))?;
-                if revision != state.production_maps.snapshot_revision() {
+                if revision != state.production_maps.snapshot_revision()
+                    || order_stamp != super::order_page::order_page_stamp(state, &request.view, &request.projection).await?
+                {
                     break;
                 }
                 return Ok(Window {
+                    order_stamp,
                     version: first["version"].as_str().unwrap_or_default().into(),
                     epoch: first["epoch"].as_str().unwrap_or_default().into(),
                     revision,

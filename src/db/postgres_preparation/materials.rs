@@ -16,6 +16,7 @@ impl PostgresPreparationStore {
         let result: Option<Value> = sqlx::query_scalar(&format!(
             "WITH RECURSIVE {SERIYO_GROUPS_SQL}
              SELECT jsonb_build_object('item_code', i.code,
+                'warehouse_version', m.warehouse_version,
                 'warehouses', COALESCE((SELECT jsonb_agg(w.name ORDER BY w.name)
                     FROM mini_preparation_material_warehouse_scopes s
                     JOIN mini_warehouses w ON w.id=s.warehouse_id
@@ -54,6 +55,7 @@ impl PostgresPreparationStore {
     pub async fn list_owned_materials(&self, owner: &str) -> Result<Value, PreparationError> {
         let rows: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('item_code', i.code, 'name', i.name,
+                'warehouse_version', m.warehouse_version,
                 'warehouses', COALESCE((SELECT jsonb_agg(w.name ORDER BY w.name)
                     FROM mini_preparation_material_warehouse_scopes s
                     JOIN mini_warehouses w ON w.id=s.warehouse_id
@@ -126,6 +128,11 @@ impl PostgresPreparationStore {
         owner: &str,
         input: MaterialWarehousesUpdate,
     ) -> Result<Value, PreparationError> {
+        if input.request_id.as_ref().is_some_and(|key| key.trim().is_empty() || key.len() > 256)
+            || input.expected_version.as_ref().is_some_and(|v| v.len() != 36)
+        {
+            return Err(PreparationError::Invalid("Ombor so‘rovi kaliti yoki versiyasi noto‘g‘ri"));
+        }
         if input.warehouses.len() > 100 || input.warehouses.iter().any(|w| w.trim().is_empty()) {
             return Err(PreparationError::Invalid("Omborlar ro‘yxati noto‘g‘ri"));
         }
@@ -146,6 +153,27 @@ impl PostgresPreparationStore {
             .await
             .map_err(material_write_error)?;
         let (code, name) = owned_material(&mut tx, owner, &input.item_code).await?;
+        let request_body = json!([code, input.expected_version, input.warehouses]);
+        if let Some(key) = &input.request_id {
+            let prior: Option<(Value, Value)> = sqlx::query_as(
+                "SELECT request_body,response FROM mini_material_warehouse_receipts WHERE owner_ref=$1 AND request_id=$2"
+            ).bind(owner).bind(key).fetch_optional(&mut *tx).await?;
+            if let Some((body, result)) = prior {
+                if body != request_body {
+                    return Err(PreparationError::Conflict("So‘rov kaliti boshqa amal uchun ishlatilgan"));
+                }
+                tx.commit().await?;
+                return Ok(result);
+            }
+        }
+        if let Some(expected) = &input.expected_version {
+            let version: String = sqlx::query_scalar(
+                "SELECT warehouse_version::text FROM mini_preparation_materials WHERE item_code=$1"
+            ).bind(&code).fetch_one(&mut *tx).await?;
+            if expected != &version {
+                return Err(PreparationError::Conflict("Omborlar o‘zgargan. Ro‘yxatni yangilang"));
+            }
+        }
         let is_seriyo: bool = sqlx::query_scalar(&format!(
             "WITH RECURSIVE {SERIYO_GROUPS_SQL}
              SELECT EXISTS (SELECT 1 FROM mini_items i JOIN seriyo_groups g
@@ -264,13 +292,18 @@ impl PostgresPreparationStore {
         }
         let mut warehouses: Vec<String> = selected.into_values().map(|(name, _)| name).collect();
         warehouses.sort();
-        sqlx::query("UPDATE mini_preparation_materials SET warehouse_name=$2 WHERE item_code=$1")
+        let version: String = sqlx::query_scalar("UPDATE mini_preparation_materials SET warehouse_name=$2 WHERE item_code=$1 RETURNING warehouse_version::text")
             .bind(&code)
             .bind(warehouses.first())
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
+        let result = json!({"item_code":code,"name":name,"warehouses":warehouses,"warehouse_version":version});
+        if let Some(key) = &input.request_id {
+            sqlx::query("INSERT INTO mini_material_warehouse_receipts(owner_ref,request_id,request_body,response) VALUES($1,$2,$3,$4)")
+                .bind(owner).bind(key).bind(request_body).bind(&result).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
-        Ok(json!({"item_code":code,"name":name,"warehouses":warehouses}))
+        Ok(result)
     }
 
     pub async fn delete_owned_material(

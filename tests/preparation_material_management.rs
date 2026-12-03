@@ -32,6 +32,7 @@ fn warehouses(code: &str, names: &[&str]) -> MaterialWarehousesUpdate {
     MaterialWarehousesUpdate {
         item_code: code.into(),
         warehouses: names.iter().map(|name| (*name).into()).collect(),
+        ..Default::default()
     }
 }
 async fn material(store: &PostgresPreparationStore, owner: &str, name: &str) -> String {
@@ -85,7 +86,7 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
         .bootstrap_factory_defaults()
         .await
         .unwrap();
-    apply_postgres_migrations_through_version(pool, "0128")
+    apply_postgres_migrations_through_version(pool, "0221")
         .await
         .unwrap();
     sqlx::raw_sql("INSERT INTO mini_system_users(id,role,name,phone) VALUES
@@ -133,6 +134,7 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
             .await,
         Err(PreparationError::MaterialNotOwned)
     ));
+    check_warehouse_versions(&store, &second).await;
     for destination in ["Other", "Missing"] {
         assert!(matches!(
             store
@@ -543,4 +545,46 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
             WHERE scope.item_code=s.item_code AND scope.active AND w.name=s.warehouse)")
         .bind(&scope_race).fetch_one(pool).await.unwrap(), 0);
     runtime.close().await;
+}
+
+async fn check_warehouse_versions(store: &PostgresPreparationStore, code: &str) {
+    let options = store.material_warehouse_options("prep-1", code).await.unwrap();
+    let initial = options["warehouse_version"].as_str().unwrap();
+    let conditional = |names: &[&str], version: &str, key: &str| MaterialWarehousesUpdate {
+        expected_version: Some(version.into()),
+        request_id: Some(key.into()),
+        ..warehouses(code, names)
+    };
+    let move_one = conditional(&["Second"], initial, "one");
+    let move_two = conditional(&["Own", "Second"], initial, "two");
+    let (a, b) = tokio::join!(
+        store.update_owned_material_warehouses("prep-1", move_one.clone()),
+        store.update_owned_material_warehouses("prep-1", move_two.clone()),
+    );
+    let (winner, original) = match (a, b) {
+        (Ok(v), Err(PreparationError::Conflict(_))) => (v, move_one),
+        (Err(PreparationError::Conflict(_)), Ok(v)) => (v, move_two),
+        other => panic!("unexpected concurrent writes: {other:?}"),
+    };
+    let restore = conditional(&["Own"], winner["warehouse_version"].as_str().unwrap(), "restore");
+    let (a,b) = tokio::join!(
+        store.update_owned_material_warehouses("prep-1", restore.clone()),
+        store.update_owned_material_warehouses("prep-1", restore),
+    );
+    let restored = a.unwrap();
+    assert_eq!(restored, b.unwrap());
+    assert_eq!(restored["warehouses"], serde_json::json!(["Own"]));
+    assert_ne!(restored["warehouse_version"], initial);
+    assert_eq!(store.update_owned_material_warehouses("prep-1", original.clone()).await.unwrap(), winner);
+    for rejected in [
+        conditional(&["Second"], initial, "old-screen"),
+        conditional(&[], initial, original.request_id.as_ref().unwrap()),
+    ] {
+        assert!(matches!(store.update_owned_material_warehouses("prep-1", rejected).await,
+            Err(PreparationError::Conflict(_))));
+    }
+    assert!(matches!(store.update_owned_material_warehouses("prep-2", original).await,
+        Err(PreparationError::MaterialNotOwned)));
+    assert_eq!(store.material_warehouse_options("prep-1", code).await.unwrap()["warehouse_version"],
+        restored["warehouse_version"]);
 }

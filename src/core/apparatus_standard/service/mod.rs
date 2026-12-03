@@ -52,6 +52,10 @@ impl CanonicalApparatusService {
         }
     }
 
+    pub(crate) fn independent_reader(&self) -> Self {
+        Self::new(self.repository.clone())
+    }
+
     #[cfg(any(test, feature = "verification"))]
     pub(crate) fn memory() -> Self {
         Self::new(Arc::new(

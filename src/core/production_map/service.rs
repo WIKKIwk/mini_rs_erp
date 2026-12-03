@@ -38,7 +38,11 @@ pub(crate) enum QueueProgressMutationGuard {
 mod worker_snapshot;
 use worker_snapshot::WorkerSnapshotScope;
 
+type OrderCatalog = (Vec<ProductionMapDefinition>, BTreeSet<String>);
+
 struct ProductionSnapshotCache {
+    order_catalog: Option<tokio::sync::OnceCell<std::sync::Arc<OrderCatalog>>>,
+    order_reader: Mutex<Option<ProductionMapService>>,
     epoch: String,
     revision: AtomicU64,
     snapshot: RwLock<Option<CachedProductionSnapshot>>,
@@ -76,6 +80,8 @@ impl CommittedLiveEvents {
 impl Default for ProductionSnapshotCache {
     fn default() -> Self {
         Self {
+            order_catalog: None,
+            order_reader: Mutex::default(),
             epoch: format!("{:032x}", rand::random::<u128>()),
             revision: AtomicU64::new(0),
             snapshot: RwLock::new(None),

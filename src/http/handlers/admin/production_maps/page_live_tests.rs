@@ -2,6 +2,7 @@ use super::*;
 
 fn window(value: Value, version: &str) -> Window {
     Window {
+        order_stamp: None,
         pages: vec![value],
         version: version.into(),
         epoch: "epoch".into(),
