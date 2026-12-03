@@ -67,6 +67,13 @@ async fn postgres_production_map_store_persists_maps_sequences_and_queue_states(
         .expect("save map");
     assert_eq!(saved.map.id, "zakaz-1001");
     assert_eq!(saved.map.order_number, "1001");
+    let queue_timestamp = "2026-01-01 00:00:00+00";
+    sqlx::query("UPDATE mini_production_maps SET updated_at = $1::text::timestamptz WHERE id = $2")
+        .bind(queue_timestamp)
+        .bind(&saved.map.id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let mut label_map = saved.map.clone();
     label_map.duplicate_rezka_labels = Some(true);
     store.put_map(label_map.clone()).await.expect("save duplicate labels");
@@ -78,6 +85,15 @@ async fn postgres_production_map_store_persists_maps_sequences_and_queue_states(
     );
     label_map.duplicate_rezka_labels = Some(false);
     store.put_map(label_map).await.expect("explicitly disable duplicate labels");
+    let queue_position_preserved: bool = sqlx::query_scalar(
+        "SELECT updated_at = $1::text::timestamptz FROM mini_production_maps WHERE id = $2",
+    )
+    .bind(queue_timestamp)
+    .bind(&saved.map.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(queue_position_preserved);
     assert_eq!(
         service.raw_map("zakaz-1001").await.unwrap().unwrap().duplicate_rezka_labels,
         Some(false)

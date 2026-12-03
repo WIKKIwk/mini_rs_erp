@@ -17,7 +17,7 @@ pub(super) async fn put_map_inner(
         .begin()
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;
-    put_map_inner_tx(&mut tx, map).await?;
+    write_map_tx(&mut tx, map, true).await?;
     tx.commit()
         .await
         .map_err(|_| ProductionMapError::StoreFailed)
@@ -26,6 +26,14 @@ pub(super) async fn put_map_inner(
 pub(super) async fn put_map_inner_tx(
     tx: &mut Transaction<'_, Postgres>,
     map: &ProductionMapDefinition,
+) -> Result<(), ProductionMapError> {
+    write_map_tx(tx, map, false).await
+}
+
+async fn write_map_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    map: &ProductionMapDefinition,
+    preserve_queue_position: bool,
 ) -> Result<(), ProductionMapError> {
     lock_order_tx(tx, &map.id).await?;
     let mut stored_map = map.clone();
@@ -58,7 +66,10 @@ pub(super) async fn put_map_inner_tx(
                 || CASE WHEN mini_production_maps.map_json ? 'standard_print_side'
                     THEN jsonb_build_object('standard_print_side', mini_production_maps.map_json -> 'standard_print_side')
                     ELSE '{}'::jsonb END,
-            updated_at = excluded.updated_at",
+            updated_at = CASE
+                WHEN $9 AND mini_production_maps.order_number <> ''
+                THEN mini_production_maps.updated_at
+                ELSE excluded.updated_at END",
     )
     .bind(map.id.trim())
     .bind(map.product_code.trim())
@@ -68,6 +79,7 @@ pub(super) async fn put_map_inner_tx(
     .bind(stored_map.roll_count)
     .bind(stored_map.width_mm)
     .bind(payload)
+    .bind(preserve_queue_position)
     .execute(&mut **tx)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
