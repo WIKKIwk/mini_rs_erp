@@ -93,7 +93,7 @@ mod order_alerts_chat;
 mod order_edit;
 mod order_images;
 mod order_pages;
-mod order_read_benchmark;
+pub(in crate::http) mod order_read_benchmark;
 mod output_stats;
 mod paddon_management;
 mod paddon_cross_apparatus;

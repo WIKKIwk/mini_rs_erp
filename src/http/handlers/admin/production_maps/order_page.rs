@@ -160,6 +160,7 @@ async fn order_page_response(
     })
 }
 
+include!("order_page_parts/snapshot.rs");
 include!("order_page_parts/read_page.rs");
 
 include!("order_page_parts/read_detail.rs");

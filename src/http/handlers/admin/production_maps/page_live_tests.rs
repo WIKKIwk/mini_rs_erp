@@ -127,3 +127,55 @@ async fn stalled_shared_projection_releases_its_lock_for_safe_retry() {
     assert_eq!(json!(error.1.0)["error"], "order_page_changed");
     assert!(lock.try_lock().is_ok());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires a private erp_opt_clone PostgreSQL database"]
+async fn whole_order_window_uses_one_snapshot_during_intake_commit_on_clone() {
+    use crate::http::admin_route_tests::order_read_benchmark::clone_read_state;
+    let state = clone_read_state(16, Duration::from_secs(5)).await;
+    let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    let principal: Principal = serde_json::from_value(json!({"role":"admin","display_name":"Test","ref":"snapshot-test"})).unwrap();
+    let request = requests(r#"[{"id":"test","view":"orders","projection":"orders_list_v1","length":40}]"#).unwrap().remove(0);
+    let baseline = read_window(&state, &principal, &request).await.unwrap();
+    assert_eq!(baseline.pages.len(), 2);
+
+    let mut write = pool.begin().await.unwrap();
+    let writer: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *write).await.unwrap();
+    sqlx::query("LOCK TABLE mini_pending_orders IN ACCESS EXCLUSIVE MODE").execute(&mut *write).await.unwrap();
+    let number: String = sqlx::query_scalar("SELECT n::text FROM generate_series(8000,9999)n
+        WHERE NOT EXISTS(SELECT FROM mini_production_maps WHERE id='zakaz-'||n::text)
+          AND NOT EXISTS(SELECT FROM mini_pending_orders WHERE order_number=n::text) LIMIT 1")
+        .fetch_one(&mut *write).await.unwrap();
+    let id = format!("zakaz-{number}");
+    let payload = json!({"id":id, "telegram_user_id":"trial", "manager_name":"Snapshot", "created_at":17,
+                         "template":{"product":"Snapshot test","order_number":number}});
+    sqlx::query("INSERT INTO mini_pending_orders(id,order_number,telegram_user_id,payload_json,image_body)
+                 VALUES ($1,$2,'trial',$3,'')")
+        .bind(&id).bind(&number).bind(payload).execute(&mut *write).await.unwrap();
+    let stage = read_window(&state, &principal, &request);
+    let commit = async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM pg_stat_activity
+                WHERE application_name='mini_erp_order_page' AND $1=ANY(pg_blocking_pids(pid)))")
+                .bind(writer).fetch_one(&pool).await.unwrap() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("reader must have pinned its revision and reached pending intake");
+        write.commit().await.unwrap();
+        state.production_maps.notify_live();
+    };
+    let (staged, ()) = tokio::join!(stage, commit);
+    let fresh = read_window(&state, &principal, &request).await;
+    sqlx::query("DELETE FROM mini_pending_orders WHERE id=$1").bind(&id).execute(&pool).await.unwrap();
+    let staged = staged.unwrap();
+    assert_eq!(staged.order_stamp, baseline.order_stamp);
+    assert_eq!(staged.pages, baseline.pages);
+    let fresh = fresh.unwrap();
+    assert_ne!(fresh.order_stamp, staged.order_stamp);
+    assert_eq!(fresh.pages.len(), 2);
+    assert!(fresh.pages[0]["pending_ids"].as_array().unwrap().contains(&json!(id)));
+    for page in &fresh.pages {
+        assert_eq!(page["total"].as_u64(), baseline.pages[0]["total"].as_u64().map(|n| n+1));
+        assert_eq!(page["version"], fresh.pages[0]["version"]);
+    }
+}

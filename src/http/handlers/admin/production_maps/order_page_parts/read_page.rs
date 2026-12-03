@@ -5,9 +5,19 @@ pub(super) async fn read_page(
     principal: &Principal,
     query: OrderPageQuery,
 ) -> Result<Option<serde_json::Value>, AdminError> {
+    if let Some(snapshot) = OrderReadSnapshot::open(state, &query.view, &query.projection).await? {
+        let continuation = !query.cursor.is_empty();
+        let result = snapshot.page(principal, query, true).await?;
+        // External cursors retain their conflict contract, including a commit
+        // while the continuation is being read. The first page is point-in-time.
+        if continuation && state.production_maps.order_page_stamp().await.map_err(production_map_error)?.as_ref() != Some(&snapshot.stamp) {
+            return Err(conflict("order_page_changed"));
+        }
+        return Ok(result);
+    }
     let Some((epoch, revision)) = order_page_stamp(state, &query.view, &query.projection).await?
     else {
-        return read_page_at(state, principal, query, None).await;
+        return read_page_at(state, principal, query, None, None).await;
     };
     let mut scoped = state.clone();
     scoped.production_maps = state.production_maps
@@ -15,7 +25,7 @@ pub(super) async fn read_page(
     // V2 compares the public clock with detail, queue and mutation replies.
     // The cursor alone uses the database clock across processes.
     let wire = (state.production_maps.snapshot_epoch(), state.production_maps.snapshot_revision());
-    let result = read_page_at(&scoped, principal, query, Some(wire)).await?;
+    let result = read_page_at(&scoped, principal, query, Some(wire), None).await?;
     let after = state.production_maps.order_page_stamp().await.map_err(production_map_error)?;
     if after != Some((epoch, revision)) {
         return Err(conflict("order_page_changed"));
@@ -39,6 +49,7 @@ async fn read_page_at(
     principal: &Principal,
     mut query: OrderPageQuery,
     wire: Option<(&str, u64)>,
+    end_reads: Option<&PageTransaction>,
 ) -> Result<Option<serde_json::Value>, AdminError> {
     query.search = query.search.trim().to_lowercase();
     query.apparatus = query.apparatus.trim().to_string();
@@ -117,6 +128,7 @@ async fn read_page_at(
         None => cursor_version.to_owned(),
     };
     if query.cursor.is_empty() && query.if_version == response_version(&initial_version) {
+        finish_page_reads(end_reads).await?;
         return Ok(None);
     }
     offset(&query.cursor, &initial_version)?;
@@ -396,10 +408,12 @@ async fn read_page_at(
         if query.search.is_empty() {
             customers = production_map_order_customers(state, &snapshot.maps).await;
         }
+        finish_page_reads(end_reads).await?;
         list::project_orders(&snapshot, &selected, &selected_pending, &customers)
     } else {
         let projected = project(&snapshot, &selected);
         let calculation_templates = page_calculation_templates(&state, &projected.maps).await;
+        finish_page_reads(end_reads).await?;
         let mut payload = serde_json::to_value(projected).unwrap();
         payload["pending_orders"] = serde_json::json!(selected_pending);
         payload["calculation_templates"] = serde_json::json!(calculation_templates);

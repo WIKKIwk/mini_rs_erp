@@ -76,6 +76,7 @@ pub struct AppState {
     pub customer: CustomerService,
     pub profiles: ProfileService,
     pub production_maps: ProductionMapService,
+    pub(crate) order_page_db: Option<crate::db::order_page_snapshot::OrderPageDatabase>,
     pub(crate) production_state_live:
         Arc<crate::http::handlers::admin::production_maps::StateLiveHub>,
     pub(crate) production_page_live:
@@ -313,13 +314,20 @@ impl AppState {
         }
         let customer = CustomerService::new();
         let inventory_movements = build_inventory_movement_service();
-        let calculate_orders = build_calculate_order_store();
+        let calculate_pool = postgres_pool::postgres_pool("calculate order");
+        let pending_pool = postgres_pool::postgres_pool("pending orders");
+        let order_page_db = werka_pool.as_ref().and_then(|pool| {
+            crate::db::order_page_snapshot::OrderPageDatabase::for_stores(
+                pool, calculate_pool.as_ref(), pending_pool.as_ref(),
+            )
+        });
+        let calculate_orders = build_calculate_order_store(calculate_pool);
         let combos = werka_pool.as_ref().map(|pool| crate::db::postgres_combo::PostgresComboStore::new(pool.clone()));
         let calculate_materials = build_calculate_material_store();
         let training_workspace = build_training_workspace_store();
         let order_sheets = discover_order_sheet_sink();
         let production_orders = build_mini_order_sink();
-        let pending_orders = build_pending_order_store();
+        let pending_orders = build_pending_order_store(pending_pool);
         let order_reset = build_order_reset_store();
         let mobile_releases = MobileReleaseStore::from_env();
         spawn_mini_orders_sync_loop_if_enabled(
@@ -391,6 +399,7 @@ impl AppState {
             customer,
             profiles,
             production_maps,
+            order_page_db,
             production_state_live: Arc::new(Default::default()),
             production_page_live: Arc::new(Default::default()),
             production_tasks_live: Arc::new(Default::default()),

@@ -123,6 +123,18 @@ impl ProductionMapService {
         reader
     }
 
+    /// Bind the current PostgreSQL read session while keeping the shared
+    /// immutable projections for this exact committed database generation.
+    pub(crate) fn with_page_sources(
+        mut self,
+        store: Arc<dyn ProductionMapStorePort>,
+        apparatus: crate::core::apparatus_standard::CanonicalApparatusService,
+    ) -> Self {
+        self.store = store;
+        self.apparatus_resolver = Arc::new(CanonicalServiceApparatusResolver::new(apparatus));
+        self
+    }
+
     pub async fn admin_move_page_configurations(
         &self,
     ) -> Result<Vec<Arc<RuntimeApparatusConfiguration>>, ProductionMapError> {

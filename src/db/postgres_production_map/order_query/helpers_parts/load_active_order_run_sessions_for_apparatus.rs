@@ -207,13 +207,19 @@ pub(super) async fn load_queue_control_batches(
     } else {
         // The full WIP rows are wide. Keep this sort's budget on its own connection
         // for just this read, and respect larger preconfigured budgets.
-        let mut tx = pool.begin_with("BEGIN READ ONLY").await
-            .map_err(|_| ProductionMapError::StoreFailed)?;
+        use sqlx::{Connection, TransactionManager, postgres::PgTransactionManager};
+        let mut conn = pool.acquire().await.map_err(|_| ProductionMapError::StoreFailed)?;
+        let mut tx = if PgTransactionManager::get_transaction_depth(&conn) == 0 {
+            conn.begin_with("BEGIN READ ONLY").await
+        } else {
+            conn.begin().await
+        }.map_err(|_| ProductionMapError::StoreFailed)?;
         sqlx::query("SELECT set_config('work_mem', '16MB', true)
                      WHERE pg_size_bytes(current_setting('work_mem')) < 16777216")
             .execute(&mut *tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
         let rows = query.fetch_all(&mut *tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-        tx.commit().await.map_err(|_| ProductionMapError::StoreFailed)?;
+        // Roll back the local work_mem override even inside a page savepoint.
+        tx.rollback().await.map_err(|_| ProductionMapError::StoreFailed)?;
         rows
     };
     let mut batches = BTreeMap::new();

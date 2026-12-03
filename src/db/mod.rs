@@ -1,3 +1,4 @@
+pub(crate) mod order_page_snapshot;
 pub mod postgres;
 pub mod postgres_admin_catalog;
 pub mod postgres_apparatus_collection;

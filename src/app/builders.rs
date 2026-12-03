@@ -171,9 +171,9 @@ pub(super) fn build_mini_order_sink() -> Arc<dyn MiniOrderSink> {
     }
 }
 
-pub(super) fn build_pending_order_store()
+pub(super) fn build_pending_order_store(pool: Option<sqlx::PgPool>)
 -> Option<Arc<dyn crate::core::pending_orders::PendingOrderStore>> {
-    postgres_pool("pending orders").map(|pool| {
+    pool.map(|pool| {
         Arc::new(
             crate::db::postgres_production_map::pending_orders::PostgresPendingOrderStore(pool),
         ) as Arc<dyn crate::core::pending_orders::PendingOrderStore>
@@ -203,8 +203,8 @@ pub(super) fn build_factory_location_service(
     FactoryLocationService::new(Arc::new(PostgresFactoryLocationStore::new(pool)), apparatus)
 }
 
-pub(super) fn build_calculate_order_store() -> Arc<dyn CalculateOrderStorePort> {
-    match postgres_pool("calculate order") {
+pub(super) fn build_calculate_order_store(pool: Option<sqlx::PgPool>) -> Arc<dyn CalculateOrderStorePort> {
+    match pool {
         Some(pool) => {
             tracing::info!("mini ERP postgres calculate order store configured");
             Arc::new(PostgresCalculateOrderStore::new(pool))

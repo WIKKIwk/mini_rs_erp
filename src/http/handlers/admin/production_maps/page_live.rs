@@ -260,19 +260,26 @@ async fn read_window(
     principal: &Principal,
     request: &WindowRequest,
 ) -> Result<Window, AdminError> {
-    // A write during pagination must retry the whole staged window. No mixed
-    // revisions reach clients, including closed/pending/audit views.
+    let snapshot = super::order_page::OrderReadSnapshot::open(state, &request.view, &request.projection).await?;
+    // PostgreSQL orders stage the whole window on one snapshot. The other
+    // views keep their existing revision and retry contract.
     for attempt in 0..3 {
-        let order_stamp = super::order_page::order_page_stamp(state, &request.view, &request.projection).await?;
+        let order_stamp = match &snapshot {
+            Some(read) => Some(read.stamp.clone()),
+            None => super::order_page::order_page_stamp(state, &request.view, &request.projection).await?,
+        };
         let mut pages = Vec::new();
         let mut cursor = String::new();
         let mut bytes = 0;
         loop {
-            let page =
-                match super::order_page::read_page(state, principal, request.query(cursor)).await {
+            let fetched = match &snapshot {
+                Some(read) => read.page(principal, request.query(cursor), false).await,
+                None => super::order_page::read_page(state, principal, request.query(cursor)).await,
+            };
+            let page = match fetched {
                     Ok(Some(page)) => page,
                     Ok(None) => return Err(conflict("order_page_changed")),
-                    Err(error) if error.0 == StatusCode::CONFLICT && attempt < 2 => break,
+                    Err(error) if error.0 == StatusCode::CONFLICT && snapshot.is_none() && attempt < 2 => break,
                     Err(error) => return Err(error),
                 };
             if pages
@@ -294,7 +301,9 @@ async fn read_window(
                 let revision = first["rev"]
                     .as_u64()
                     .ok_or_else(|| conflict("order_page_changed"))?;
-                if revision != state.production_maps.snapshot_revision()
+                if let Some(read) = &snapshot {
+                    read.finish().await?;
+                } else if revision != state.production_maps.snapshot_revision()
                     || order_stamp != super::order_page::order_page_stamp(state, &request.view, &request.projection).await?
                 {
                     break;

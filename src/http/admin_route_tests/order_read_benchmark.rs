@@ -8,7 +8,7 @@ use crate::db::{
 };
 use std::time::Instant;
 
-async fn clone_read_state(max_connections: u32, wait: Duration) -> AppState {
+pub(in crate::http) async fn clone_read_state(max_connections: u32, wait: Duration) -> AppState {
     let url = std::env::var("ERP_ORDER_BENCH_URL").unwrap();
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(max_connections)
@@ -30,6 +30,8 @@ async fn clone_read_state(max_connections: u32, wait: Duration) -> AppState {
         .unwrap();
     assert_eq!(database, "erp_opt_clone");
     let mut state = test_state();
+    state.order_page_db = Some(crate::db::order_page_snapshot::OrderPageDatabase::new(&pool));
+    state.calculate_orders = Arc::new(crate::db::postgres_calculate_order::PostgresCalculateOrderStore::new(pool.clone()));
     state.apparatus = canonical_apparatus_service(pool.clone());
     state.production_maps = ProductionMapService::new(
         Arc::new(PostgresProductionMapStore::new(pool.clone())),
@@ -294,7 +296,9 @@ async fn parallel_queue_pages_retry_after_invalidation_on_clone() {
 #[ignore = "private ERP_ORDER_BENCH_URL and ERP_BENCH_SOCKET required"]
 async fn private_order_page_node() {
     let socket = std::path::PathBuf::from(std::env::var_os("ERP_BENCH_SOCKET").unwrap());
-    let mut state = clone_read_state(16, Duration::from_secs(5)).await;
+    let wait = std::env::var("ERP_BENCH_ACQUIRE_MS").ok()
+        .and_then(|value| value.parse().ok()).unwrap_or(5_000);
+    let mut state = clone_read_state(16, Duration::from_millis(wait)).await;
     let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
     state.calculate_orders = Arc::new(crate::db::postgres_calculate_order::PostgresCalculateOrderStore::new(pool.clone()));
     state.preparation = Some(crate::db::postgres_preparation::PostgresPreparationStore::new(pool.clone()));
@@ -387,4 +391,37 @@ async fn qr_audit_group_cost_on_clone() {
             };
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated erp_opt_clone PostgreSQL database"]
+async fn order_page_snapshot_survives_commits_and_nested_store_reads_on_clone() {
+    use crate::db::order_page_snapshot::OrderPageDatabase;
+
+    let pool = sqlx::PgPool::connect(&std::env::var("ERP_ORDER_BENCH_URL").unwrap()).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT current_database()").fetch_one(&pool).await.unwrap(), "erp_opt_clone");
+    let db = OrderPageDatabase::new(&pool);
+    let page = db.begin().await.unwrap();
+    let read = "SELECT sum(ticks)::bigint FROM mini_order_page_revision";
+    let first_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(page.pool()).await.unwrap();
+    let original: i64 = sqlx::query_scalar(read).fetch_one(page.pool()).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, String>("SHOW transaction_read_only").fetch_one(page.pool()).await.unwrap(), "on");
+    sqlx::query("UPDATE mini_order_page_revision SET ticks=ticks+1 WHERE bucket=0").execute(&pool).await.unwrap();
+    let mut nested = page.pool().begin().await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(read).fetch_one(&mut *nested).await.unwrap(), original);
+    nested.commit().await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(read).fetch_one(page.pool()).await.unwrap(), original);
+    page.finish().await.unwrap();
+    drop(page);
+    let next = db.begin().await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(read).fetch_one(next.pool()).await.unwrap(), original+1);
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(next.pool()).await.unwrap();
+    assert_eq!(pid, first_pid, "a completed read should reuse the idle backend");
+    drop(next);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pid=$1)")
+            .bind(pid).fetch_one(&pool).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
 }
