@@ -163,7 +163,16 @@ def compare_pages(before, after):
                 count += 1
                 if not cursors[0]:
                     break
-    print(json.dumps(dict(http_pages_matched=count)), flush=True)
+    # Old and new nodes use different public process clocks, but the same
+    # principal and projection can continue on the other node after rollout.
+    _, old_first = before.page()
+    _, new_first = after.page()
+    for node, cursor in ((after, old_first["next_cursor"]), (before, new_first["next_cursor"])):
+        code, next_page = node.page(cursor=cursor)
+        assert code == 200 and next_page["offset"] == 20
+        assert node.page(user=1, cursor=cursor)[0] == 409
+    assert after.page(if_version=old_first["version"])[0] == 200
+    print(json.dumps(dict(http_pages_matched=count, cross_version_cursors=2)), flush=True)
 
 
 def live_checks(nodes, writer, rate):

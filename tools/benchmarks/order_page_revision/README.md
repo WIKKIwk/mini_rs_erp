@@ -39,7 +39,8 @@ Bir xil dumpdan ikkita xususiy PostgreSQL 18 klonini tiklang. Har bir yurishda d
 ```sh
 python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 1000 --clients 1 10 --rate 100
 python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 1000 --clients 1 10 --steady
-python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 100 --clients 1 --cold
+python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 50 --clients 1 --cold
+ERP_BENCH_ACQUIRE_MS=500 python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --count 1000 --clients 10 --rate 100
 python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --live-only
 "$BINARY" order_page_snapshot_survives_commits_and_nested_store_reads_on_clone --ignored --nocapture
 "$BINARY" whole_order_window_uses_one_snapshot_during_intake_commit_on_clone --ignored --nocapture
@@ -47,4 +48,6 @@ python3 snapshot_load.py --binary "$BINARY" --psql "$PG_BIN/psql" --live-only
 
 Yozuvchi bitta tranzaksiyada ochiq buyurtmani yopadi, kutilayotgan buyurtma qo‘shadi va navbatdagi ikkita o‘rinni almashtiradi. Keyingi tranzaksiyada ishlab chiqarish ma’lumotlarini dastlabki holatiga qaytaradi. Shu ikki holat avval alohida HTTP o‘qishlari bilan qayd etiladi. Har bir 200 javobning biznes maydonlari ulardan biri bilan, foydalanuvchi esa so‘rov egasi bilan tekshiriladi. Sinov klonda navbat reviziyasini oldinga siljitadi. `--steady` vaqtni o‘lchash paytida yozuv yubormaydi. `--cold` har ochilishdan oldin reviziyani yangilaydi. `--live-only` birinchi oynani kutayotgan ikkita haqiqiy WebSocket mijozini alohida ERP jarayonlariga ulaydi.
 
-`--reference-binary "$BEFORE"` bilan bir xil klonda eski va yangi serverlar ikkala proyeksiyaning oddiy va `bosma` qidiruvidagi barcha HTTP sahifalarini solishtiradi. Har server keyingi sahifaga o‘z kursori bilan o‘tadi.
+`--reference-binary "$BEFORE"` bilan bir xil klonda eski va yangi serverlar ikkala proyeksiyaning oddiy va `bosma` qidiruvidagi barcha HTTP sahifalarini solishtiradi. Har server keyingi sahifaga o‘z kursori bilan o‘tadi. Keyin har bir server boshqa versiyada olingan kursorni ham tekshiradi.
+
+[Parallel yozuv paytidagi ochilishlar, yozish p99 va nazorat o‘lchovlari](snapshot-results.md).
