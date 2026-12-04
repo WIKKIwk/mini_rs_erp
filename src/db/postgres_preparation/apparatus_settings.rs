@@ -20,19 +20,28 @@ impl PostgresPreparationStore {
     pub(crate) async fn save_apparatus_settings(
         &self,
         owner_ref: &str,
-        settings: &PreparationApparatusSettings,
+        mut settings: PreparationApparatusSettings,
     ) -> Result<(), PreparationError> {
-        settings.validate()?;
-        sqlx::query(
+        settings.validate_and_normalize()?;
+        let saved = sqlx::query(
             "INSERT INTO mini_preparation_apparatus_settings (owner_ref, settings_json)
              VALUES ($1, $2)
              ON CONFLICT (owner_ref) DO UPDATE SET
-                 settings_json = mini_preparation_apparatus_settings.settings_json || EXCLUDED.settings_json",
+                 settings_json = mini_preparation_apparatus_settings.settings_json || EXCLUDED.settings_json
+             WHERE EXCLUDED.settings_json ? 'mouth_width_min_m'
+                OR NOT (mini_preparation_apparatus_settings.settings_json ? 'mouth_width_min_m')
+                OR mini_preparation_apparatus_settings.settings_json->'mouth_width_mm'
+                    = EXCLUDED.settings_json->'mouth_width_mm'",
         )
         .bind(owner_ref)
         .bind(Json(settings))
         .execute(&self.pool)
         .await?;
+        if saved.rows_affected() == 0 {
+            return Err(PreparationError::Conflict(
+                "Apparat og‘zi oralig‘ini o‘zgartirish uchun ilovani yangilang",
+            ));
+        }
         Ok(())
     }
 

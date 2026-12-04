@@ -206,6 +206,56 @@ async fn check_settings(url: String, db: String) {
         assert_eq!(json_body(response).await, json!({"settings": expected}));
     }
 
+    let legacy_settings = settings.clone();
+    let mut settings = legacy_settings.clone();
+    settings.as_object_mut().unwrap().remove("mouth_width_mm");
+    settings["mouth_width_min_m"] = json!(0.85);
+    settings["mouth_width_max_m"] = json!(1.25);
+
+    let mut reversed = settings.clone();
+    reversed["mouth_width_min_m"] = json!(1.5);
+    let mut missing_end = settings.clone();
+    missing_end
+        .as_object_mut()
+        .unwrap()
+        .remove("mouth_width_max_m");
+    for invalid in [reversed, missing_end] {
+        let response = router
+            .clone()
+            .oneshot(request_with_body(
+                "PUT",
+                PATH,
+                &master,
+                &invalid.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            PATH,
+            &master,
+            &settings.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            PATH,
+            &master,
+            &legacy_settings.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
     let saved = router
         .clone()
         .oneshot(request_with_body(
@@ -237,6 +287,7 @@ async fn check_settings(url: String, db: String) {
         .unwrap();
     assert_eq!(saved.status(), StatusCode::OK);
     updated["worker_required"] = json!(false);
+    updated["mouth_width_mm"] = json!(1250.0);
     let read = router.oneshot(request("GET", PATH, &master)).await.unwrap();
     assert_eq!(json_body(read).await, json!({"settings": updated}));
 }

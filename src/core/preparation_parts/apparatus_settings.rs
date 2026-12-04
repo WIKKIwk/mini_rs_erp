@@ -4,7 +4,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparationApparatusSettings {
-    mouth_width_mm: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mouth_width_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mouth_width_min_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mouth_width_max_m: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     worker_required: Option<bool>,
     width_rules: Vec<WidthRule>,
@@ -19,11 +24,23 @@ struct WidthRule {
 }
 
 impl PreparationApparatusSettings {
-    pub(crate) fn validate(&self) -> Result<(), PreparationError> {
-        if !self.mouth_width_mm.is_finite() || self.mouth_width_mm <= 0.0 {
-            return Err(PreparationError::Invalid(
-                "Apparat og‘zi eni musbat son bo‘lishi kerak",
-            ));
+    pub(crate) fn validate_and_normalize(&mut self) -> Result<(), PreparationError> {
+        match (self.mouth_width_min_m, self.mouth_width_max_m) {
+            (Some(min), Some(max))
+                if min.is_finite() && min > 0.0 && max >= min && (max * 1000.0).is_finite() =>
+            {
+                // Old clients display a single width. Show them the upper limit.
+                self.mouth_width_mm = Some(max * 1000.0);
+            }
+            (None, None)
+                if self
+                    .mouth_width_mm
+                    .is_some_and(|width| width.is_finite() && width > 0.0) => {}
+            _ => {
+                return Err(PreparationError::Invalid(
+                    "Apparat og‘zi uchun metrdagi musbat en oralig‘ini kiriting",
+                ));
+            }
         }
         for rule in &self.width_rules {
             if !rule.from_micron.is_finite()

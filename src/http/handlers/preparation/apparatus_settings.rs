@@ -31,7 +31,7 @@ pub(crate) async fn save_apparatus_settings(
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
     store(&state)?
-        .save_apparatus_settings(&actor.ref_, &settings)
+        .save_apparatus_settings(&actor.ref_, settings)
         .await
         .map_err(error)?;
     Ok(Json(json!({"ok": true})))
