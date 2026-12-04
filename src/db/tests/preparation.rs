@@ -84,7 +84,7 @@ async fn preparation_order_catalog_filters_each_assigned_material() {
     })
     .await;
     pool.close().await;
-    sqlx::query(&format!("DROP DATABASE {db}"))
+    sqlx::query(&format!("DROP DATABASE {db} WITH (FORCE)"))
         .execute(&admin)
         .await
         .unwrap();
