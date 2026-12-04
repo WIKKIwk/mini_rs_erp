@@ -130,6 +130,7 @@ impl Fixture {
         };
         let mut payload: Value = serde_json::from_str(&source).unwrap();
         payload["order_kg"] = json!(120.0);
+        payload["base_length"] = json!(66000.0);
         payload["width_mm"] = json!(700.0);
         payload["roll_count"] = json!(7);
         payload["customer_name"] = json!(format!("Customer {number}"));
@@ -450,6 +451,9 @@ async fn preparation_orders_micron_counts_cover_all_pages_and_planned_layers() {
     ).await).await;
     assert_eq!(ids(&searched), vec![last.as_str()]);
     assert_eq!(searched["micron_counts"], page["micron_counts"]);
+    assert_eq!(searched["rows"][0]["cutting"], json!({
+        "width_mm":700.0, "length_m":66000.0, "microns":[14]
+    }));
     assert_eq!(fixture.get(
         &format!("{base}&micron=14&cursor={}", urlencoding::encode(cursor)),
         &fixture.master,

@@ -186,7 +186,14 @@ async fn read_list(
                     {
                         return None;
                     }
-                    let row = row(&candidate.map, index + 1);
+                    let mut row = row(&candidate.map, index + 1);
+                    if scope.selected_material.is_some() {
+                        row.cutting = Some(CuttingDimensions {
+                            width_mm: candidate.map.width_mm.filter(|v| *v > 0.0),
+                            length_m: candidate.map.base_length.filter(|v| *v > 0.0),
+                            microns: candidate.microns.clone(),
+                        });
+                    }
                     (query.search.is_empty()
                         || [
                             &row.id,

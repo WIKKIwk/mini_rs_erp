@@ -110,6 +110,8 @@ impl PostgresPreparationStore {
                 'customer_name',COALESCE(m.map_json->>'customer_name',''),
                 'width_mm',CASE WHEN jsonb_typeof(m.map_json->'width_mm')='number'
                     THEN m.map_json->'width_mm' ELSE NULL END,
+                'base_length',CASE WHEN jsonb_typeof(m.map_json->'base_length')='number'
+                    THEN m.map_json->'base_length' ELSE NULL END,
                 'image_id',COALESCE(m.map_json->>'image_id',''),
                 'nodes',COALESCE((SELECT jsonb_agg(jsonb_build_object(
                     'id',n->>'id','kind',n->>'kind','title',COALESCE(n->>'title',''),

@@ -293,7 +293,14 @@ async fn read_scope(
     })
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
+struct CuttingDimensions {
+    width_mm: Option<f64>,
+    length_m: Option<f64>,
+    microns: BTreeSet<u32>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
 struct OrderRow {
     id: String,
     code: String,
@@ -302,6 +309,8 @@ struct OrderRow {
     customer_name: String,
     image_id: String,
     position: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cutting: Option<CuttingDimensions>,
 }
 
 struct CompactRows {
@@ -373,6 +382,7 @@ fn row(map: &ProductionMapDefinition, position: usize) -> OrderRow {
         customer_name: map.customer_name.trim().to_string(),
         image_id: map.image_id.clone(),
         position,
+        cutting: None,
     }
 }
 
