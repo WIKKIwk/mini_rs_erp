@@ -225,7 +225,7 @@ pub async fn products(
     } else {
         state
             .qolip
-            .order_image_order_ids(
+            .catalog_image_refs(
                 &products
                     .iter()
                     .map(|product| product.code.clone())
@@ -236,16 +236,19 @@ pub async fn products(
     };
     let order_image_ids = order_image_ids
         .into_iter()
-        .map(|(code, order_id)| (code.trim().to_lowercase(), order_id))
+        .map(|(code, order_id, cover)| (code, (order_id, cover)))
         .collect::<std::collections::BTreeMap<_, _>>();
     let products = products
         .into_iter()
-        .map(|product| QolipProductResponse {
-            order_image_order_id: order_image_ids
-                .get(&product.code.trim().to_lowercase())
+        .map(|product| {
+            let (order_id, cover) = order_image_ids.get(&product.code.trim().to_lowercase())
                 .cloned()
-                .unwrap_or_default(),
-            product,
+                .unwrap_or_default();
+            QolipProductResponse {
+                order_image_order_id: order_id,
+                cover_image_url: catalog::cover_image_url(&product.code, &cover),
+                product,
+            }
         })
         .collect::<Vec<_>>();
     let mut payload = serde_json::json!({"ok": true, "products": products});

@@ -316,6 +316,10 @@ pub struct AdminItemDetail {
     pub is_finished_goods: bool,
     pub created_at_unix: i64,
     pub updated_at_unix: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover_image_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub order_image_order_id: String,
     #[serde(default)]
     pub customers: Vec<CustomerDirectoryEntry>,
 }

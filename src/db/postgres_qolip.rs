@@ -30,7 +30,7 @@ mod rows;
 
 use self::catalog::{
     delete_product_specs, load_all_blocks, load_assigned_blocks, load_assigned_warehouses,
-    load_order_image_order_ids, load_product_spec, load_product_spec_by_qolip_code,
+    load_catalog_image_refs, load_product_spec, load_product_spec_by_qolip_code,
     load_product_specs, load_products, rename_block as rename_qolip_block, save_product_spec,
     save_product_specs,
 };
@@ -243,11 +243,11 @@ impl QolipStorePort for PostgresQolipStore {
         load_products(&self.pool, query, limit, with_qolip_only, allowed_warehouses).await
     }
 
-    async fn order_image_order_ids(
+    async fn catalog_image_refs(
         &self,
         item_codes: &[String],
-    ) -> Result<Vec<(String, String)>, QolipError> {
-        load_order_image_order_ids(&self.pool, item_codes).await
+    ) -> Result<Vec<(String, String, String)>, QolipError> {
+        load_catalog_image_refs(&self.pool, item_codes).await
     }
 
     async fn product_spec(&self, item_code: &str) -> Result<Option<QolipProductSpec>, QolipError> {

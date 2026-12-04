@@ -64,6 +64,7 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
                 | "admin/items"
                 | "admin/items/uoms"
                 | "admin/items/detail"
+                | "admin/items/image/view"
                 | "admin/item-groups"
                 | "admin/item-groups/tree"
                 | "admin/combos"

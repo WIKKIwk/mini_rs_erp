@@ -274,6 +274,25 @@ async fn postgres_admin_item_update_preserves_details_and_live_references() {
     .await
     .expect("seed live item references");
 
+    sqlx::raw_sql(
+        "INSERT INTO mini_quick_order_images
+             (owner_key, image_id, image_name, image_mime, image_size_bytes, body)
+         VALUES ('admin:ADMIN-001', 'PHOTO-001', 'photo.webp', 'image/webp', 1, 'x');
+         INSERT INTO mini_production_maps (id, product_code, title, map_json)
+         VALUES
+             ('PHOTO-ORDER', 'ITEM-OLD', 'Original title', '{\"image_id\":\"PHOTO-001\"}'),
+             ('NO-PHOTO-ORDER', 'ITEM-OLD', 'Another title', '{}');",
+    )
+    .execute(&pool)
+    .await
+    .expect("save photographed order and another order without a photo");
+
+    let renamed = store
+        .update_item("ITEM-OLD", "ITEM-OLD", "Name only")
+        .await
+        .expect("rename without changing the code");
+    assert_eq!(renamed.cover_image_id, "PHOTO-001");
+
     let updated = store
         .update_item("ITEM-OLD", "ITEM-NEW", "New item name")
         .await
@@ -286,6 +305,12 @@ async fn postgres_admin_item_update_preserves_details_and_live_references() {
     assert!(updated.is_finished_goods);
     assert_eq!(updated.customers.len(), 1);
     assert_eq!(updated.customers[0].ref_, "CUST-001");
+    assert_eq!(updated.cover_image_id, "PHOTO-001");
+    assert_eq!(updated.order_image_order_id, "PHOTO-ORDER");
+    assert_eq!(
+        store.item_detail("ITEM-NEW").await.unwrap().cover_image_id,
+        "PHOTO-001",
+    );
     let quick_template: (String, String, String) = sqlx::query_as(
         "SELECT product_name, payload_json->>'product', payload_json->>'name'
          FROM mini_quick_order_templates WHERE id = 'TEMPLATE-001'",
@@ -329,6 +354,24 @@ async fn postgres_admin_item_update_preserves_details_and_live_references() {
     .await
     .expect("customer link after rejected unlink");
     assert!(customer_link_still_exists);
+
+    let other_item = store
+        .create_item_with_customer("ITEM-OLD", "Reused code", "Kg", "Tayyor mahsulot / Paket", Some("CUST-001"))
+        .await
+        .expect("reuse previous code for an independent item");
+    assert_eq!(other_item.code, "ITEM-OLD");
+    assert!(store.item_detail("ITEM-OLD").await.unwrap().cover_image_id.is_empty());
+    use crate::core::qolip::QolipStorePort;
+    let qolip_store = crate::db::postgres_qolip::PostgresQolipStore::new(pool.clone());
+    let images = qolip_store.catalog_image_refs(&["ITEM-NEW".into(), "ITEM-OLD".into()]).await.unwrap();
+    assert_eq!(images, [("item-new".into(), "PHOTO-ORDER".into(), "PHOTO-001".into())]);
+    sqlx::query("DELETE FROM mini_production_maps WHERE id = 'PHOTO-ORDER'")
+        .execute(&pool)
+        .await
+        .expect("remove source order");
+    let cover = store.item_detail("ITEM-NEW").await.unwrap();
+    assert_eq!(cover.cover_image_id, "PHOTO-001");
+    assert!(cover.order_image_order_id.is_empty());
 
     store
         .create_item("ORDINARY-001", "Ordinary", "Kg", "All Item Groups")

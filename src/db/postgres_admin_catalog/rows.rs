@@ -31,6 +31,8 @@ pub(super) struct ItemDetailRow {
     item_group: String,
     created_at_unix: i64,
     updated_at_unix: i64,
+    cover_image_id: String,
+    cover_image_order_id: String,
 }
 
 impl ItemDetailRow {
@@ -51,6 +53,8 @@ impl ItemDetailRow {
             is_finished_goods,
             created_at_unix: self.created_at_unix,
             updated_at_unix: self.updated_at_unix,
+            cover_image_id: self.cover_image_id,
+            order_image_order_id: self.cover_image_order_id,
             customers,
         }
     }

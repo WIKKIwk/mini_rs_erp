@@ -213,10 +213,10 @@ pub trait QolipStorePort: Send + Sync {
         }
         Ok(available)
     }
-    async fn order_image_order_ids(
+    async fn catalog_image_refs(
         &self,
         item_codes: &[String],
-    ) -> Result<Vec<(String, String)>, QolipError> {
+    ) -> Result<Vec<(String, String, String)>, QolipError> {
         let _ = item_codes;
         Ok(Vec::new())
     }

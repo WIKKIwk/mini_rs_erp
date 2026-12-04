@@ -34,6 +34,50 @@ pub(super) fn catalog_product_code(id: &str) -> Option<String> {
         .filter(|code| !code.trim().is_empty() && !code.contains('\0'))
 }
 
+pub(super) fn cover_image_url(code: &str, image_id: &str) -> String {
+    if image_id.is_empty() {
+        return String::new();
+    }
+    let id = URL_SAFE_NO_PAD.encode(code.trim().to_lowercase().as_bytes());
+    format!(
+        "/v1/mobile/qolip/products/cover?id=qp1.{id}&image_id={}",
+        urlencoding::encode(image_id),
+    )
+}
+
+#[derive(Deserialize)]
+pub struct CoverImageQuery {
+    id: String,
+    image_id: String,
+}
+
+pub async fn catalog_cover_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+    Query(query): Query<CoverImageQuery>,
+) -> Result<axum::response::Response, (StatusCode, Json<QolipErrorResponse>)> {
+    let principal = authenticated_principal(&state, &headers).await?;
+    ensure_qolip_access(&state, &principal).await?;
+    let code = catalog_product_code(&query.id).ok_or_else(|| bad_request("invalid_product_id"))?;
+    let is_admin = state.admin.principal_has_admin_workspace_access(&principal).await;
+    let not_found = || qolip_error(QolipError::ProductNotFound);
+    if state.qolip.catalog_detail(&principal, is_admin, &code).await
+        .map_err(qolip_error)?.is_empty()
+        || query.image_id.is_empty()
+        || !state.qolip.catalog_image_refs(&[code]).await.map_err(qolip_error)?
+            .iter().any(|(_, _, cover)| cover == &query.image_id)
+    {
+        return Err(not_found());
+    }
+    let image = state.order_image_cache.get(
+        state.calculate_orders.as_ref(), None, &query.image_id,
+        super::super::calculate_image::wants_thumbnail(&uri),
+    ).await.map_err(|_| qolip_error(QolipError::StoreFailed))?.ok_or_else(not_found)?;
+    super::super::calculate_image::image_response(image, &headers)
+        .map_err(|_| qolip_error(QolipError::StoreFailed))
+}
+
 pub async fn catalog_page(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -90,20 +134,22 @@ pub async fn catalog_page(
         .collect::<Vec<_>>();
     let images = state
         .qolip
-        .order_image_order_ids(&item_codes)
+        .catalog_image_refs(&item_codes)
         .await
         .map_err(qolip_error)?
         .into_iter()
-        .map(|(code, order_id)| (code.trim().to_lowercase(), order_id))
+        .map(|(code, order_id, cover)| (code, (order_id, cover)))
         .collect::<std::collections::HashMap<_, _>>();
     let items = entries
         .into_iter()
         .map(|entry| {
+            let code = entry.code.trim().to_lowercase();
+            let (order_id, cover) = images.get(&code).cloned().unwrap_or_default();
             serde_json::json!({
-                "id": format!("qp1.{}", URL_SAFE_NO_PAD.encode(entry.code.trim().to_lowercase().as_bytes())),
+                "id": format!("qp1.{}", URL_SAFE_NO_PAD.encode(code.as_bytes())),
                 "name": entry.name,
-                "order_image_order_id": images.get(&entry.code.trim().to_lowercase())
-                    .map(String::as_str).unwrap_or_default(),
+                "order_image_order_id": order_id,
+                "cover_image_url": cover_image_url(&code, &cover),
             })
         })
         .collect::<Vec<_>>();
@@ -138,7 +184,7 @@ pub async fn catalog_detail(
     }
     let item_codes = [code.clone()];
     let (images, information) = tokio::join!(
-        state.qolip.order_image_order_ids(&item_codes),
+        state.qolip.catalog_image_refs(&item_codes),
         state.qolip.product_information_statuses(&item_codes),
     );
     let information_status = information
@@ -146,16 +192,18 @@ pub async fn catalog_detail(
         .get(&code.trim().to_lowercase())
         .copied()
         .unwrap_or_default();
-    let order_id = images.map_err(qolip_error)?
+    let (order_id, cover) = images.map_err(qolip_error)?
         .into_iter()
-        .find(|(item, _)| item.trim().eq_ignore_ascii_case(code.trim()))
-        .map(|(_, id)| id)
+        .find(|(item, _, _)| item.trim().eq_ignore_ascii_case(code.trim()))
+        .map(|(_, order_id, cover)| (order_id, cover))
         .unwrap_or_default();
+    let cover = cover_image_url(&code, &cover);
     let products = products
         .into_iter()
         .map(|product| QolipProductResponse {
             product,
             order_image_order_id: order_id.clone(),
+            cover_image_url: cover.clone(),
         })
         .collect::<Vec<_>>();
     Ok((

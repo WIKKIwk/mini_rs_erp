@@ -240,6 +240,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/qolip/products", any(qolip::products))
         .route("/v1/mobile/qolip/products/page", get(qolip::catalog_page))
         .route("/v1/mobile/qolip/products/detail", get(qolip::catalog_detail))
+        .route("/v1/mobile/qolip/products/cover", get(qolip::catalog_cover_image))
         .route(
             "/v1/mobile/qolip/products/information",
             get(qolip::product_information)

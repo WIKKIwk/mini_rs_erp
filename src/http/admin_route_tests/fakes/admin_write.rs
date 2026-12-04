@@ -123,6 +123,8 @@ impl AdminWritePort for FakeAdminReadPort {
             is_finished_goods: true,
             created_at_unix: 1_720_000_000,
             updated_at_unix: 1_720_000_200,
+            cover_image_id: String::new(),
+            order_image_order_id: String::new(),
             customers: vec![CustomerDirectoryEntry {
                 ref_: "CUST-001".to_string(),
                 name: "Customer One".to_string(),

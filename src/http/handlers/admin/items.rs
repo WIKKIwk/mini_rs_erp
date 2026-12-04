@@ -7,6 +7,55 @@ pub struct AdminItemDetailQuery {
     pub include_image: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ItemCoverImageQuery {
+    code: String,
+    image_id: String,
+}
+
+pub async fn item_cover_image(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+    Query(query): Query<ItemCoverImageQuery>,
+) -> Result<Response, AdminError> {
+    if method != Method::GET {
+        return Err(method_not_allowed());
+    }
+    authorize_any_capability(
+        &state,
+        &headers,
+        &[Capability::AdminAccess, Capability::CatalogItemRead],
+    )
+    .await?;
+    let image_id = query.image_id.trim();
+    if image_id.is_empty() {
+        return Err(not_found("rasm topilmadi"));
+    }
+    let detail = state.admin.item_detail(query.code.trim()).await
+        .map_err(|error| match error {
+            AdminPortError::NotFound | AdminPortError::InvalidInput(_) => not_found("rasm topilmadi"),
+            _ => server_error("admin item detail failed"),
+        })?;
+    if !detail.is_finished_goods
+        || detail.item_group.trim().eq_ignore_ascii_case("kombo")
+        || detail.cover_image_id != image_id
+    {
+        return Err(not_found("rasm topilmadi"));
+    }
+    let image = state.order_image_cache.get(
+        state.calculate_orders.as_ref(),
+        None,
+        image_id,
+        crate::http::handlers::calculate_image::wants_thumbnail(&uri),
+    ).await
+        .map_err(|_| server_error("item image store failed"))?
+        .ok_or_else(|| not_found("rasm topilmadi"))?;
+    crate::http::handlers::calculate_image::image_response(image, &headers)
+        .map_err(|_| server_error("item image response failed"))
+}
+
 pub async fn item_uoms(
     State(state): State<AppState>,
     method: Method,
@@ -51,7 +100,7 @@ pub async fn item_detail(
             if code.is_empty() {
                 return Err(bad_request("item code is required"));
             }
-            let detail = state
+            let mut detail = state
                 .admin
                 .item_detail(code)
                 .await
@@ -63,28 +112,13 @@ pub async fn item_detail(
             if principal.role == PrincipalRole::SalesManager && !detail.is_finished_goods {
                 return Err(forbidden());
             }
-            if query.include_image
-                && detail.is_finished_goods
-                && !detail.item_group.trim().eq_ignore_ascii_case("kombo")
+            if !query.include_image || !detail.is_finished_goods
+                || detail.item_group.trim().eq_ignore_ascii_case("kombo")
             {
-                let image_order_id = match state
-                    .qolip
-                    .order_image_order_ids(&[detail.code.clone()])
-                    .await
-                {
-                    Ok(images) => item_image_order_id(&detail.code, images),
-                    Err(error) => {
-                        tracing::warn!(?error, "failed to resolve item image order");
-                        String::new()
-                    }
-                };
-                let mut payload = serde_json::to_value(detail)
-                    .map_err(|_| server_error("admin item detail failed"))?;
-                payload["order_image_order_id"] = image_order_id.into();
-                Ok(json_response(payload))
-            } else {
-                Ok(json_response(detail))
+                detail.cover_image_id.clear();
+                detail.order_image_order_id.clear();
             }
+            Ok(json_response(detail))
         }
         Method::PUT => {
             let input: AdminUpdateItemRequest = parse_json(&body)?;
@@ -121,25 +155,5 @@ pub async fn item_detail(
                 })
         }
         _ => Err(method_not_allowed()),
-    }
-}
-
-fn item_image_order_id(code: &str, images: Vec<(String, String)>) -> String {
-    images
-        .into_iter()
-        .find(|(item, _)| item.trim().eq_ignore_ascii_case(code.trim()))
-        .map(|(_, order_id)| order_id)
-        .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::item_image_order_id;
-
-    #[test]
-    fn item_image_reference_requires_matching_product_code() {
-        let rows = vec![(" product-a ".into(), "order-a".into())];
-        assert_eq!(item_image_order_id("PRODUCT-A", rows.clone()), "order-a");
-        assert_eq!(item_image_order_id("PRODUCT-B", rows), "");
     }
 }

@@ -36,7 +36,7 @@ pub use shared_sets::shared_sets;
 pub use management::{sets, create_set, rename_set, product_molds};
 pub use reworks::{reworks, send_reworks, return_reworks};
 pub use mileage::mileage;
-pub use catalog::{catalog_page, catalog_detail};
+pub use catalog::{catalog_cover_image, catalog_page, catalog_detail};
 pub use product_information::{
     MAX_PRODUCT_INFORMATION_BODY, archive_paddon_attachment, archive_paddon_information,
     paddon_attachment, paddon_information, product_attachment, product_information,
@@ -55,6 +55,8 @@ struct QolipProductResponse {
     product: QolipProduct,
     #[serde(skip_serializing_if = "String::is_empty")]
     order_image_order_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    cover_image_url: String,
 }
 
 include!("qolip_parts/part_01.rs");

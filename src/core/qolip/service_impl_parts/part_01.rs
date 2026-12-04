@@ -112,11 +112,11 @@ impl QolipService {
             .await
     }
 
-    pub async fn order_image_order_ids(
+    pub async fn catalog_image_refs(
         &self,
         item_codes: &[String],
-    ) -> Result<Vec<(String, String)>, QolipError> {
-        self.store.order_image_order_ids(item_codes).await
+    ) -> Result<Vec<(String, String, String)>, QolipError> {
+        self.store.catalog_image_refs(item_codes).await
     }
 
     /// Qoliplar joylashtirilganidan qat'i nazar, saqlangan egasi bo'yicha ajratiladi.

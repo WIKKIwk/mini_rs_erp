@@ -273,10 +273,10 @@ pub(super) async fn load_products_inner(
         .collect())
 }
 
-pub(super) async fn load_order_image_order_ids(
+pub(super) async fn load_catalog_image_refs(
     pool: &PgPool,
     item_codes: &[String],
-) -> Result<Vec<(String, String)>, QolipError> {
+) -> Result<Vec<(String, String, String)>, QolipError> {
     let item_codes = item_codes
         .iter()
         .map(|code| code.trim().to_lowercase())
@@ -288,19 +288,28 @@ pub(super) async fn load_order_image_order_ids(
         return Ok(Vec::new());
     }
 
-    sqlx::query_as::<_, (String, String)>(
+    sqlx::query_as::<_, (String, String, String)>(
         r#"
-        SELECT DISTINCT ON (lower(btrim(product_code)))
-            lower(btrim(product_code)) AS item_code,
-            btrim(id) AS order_image_order_id
-        FROM mini_production_maps
-        WHERE btrim(id) <> ''
-          AND lower(btrim(product_code)) = ANY($1)
-        ORDER BY
-            lower(btrim(product_code)),
-            (NULLIF(btrim(map_json->>'image_id'), '') IS NOT NULL) DESC,
-            updated_at DESC,
-            id DESC
+        WITH requested AS (
+            SELECT unnest($1::text[]) AS code
+        ),
+        catalog AS (
+            SELECT DISTINCT ON (r.code) r.code, i.cover_image_order_id, i.cover_image_id
+            FROM requested r
+            JOIN mini_items i ON lower(btrim(i.code)) = r.code
+            ORDER BY r.code, i.code
+        )
+        SELECT code, mini_legacy_cover_order_id(cover_image_order_id, cover_image_id), cover_image_id
+        FROM catalog WHERE cover_image_id <> ''
+        UNION ALL
+        (SELECT DISTINCT ON (r.code) r.code, btrim(m.id), ''
+        FROM requested r
+        JOIN mini_production_maps m ON lower(btrim(m.product_code)) = r.code
+        LEFT JOIN catalog c ON c.code = r.code
+        WHERE btrim(m.id) <> '' AND c.code IS NULL
+        ORDER BY r.code,
+            (NULLIF(btrim(m.map_json->>'image_id'), '') IS NOT NULL) DESC,
+            m.updated_at DESC, m.id DESC)
         "#,
     )
     .bind(item_codes)

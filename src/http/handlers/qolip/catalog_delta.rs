@@ -55,13 +55,13 @@ async fn read(
         .await;
     let item_codes = codes.iter().cloned().collect::<Vec<_>>();
     let (images, information) = tokio::join!(
-        state.qolip.order_image_order_ids(&item_codes),
+        state.qolip.catalog_image_refs(&item_codes),
         state.qolip.product_information_statuses(&item_codes),
     );
     let information = information?;
     let images = images?
         .into_iter()
-        .map(|(code, id)| (code.trim().to_lowercase(), id))
+        .map(|(code, id, cover)| (code, (id, cover)))
         .collect::<std::collections::HashMap<_, _>>();
     let mut upserts = Vec::new();
     let mut removed = Vec::new();
@@ -74,14 +74,17 @@ async fn read(
             removed.push(format!("qp1.{}", URL_SAFE_NO_PAD.encode(code.as_bytes())));
             continue;
         };
-        let image = images.get(&code).cloned().unwrap_or_default();
+        let (image, cover) = images.get(&code).cloned().unwrap_or_default();
+        let cover = super::catalog::cover_image_url(&code, &cover);
         upserts.push(serde_json::json!({
             "id": format!("qp1.{}", URL_SAFE_NO_PAD.encode(code.as_bytes())),
             "name": first.name,
             "order_image_order_id": image,
+            "cover_image_url": cover,
             "information_status": information.get(&code).copied().unwrap_or_default(),
             "products": products.into_iter().map(|product| QolipProductResponse {
                 product, order_image_order_id: image.clone(),
+                cover_image_url: cover.clone(),
             }).collect::<Vec<_>>(),
         }));
     }

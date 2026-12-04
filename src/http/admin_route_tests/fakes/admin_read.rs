@@ -305,6 +305,8 @@ impl AdminReadPort for FakeAdminReadPort {
             is_finished_goods: item_code.starts_with("MULTI-"),
             created_at_unix: 1_720_000_000,
             updated_at_unix: 1_720_000_100,
+            cover_image_id: String::new(),
+            order_image_order_id: String::new(),
             customers: if item_code.starts_with("MULTI-") {
                 vec![CustomerDirectoryEntry {
                     ref_: if item_code == "MULTI-FOREIGN" { "CUST-002" } else { "CUST-001" }.into(),

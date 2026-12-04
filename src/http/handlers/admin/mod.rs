@@ -34,7 +34,7 @@ pub use customers::{
     material_taminotchi_code_regenerate, material_taminotchi_detail,
     material_taminotchi_item_groups, material_taminotchi_phone, material_taminotchilar,
 };
-pub use items::{item_detail, item_uoms};
+pub use items::{item_cover_image, item_detail, item_uoms};
 pub use production_maps::{
     material_link_requests, production_map_active_paddon, production_map_apparatus_transfer,
     production_map_audit, production_map_auto_open, production_map_bosma_astatka,

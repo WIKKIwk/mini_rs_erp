@@ -22,6 +22,9 @@ impl PostgresAdminCatalogStore {
         let row = sqlx::query_as::<_, ItemDetailRow>(
             r#"
             SELECT items.code, items.name, items.uom, items.item_group,
+                   items.cover_image_id,
+                   mini_legacy_cover_order_id(items.cover_image_order_id, items.cover_image_id)
+                       AS cover_image_order_id,
                    EXTRACT(EPOCH FROM items.created_at)::bigint AS created_at_unix,
                    EXTRACT(EPOCH FROM items.updated_at)::bigint AS updated_at_unix
             FROM mini_items items

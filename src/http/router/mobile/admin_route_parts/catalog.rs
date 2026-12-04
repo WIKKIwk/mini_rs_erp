@@ -109,6 +109,7 @@ fn catalog_routes() -> Router<AppState> {
         .route("/v1/mobile/admin/items", any(admin::items))
         .route("/v1/mobile/admin/items/uoms", any(admin::item_uoms))
         .route("/v1/mobile/admin/items/detail", any(admin::item_detail))
+        .route("/v1/mobile/admin/items/image/view", any(admin::item_cover_image))
         .route(
             "/v1/mobile/admin/apparatus/options",
             any(admin::apparatus_options),

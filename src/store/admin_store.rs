@@ -437,6 +437,8 @@ fn stored_item_detail(data: &StoredAdminData, item: &StoredSupplierItem) -> Admi
         is_finished_goods: stored_item_group_is_finished_goods(data, &item.item_group),
         created_at_unix: item.created_at_unix,
         updated_at_unix: item.updated_at_unix,
+        cover_image_id: String::new(),
+        order_image_order_id: String::new(),
         customers,
     }
 }
