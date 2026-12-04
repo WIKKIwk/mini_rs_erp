@@ -31,6 +31,7 @@ pub struct OrderListQuery {
     // An absent parameter keeps the combined list for older clients. An empty
     // parameter selects the first material assigned to the current master.
     material_id: Option<String>,
+    micron: Option<u32>,
     #[serde(default)]
     search: String,
     #[serde(default)]
@@ -77,6 +78,9 @@ impl OrderListQuery {
                 .material_id
                 .as_ref()
                 .is_some_and(|id| !self.all_apparatus || id.len() > 256)
+            || self
+                .micron
+                .is_some_and(|micron| micron == 0 || self.material_id.is_none())
             || (!self.apparatus.is_empty()
                 && !crate::core::apparatus_standard::ApparatusId::is_valid(&self.apparatus))
         {
@@ -252,6 +256,7 @@ async fn read_scope(
             &query.search,
             query.limit,
             requested,
+            query.micron,
             &materials,
         ))
     } else if query.all_apparatus {
@@ -301,6 +306,7 @@ struct OrderRow {
 
 struct CompactRows {
     rows: Vec<OrderRow>,
+    micron_counts: BTreeMap<u32, usize>,
     version: String,
     metadata_stamp: String,
     built_at: Instant,

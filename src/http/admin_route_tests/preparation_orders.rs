@@ -401,6 +401,63 @@ async fn preparation_orders_all_apparatus_keeps_material_scope_and_legacy_pages(
 }
 
 #[tokio::test]
+async fn preparation_orders_micron_counts_cover_all_pages_and_planned_layers() {
+    let _serial = DATABASE_GATE.lock().await;
+    let fixture = Fixture::create().await;
+    let first = fixture.seed_order("8910", "list-film", false).await;
+    let shared = fixture.seed_order("8911", "list-film", false).await;
+    let last = fixture.seed_order("8912", "list-film", false).await;
+    fixture.seed_order("8913", "list-foil", false).await;
+    for (id, layers) in [
+        (&first, json!([{"material_id":"list-film","micron":"12"},
+                        {"material_id":"list-film","micron":"12"}])),
+        (&shared, json!([{"material_id":"list-film","micron":"12"},
+                         {"material_id":"list-film","micron":"12","planned_micron":14}])),
+        (&last, json!([{"material_id":"list-film","micron":"10"}])),
+    ] {
+        sqlx::query("UPDATE mini_order_products SET layers_json=$1 WHERE order_id=$2")
+            .bind(layers)
+            .bind(id)
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE mini_orders SET calculation_json=$1 WHERE id=$2")
+        .bind(json!({"layers":[{"material_id":"list-foil","micron":"40",
+          "planned_alternative":{"material_id":"list-film","micron":14}}]}))
+        .bind(&last)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+
+    let base = format!("{LIST}?all_apparatus=true&material_id=list-film&limit=1");
+    let response = fixture.get(&format!("{base}&micron=12"), &fixture.master).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = json_body(response).await;
+    assert_eq!(page["micron"], 12);
+    assert_eq!(page["micron_counts"], json!({"12":2,"14":2}));
+    assert_eq!(page["total"], 2);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let next = json_body(fixture.get(
+        &format!("{base}&micron=12&cursor={}", urlencoding::encode(cursor)),
+        &fixture.master,
+    ).await).await;
+    assert_eq!(ids(&page).into_iter().chain(ids(&next)).collect::<BTreeSet<_>>(),
+        BTreeSet::from([first.as_str(), shared.as_str()]));
+    let searched = json_body(fixture.get(
+        &format!("{base}&micron=14&search=8912"),
+        &fixture.master,
+    ).await).await;
+    assert_eq!(ids(&searched), vec![last.as_str()]);
+    assert_eq!(searched["micron_counts"], page["micron_counts"]);
+    assert_eq!(fixture.get(
+        &format!("{base}&micron=14&cursor={}", urlencoding::encode(cursor)),
+        &fixture.master,
+    ).await.status(), StatusCode::CONFLICT);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn preparation_orders_compact_pages_preserve_scope_position_and_cached_pagination() {
     let _serial = DATABASE_GATE.lock().await;
     let fixture = Fixture::create().await;

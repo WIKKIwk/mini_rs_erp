@@ -5,6 +5,7 @@ use crate::core::calculate_orders::CalculateOrderTemplate;
 use crate::core::formula::LayerInput;
 use crate::core::production_map::ProductionMapDefinition;
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 #[derive(Serialize)]
 pub(crate) struct PreparationOrderMaterialLayer {
@@ -15,6 +16,7 @@ pub(crate) struct PreparationOrderMaterialLayer {
 pub(crate) struct PreparationOrderCandidate {
     pub map: ProductionMapDefinition,
     pub allowed: bool,
+    pub microns: BTreeSet<u32>,
     /// Executed/cooperative orders need the existing scoped visibility rules.
     pub needs_authority: bool,
 }
@@ -34,6 +36,7 @@ impl PostgresPreparationStore {
         &self,
         apparatus: &str,
         all_apparatus: bool,
+        with_microns: bool,
     ) -> Result<String, PreparationError> {
         Ok(sqlx::query_scalar(
             "WITH candidates AS MATERIALIZED (
@@ -47,6 +50,9 @@ impl PostgresPreparationStore {
                  FROM candidates),
                 (SELECT COALESCE(string_agg(p.id||':'||p.xmin::text||':'||p.ctid::text,',' ORDER BY p.id),'')
                  FROM mini_order_products p WHERE p.order_id IN (SELECT id FROM candidates)),
+                (SELECT COALESCE(string_agg(o.id||':'||o.xmin::text||':'||o.ctid::text,',' ORDER BY o.id),'')
+                 FROM mini_orders o WHERE $3 AND o.calculation_json IS NOT NULL
+                   AND o.id IN (SELECT id FROM candidates)),
                 (SELECT COALESCE(string_agg(t.id||':'||t.xmin::text||':'||t.ctid::text,',' ORDER BY t.id),'')
                  FROM mini_quick_order_templates t),
                 (SELECT COALESCE(string_agg(q.xmin::text||':'||q.ctid::text,','),'')
@@ -55,6 +61,7 @@ impl PostgresPreparationStore {
         )
         .bind(apparatus)
         .bind(all_apparatus)
+        .bind(with_microns)
         .fetch_one(&self.pool)
         .await?)
     }
@@ -163,6 +170,7 @@ impl PostgresPreparationStore {
                 Ok(map) => candidates.push(PreparationOrderCandidate {
                     map,
                     allowed: row.try_get::<Option<bool>, _>("allowed")?.unwrap_or(false),
+                    microns: BTreeSet::new(),
                     needs_authority: row.try_get("needs_authority")?,
                 }),
                 Err(error) => tracing::warn!(?error, "skipping invalid preparation order topology"),
@@ -180,6 +188,31 @@ impl PostgresPreparationStore {
             .zip(maps)
         {
             candidate.map = map;
+        }
+        if let Some(material_id) = material_id
+            && let Some(material) = responsibilities
+                .iter()
+                .find(|row| row["material_id"].as_str() == Some(material_id))
+        {
+            let material_name = material["material_name"].as_str().unwrap_or_default();
+            let ids = candidates
+                .iter()
+                .filter(|candidate| candidate.allowed)
+                .map(|candidate| candidate.map.id.as_str())
+                .collect::<Vec<_>>();
+            let mut specs = sqlx::query_as::<_, (String, VecLayerSpecs)>(
+                include_str!("order_microns.sql"),
+            )
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+            for candidate in &mut candidates {
+                if let Some(layers) = specs.remove(&candidate.map.id) {
+                    candidate.microns = planned_order_microns(layers.0, material_id, material_name);
+                }
+            }
         }
         tx.commit().await?;
         Ok(PreparationOrderCatalog {
@@ -318,4 +351,35 @@ impl PostgresPreparationStore {
         tx.commit().await?;
         Ok(())
     }
+}
+
+type VecLayerSpecs = sqlx::types::Json<Vec<Vec<Value>>>;
+
+fn planned_order_microns(
+    specs: Vec<Vec<Value>>,
+    material_id: &str,
+    material_name: &str,
+) -> BTreeSet<u32> {
+    let name_key = crate::core::calculate_materials::normalize_key(material_name);
+    specs
+        .into_iter()
+        .flatten()
+        .filter_map(|mut raw| {
+            // Some older exports wrote the primary thickness as a JSON number.
+            if let Some(micron) = raw.get("micron").and_then(Value::as_u64) {
+                raw["micron"] = json!(micron.to_string());
+            }
+            let layer: LayerInput = serde_json::from_value(raw).ok()?;
+            let id = layer.planned_material_id();
+            let matches = if id.is_empty() {
+                !name_key.is_empty()
+                    && crate::core::calculate_materials::normalize_key(&layer.planned_material())
+                        == name_key
+            } else {
+                id.eq_ignore_ascii_case(material_id)
+            };
+            let micron = layer.planned_micron_text().parse::<u32>().ok()?;
+            (matches && micron > 0).then_some(micron)
+        })
+        .collect()
 }

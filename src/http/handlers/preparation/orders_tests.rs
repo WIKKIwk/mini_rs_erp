@@ -24,6 +24,7 @@ fn preparation_cache_validates_metadata_and_shares_concurrent_forced_refreshes()
     let requested = Instant::now();
     let cached = CompactRows {
         rows: Vec::new(),
+        micron_counts: BTreeMap::new(),
         version: "content".into(),
         metadata_stamp: "map-product-template-tuples".into(),
         built_at: requested,

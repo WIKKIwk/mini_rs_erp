@@ -168,12 +168,22 @@ async fn read_list(
                 .iter()
                 .map(|c| (c.map.id.as_str(), c))
                 .collect::<BTreeMap<_, _>>();
+            let mut micron_counts = BTreeMap::new();
             let rows = ids
                 .iter()
                 .enumerate()
                 .filter_map(|(index, id)| {
                     let candidate = by_id.get(id.as_str())?;
                     if !candidate.allowed {
+                        return None;
+                    }
+                    for &micron in &candidate.microns {
+                        *micron_counts.entry(micron).or_insert(0) += 1;
+                    }
+                    if query
+                        .micron
+                        .is_some_and(|micron| !candidate.microns.contains(&micron))
+                    {
                         return None;
                     }
                     let row = row(&candidate.map, index + 1);
@@ -196,9 +206,10 @@ async fn read_list(
                 .collect::<Vec<_>>();
             // A display list only changes when its actual content changes.
             // Unrelated global writes advance rev but can keep a checkpoint.
-            let version = list_version(&scope.key, epoch, &rows);
+            let version = list_version(&scope.key, epoch, &rows, &micron_counts);
             *cached = Some(CompactRows {
                 rows,
+                micron_counts,
                 version,
                 metadata_stamp: metadata_stamp.clone().unwrap_or_default(),
                 built_at: Instant::now(),
@@ -245,6 +256,8 @@ async fn read_list(
             payload["material_id"] = json!(requested);
             payload["selected_material_id"] = json!(scope.selected_material);
             payload["materials"] = scope.materials;
+            payload["micron"] = json!(query.micron);
+            payload["micron_counts"] = json!(value.micron_counts);
         }
         return Ok(payload);
     }
@@ -259,13 +272,22 @@ async fn read_metadata_stamp(state: &AppState, scope: &ReadScope) -> Result<Stri
         return Ok(String::new());
     }
     store(state)?
-        .order_list_metadata_stamp(&scope.apparatus_id, scope.all_apparatus)
+        .order_list_metadata_stamp(
+            &scope.apparatus_id,
+            scope.all_apparatus,
+            scope.selected_material.is_some(),
+        )
         .await
         .map_err(error)
 }
 
-fn list_version(scope: &str, epoch: &str, rows: &[OrderRow]) -> String {
-    digest((scope, epoch, rows))
+fn list_version(
+    scope: &str,
+    epoch: &str,
+    rows: &[OrderRow],
+    micron_counts: &BTreeMap<u32, usize>,
+) -> String {
+    digest((scope, epoch, rows, micron_counts))
 }
 
 pub async fn order_list(
