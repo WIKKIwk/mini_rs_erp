@@ -1,0 +1,428 @@
+use super::PostgresPreparationStore;
+use crate::core::{
+    preparation::PreparationError,
+    workers::{Worker, normalize_level},
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use sqlx::{Postgres, Transaction};
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct PreparationMember {
+    pub id: String,
+    pub name: String,
+    pub phone: String,
+    pub level: String,
+    pub preparation_only: bool,
+    #[sqlx(default)]
+    pub can_manage_login: bool,
+}
+
+impl PreparationMember {
+    pub fn worker(&self) -> Worker {
+        Worker {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            phone: self.phone.clone(),
+            level: self.level.clone(),
+        }
+    }
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct PreparationTeam {
+    pub id: i64,
+    pub master_ref: Option<String>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct PreparationTeamMaster {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct PreparationTeamWorker {
+    pub team_id: i64,
+    pub id: String,
+    pub name: String,
+    pub level: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PreparationTeams {
+    pub teams: Vec<PreparationTeam>,
+    pub masters: Vec<PreparationTeamMaster>,
+    pub workers: Vec<PreparationTeamWorker>,
+}
+
+impl PostgresPreparationStore {
+    pub(crate) async fn team_workers(
+        &self,
+        master: &str,
+    ) -> Result<Vec<PreparationMember>, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        require_worker_settings(&mut tx, master).await?;
+        let rows = sqlx::query_as::<_, PreparationMember>(
+            "SELECT w.id, w.name, COALESCE(c.phone, w.phone, '') AS phone, m.level, w.preparation_only,
+                    w.preparation_only AND (SELECT started_by FROM mini_preparation_team_memberships
+                       WHERE worker_id = w.id ORDER BY id LIMIT 1) = $1 AS can_manage_login
+             FROM mini_preparation_teams t
+             JOIN mini_preparation_team_memberships m ON m.team_id = t.id AND m.ended_at IS NULL
+             JOIN mini_workers w ON w.id = m.worker_id AND w.active
+             LEFT JOIN mini_preparation_worker_credentials c ON c.worker_id = w.id
+             WHERE t.master_ref = $1
+             ORDER BY lower(w.name), w.id",
+        )
+        .bind(master)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    pub(crate) async fn create_worker(
+        &self,
+        master: &str,
+        request_id: &str,
+        name: &str,
+        level: &str,
+    ) -> Result<Worker, PreparationError> {
+        let name = name.trim();
+        if name.is_empty() || request_id.is_empty() || request_id.len() > 128 {
+            return Err(PreparationError::Invalid(
+                "Ishchi nomi yoki so‘rov kaliti noto‘g‘ri",
+            ));
+        }
+        let level = worker_level(level)?;
+        let id = worker_id(master, request_id);
+        let mut tx = self.pool.begin().await?;
+        require_worker_settings(&mut tx, master).await?;
+        let team = team_for_master(&mut tx, master).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO mini_workers (id, name, level, payload_json, preparation_only)
+             VALUES ($1, $2, $3, jsonb_build_object('id', $1::text, 'name', $2::text,
+                 'level', $3::text, 'phone', ''), true)
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(&id)
+        .bind(name)
+        .bind(&level)
+        .execute(&mut *tx)
+        .await?;
+        if inserted.rows_affected() == 1 {
+            add_membership(&mut tx, team, &id, &level, master).await?;
+        }
+        let saved = sqlx::query_as::<_, PreparationMember>(
+            "SELECT w.id, w.name, COALESCE(w.phone, '') AS phone, m.level, w.preparation_only
+             FROM mini_workers w
+             JOIN mini_preparation_team_memberships m ON m.worker_id = w.id AND m.ended_at IS NULL
+             WHERE w.id = $1 AND w.active AND w.preparation_only AND m.team_id = $2
+               AND w.name = $3 AND m.level = $4",
+        )
+        .bind(&id)
+        .bind(team)
+        .bind(name)
+        .bind(&level)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PreparationError::Conflict(
+            "Bu so‘rov bilan ishchi avval saqlangan",
+        ))?;
+        tx.commit().await?;
+        Ok(saved.worker())
+    }
+
+    pub(crate) async fn update_worker(
+        &self,
+        master: &str,
+        id: &str,
+        name: Option<&str>,
+        level: Option<&str>,
+    ) -> Result<Worker, PreparationError> {
+        let name = name.map(str::trim);
+        if name == Some("") || (name.is_none() && level.is_none()) {
+            return Err(PreparationError::Invalid("Ishchi ma’lumotini kiriting"));
+        }
+        let level = level.map(worker_level).transpose()?;
+        let mut tx = self.pool.begin().await?;
+        require_worker_settings(&mut tx, master).await?;
+        let team = lock_master_team(&mut tx, master).await?;
+        let id = id.trim();
+        lock_active_worker(&mut tx, id).await?;
+        let mut member = sqlx::query_as::<_, PreparationMember>(
+            "SELECT w.id, w.name, COALESCE(w.phone, '') AS phone, m.level, w.preparation_only
+             FROM mini_workers w
+             JOIN mini_preparation_team_memberships m ON m.worker_id = w.id AND m.ended_at IS NULL
+             WHERE w.id = $1 AND m.team_id = $2",
+        )
+        .bind(id)
+        .bind(team)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PreparationError::Forbidden)?;
+        if let Some(name) = name {
+            if !member.preparation_only {
+                return Err(PreparationError::Forbidden);
+            }
+            sqlx::query(
+                "UPDATE mini_workers SET name = $2, updated_at = now(),
+                     payload_json = jsonb_set(payload_json, '{name}', to_jsonb($2::text), true)
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+            member.name = name.into();
+        }
+        if let Some(level) = level {
+            sqlx::query(
+                "UPDATE mini_preparation_team_memberships SET level = $2
+                 WHERE worker_id = $1 AND ended_at IS NULL",
+            )
+            .bind(id)
+            .bind(&level)
+            .execute(&mut *tx)
+            .await?;
+            member.level = level;
+        }
+        tx.commit().await?;
+        Ok(member.worker())
+    }
+
+    pub(crate) async fn preparation_teams(&self) -> Result<PreparationTeams, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let teams = sqlx::query_as("SELECT id, master_ref FROM mini_preparation_teams ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await?;
+        let masters = sqlx::query_as(
+            "SELECT id, name FROM mini_system_users WHERE role = 'tayyorlov_masteri'
+             ORDER BY lower(name), id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let workers = sqlx::query_as(
+            "SELECT m.team_id, w.id, w.name, m.level
+             FROM mini_preparation_team_memberships m
+             JOIN mini_workers w ON w.id = m.worker_id AND w.active
+             WHERE m.ended_at IS NULL ORDER BY lower(w.name), w.id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(PreparationTeams {
+            teams,
+            masters,
+            workers,
+        })
+    }
+
+    pub(crate) async fn assign_team_worker(
+        &self,
+        admin: &str,
+        id: &str,
+        master: &str,
+        expected_team: Option<i64>,
+        level: &str,
+    ) -> Result<(), PreparationError> {
+        let level = worker_level(level)?;
+        let mut tx = self.pool.begin().await?;
+        let team = team_for_master(&mut tx, master).await?;
+        lock_active_worker(&mut tx, id).await?;
+        let current: Option<(i64, String)> = sqlx::query_as(
+            "SELECT team_id, level FROM mini_preparation_team_memberships
+             WHERE worker_id = $1 AND ended_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if current
+            .as_ref()
+            .is_some_and(|(current_team, current_level)| {
+                *current_team == team && *current_level == level
+            })
+        {
+            return Ok(());
+        }
+        if current.as_ref().map(|row| row.0) != expected_team {
+            return Err(PreparationError::Conflict(
+                "Ishchining jamoasi o‘zgargan. Ro‘yxatni yangilang",
+            ));
+        }
+        if current.is_some() {
+            sqlx::query(
+                "UPDATE mini_preparation_team_memberships
+                 SET ended_at = clock_timestamp(), ended_by = $2
+                 WHERE worker_id = $1 AND ended_at IS NULL",
+            )
+            .bind(id)
+            .bind(admin)
+            .execute(&mut *tx)
+            .await?;
+        }
+        add_membership(&mut tx, team, id, &level, admin).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn replace_team_master(
+        &self,
+        team: i64,
+        expected_master: Option<&str>,
+        master: &str,
+    ) -> Result<(), PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        lock_master_account(&mut tx, master).await?;
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT master_ref FROM mini_preparation_teams WHERE id = $1 FOR UPDATE",
+        )
+        .bind(team)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PreparationError::Invalid("Tayyorlov jamoasi topilmadi"))?;
+        if current.as_deref() == Some(master) {
+            return Ok(());
+        }
+        if current.as_deref() != expected_master {
+            return Err(PreparationError::Conflict(
+                "Jamoa masteri o‘zgargan. Ro‘yxatni yangilang",
+            ));
+        }
+        let result = sqlx::query("UPDATE mini_preparation_teams SET master_ref = $2 WHERE id = $1")
+            .bind(team)
+            .bind(master)
+            .execute(&mut *tx)
+            .await;
+        if let Err(error) = result {
+            if error
+                .as_database_error()
+                .is_some_and(|error| error.is_unique_violation())
+            {
+                return Err(PreparationError::Conflict(
+                    "Bu masterga jamoa biriktirilgan",
+                ));
+            }
+            return Err(error.into());
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+pub(super) async fn require_worker_settings(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+) -> Result<(), PreparationError> {
+    let enabled: Option<bool> = sqlx::query_scalar(
+        "SELECT settings_json->'worker_required' = 'true'::jsonb
+         FROM mini_preparation_apparatus_settings WHERE owner_ref = $1 FOR SHARE",
+    )
+    .bind(master)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten();
+    if enabled == Some(true) {
+        Ok(())
+    } else {
+        Err(PreparationError::Forbidden)
+    }
+}
+
+async fn lock_master_account(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+) -> Result<(), PreparationError> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT id FROM mini_system_users WHERE id = $1 AND role = 'tayyorlov_masteri' FOR UPDATE",
+    )
+    .bind(master)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(PreparationError::Invalid("Tayyorlov masteri topilmadi"))?;
+    Ok(())
+}
+
+pub(super) async fn lock_master_team(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+) -> Result<i64, PreparationError> {
+    sqlx::query_scalar("SELECT id FROM mini_preparation_teams WHERE master_ref = $1 FOR SHARE")
+        .bind(master)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(PreparationError::Forbidden)
+}
+
+async fn team_for_master(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+) -> Result<i64, PreparationError> {
+    lock_master_account(tx, master).await?;
+    sqlx::query(
+        "INSERT INTO mini_preparation_teams (master_ref) VALUES ($1)
+         ON CONFLICT (master_ref) DO NOTHING",
+    )
+    .bind(master)
+    .execute(&mut **tx)
+    .await?;
+    lock_master_team(tx, master).await
+}
+
+pub(super) async fn lock_active_worker(
+    tx: &mut Transaction<'_, Postgres>,
+    id: &str,
+) -> Result<(), PreparationError> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT id FROM mini_workers WHERE id = $1 AND active FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(PreparationError::Forbidden)?;
+    Ok(())
+}
+
+async fn add_membership(
+    tx: &mut Transaction<'_, Postgres>,
+    team: i64,
+    id: &str,
+    level: &str,
+    actor: &str,
+) -> Result<(), PreparationError> {
+    sqlx::query(
+        "INSERT INTO mini_preparation_team_memberships (team_id, worker_id, level, started_at, started_by)
+         VALUES ($1, $2, $3, clock_timestamp(), $4)",
+    )
+    .bind(team)
+    .bind(id)
+    .bind(level)
+    .bind(actor)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+fn worker_level(level: &str) -> Result<String, PreparationError> {
+    normalize_level(level)
+        .ok()
+        .filter(|level| level != "Brigader")
+        .ok_or(PreparationError::Invalid(
+            "Tayyorlov ishchisiga Master yoki 1–3 daraja tanlang",
+        ))
+}
+
+fn worker_id(owner: &str, request_id: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"preparation-worker\0");
+    hash.update(owner.as_bytes());
+    hash.update([0]);
+    hash.update(request_id.as_bytes());
+    format!(
+        "worker_{}",
+        data_encoding::HEXLOWER.encode(&hash.finalize()[..12])
+    )
+}

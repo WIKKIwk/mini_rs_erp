@@ -115,6 +115,9 @@ impl AdminService {
         principal: &Principal,
         capability: Capability,
     ) -> bool {
+        if principal.role == PrincipalRole::TayyorlovIshchisi {
+            return false;
+        }
         if !matches!(self.principal_is_active(principal).await, Ok(true)) {
             return false;
         }
@@ -150,6 +153,9 @@ impl AdminService {
     }
 
     pub async fn principal_capability_codes(&self, principal: &Principal) -> Vec<String> {
+        if principal.role == PrincipalRole::TayyorlovIshchisi {
+            return Vec::new();
+        }
         if !matches!(self.principal_is_active(principal).await, Ok(true)) {
             return Vec::new();
         }

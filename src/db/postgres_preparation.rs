@@ -6,6 +6,9 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 
 mod apparatus_settings;
+mod workers;
+mod worker_credentials;
+pub(crate) use worker_credentials::WorkerLoginChange;
 mod warehouses;
 mod materials;
 mod material_stock;

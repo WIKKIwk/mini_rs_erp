@@ -3,6 +3,8 @@ use sha2::{Digest, Sha256};
 
 use crate::core::auth::service::{AuthError, normalize_phone};
 
+pub const PREPARATION_WORKER_CODE_PREFIX: &str = "97";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SupplierAccessInput {
     pub ref_: String,

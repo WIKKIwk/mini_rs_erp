@@ -20,8 +20,12 @@ type ApiError = (StatusCode, Json<Value>);
 
 mod apparatus_settings;
 pub(crate) use apparatus_settings::{
-    apparatus_settings, save_apparatus_settings, save_worker_requirement, workers,
+    admin_assign_team_worker, admin_preparation_teams, admin_replace_team_master, apparatus_settings,
+    create_worker, save_apparatus_settings, save_worker_requirement,
+    update_worker, workers,
 };
+mod worker_login;
+pub(crate) use worker_login::{worker_login_profile, change_worker_login};
 mod order_estimates;
 mod orders;
 mod formula_library;

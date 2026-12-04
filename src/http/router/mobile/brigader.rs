@@ -26,6 +26,11 @@ pub(super) async fn enforce_scope(
     {
         let allowed = match principal.role {
             PrincipalRole::Brigader => allows(request.method(), request.uri().path()),
+            PrincipalRole::TayyorlovIshchisi => matches!(
+                request.uri().path(),
+                "/v1/mobile/me" | "/v1/mobile/profile" | "/v1/mobile/profile/avatar"
+                    | "/v1/mobile/profile/avatar/view" | "/v1/mobile/auth/logout"
+            ),
             PrincipalRole::RezkaMaster => {
                 super::rezka_master::allows(request.method(), request.uri().path())
                     && state

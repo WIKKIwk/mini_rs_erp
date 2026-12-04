@@ -5,6 +5,30 @@ use super::helpers::{local_phone_query, merge_worker_records, phone_matches_norm
 use super::{AuthError, AuthService};
 
 impl AuthService {
+    pub(crate) async fn login_preparation_worker(
+        &self,
+        phone: &str,
+        code: &str,
+    ) -> Result<Principal, AuthError> {
+        let lookup = self.preparation_worker_lookup.as_ref().ok_or(AuthError::InvalidCredentials)?;
+        let (worker, hash) = lookup
+            .preparation_worker_credentials(phone)
+            .await
+            .map_err(|_| AuthError::Internal)?
+            .ok_or(AuthError::InvalidCredentials)?;
+        if !super::helpers::code_matches(&hash, code).await? {
+            return Err(AuthError::InvalidCredentials);
+        }
+        Ok(Principal {
+            role: PrincipalRole::TayyorlovIshchisi,
+            display_name: worker.name.clone(),
+            legal_name: worker.name,
+            ref_: worker.id,
+            phone: worker.phone,
+            avatar_url: String::new(),
+        })
+    }
+
     pub(super) async fn login_aparatchi(
         &self,
         normalized_phone: &str,

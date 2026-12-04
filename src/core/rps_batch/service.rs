@@ -457,6 +457,7 @@ fn role_name(role: PrincipalRole) -> &'static str {
         PrincipalRole::Qolipchi => "qolipchi",
         PrincipalRole::Boyoqchi => "boyoqchi",
         PrincipalRole::TayyorlovMasteri => "tayyorlov_masteri",
+        PrincipalRole::TayyorlovIshchisi => "tayyorlov_ishchisi",
         PrincipalRole::HomashyoRezkachi => "homashyo_rezkachi",
         PrincipalRole::SalesManager => "sales_manager",
         PrincipalRole::Brigader => "brigader",

@@ -301,6 +301,11 @@ impl AppState {
         if let Some(store) = &credential_store {
             auth = auth.with_access_state_lookup(store.clone());
         }
+        if let Some(pool) = &werka_pool {
+            auth = auth.with_preparation_worker_lookup(Arc::new(
+                crate::db::postgres_preparation::PostgresPreparationStore::new(pool.clone()),
+            ));
+        }
         let profile_store = build_profile_store(&config);
         let mut admin = build_admin_service(
             &config,

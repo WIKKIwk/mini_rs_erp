@@ -77,6 +77,7 @@ pub(super) fn requires_numeric_access_code(role: &PrincipalRole) -> bool {
             | PrincipalRole::Qolipchi
             | PrincipalRole::Boyoqchi
             | PrincipalRole::TayyorlovMasteri
+            | PrincipalRole::TayyorlovIshchisi
             | PrincipalRole::HomashyoRezkachi
             | PrincipalRole::SalesManager
             | PrincipalRole::Brigader

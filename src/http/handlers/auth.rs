@@ -126,6 +126,15 @@ pub async fn login(
         .await
         .map_err(session_error)?;
 
+    if principal.role == PrincipalRole::TayyorlovIshchisi {
+        // A credential change may have committed between verification and token creation.
+        let current = state.auth.login_preparation_worker(&principal.phone, request.code.trim()).await;
+        if !matches!(current, Ok(ref worker) if worker.ref_ == principal.ref_) {
+            state.sessions.delete(&token).await.map_err(session_error)?;
+            return Err(login_error(current.err().unwrap_or(AuthError::InvalidCredentials)));
+        }
+    }
+
     Ok(Json(LoginResponse {
         profile: with_avatar_proxy(&headers, principal, &token),
         token,

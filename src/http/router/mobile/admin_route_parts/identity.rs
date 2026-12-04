@@ -36,6 +36,18 @@ fn identity_routes() -> Router<AppState> {
         .route("/v1/mobile/admin/roles", any(admin::roles))
         .route("/v1/mobile/admin/workers", any(admin::workers))
         .route(
+            "/v1/mobile/admin/preparation-teams",
+            get(crate::http::handlers::preparation::admin_preparation_teams),
+        )
+        .route(
+            "/v1/mobile/admin/preparation-teams/{team_id}",
+            axum::routing::put(crate::http::handlers::preparation::admin_replace_team_master),
+        )
+        .route(
+            "/v1/mobile/admin/preparation-teams/workers/{worker_id}",
+            axum::routing::put(crate::http::handlers::preparation::admin_assign_team_worker),
+        )
+        .route(
             "/v1/mobile/admin/workers/delete-check",
             any(admin::worker_delete_check),
         )

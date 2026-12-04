@@ -85,6 +85,14 @@ pub trait WorkerLookup: Send + Sync {
 }
 
 #[async_trait]
+pub trait PreparationWorkerLookup: Send + Sync {
+    async fn preparation_worker_credentials(
+        &self,
+        phone: &str,
+    ) -> Result<Option<(WorkerRecord, String)>, AuthPortError>;
+}
+
+#[async_trait]
 pub trait SystemUserLookup: Send + Sync {
     async fn search_system_users(
         &self,

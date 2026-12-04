@@ -13,7 +13,7 @@ use std::sync::RwLock;
 use crate::config::AppConfig;
 use crate::core::auth::ports::{
     AdminAccessStateLookup, CustomerLookup, MaterialTaminotchiLookup, SupplierLookup,
-    SystemUserLookup, WorkerLookup,
+    PreparationWorkerLookup, SystemUserLookup, WorkerLookup,
 };
 
 pub use self::helpers::normalize_phone;
@@ -37,6 +37,7 @@ pub struct AuthService {
     customer_lookup: Option<Arc<dyn CustomerLookup>>,
     material_taminotchi_lookup: Option<Arc<dyn MaterialTaminotchiLookup>>,
     worker_lookup: Option<Arc<dyn WorkerLookup>>,
+    preparation_worker_lookup: Option<Arc<dyn PreparationWorkerLookup>>,
     system_user_lookup: Option<Arc<dyn SystemUserLookup>>,
     admin_state_lookup: Option<Arc<dyn AdminAccessStateLookup>>,
     builtin_credentials_from_store: bool,
@@ -95,6 +96,7 @@ impl AuthService {
             customer_lookup: None,
             material_taminotchi_lookup: None,
             worker_lookup: None,
+            preparation_worker_lookup: None,
             system_user_lookup: None,
             admin_state_lookup: None,
             builtin_credentials_from_store: false,
@@ -114,6 +116,11 @@ impl AuthService {
     pub fn with_access_state_lookup(mut self, lookup: Arc<dyn AdminAccessStateLookup>) -> Self {
         self.admin_state_lookup = Some(lookup);
         self.builtin_credentials_from_store = true;
+        self
+    }
+
+    pub fn with_preparation_worker_lookup(mut self, lookup: Arc<dyn PreparationWorkerLookup>) -> Self {
+        self.preparation_worker_lookup = Some(lookup);
         self
     }
 

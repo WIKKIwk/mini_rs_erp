@@ -92,6 +92,7 @@ fn role_label(role: &PrincipalRole) -> &'static str {
         PrincipalRole::Qolipchi => "Qolipchi",
         PrincipalRole::Boyoqchi => "Bo‘yoqchi",
         PrincipalRole::TayyorlovMasteri => "Tayyorlov masteri",
+        PrincipalRole::TayyorlovIshchisi => "Tayyorlov ishchisi",
         PrincipalRole::HomashyoRezkachi => "Homashyo rezkachisi",
         PrincipalRole::SalesManager => "Sotuv manageri",
         PrincipalRole::Brigader => "Brigader",

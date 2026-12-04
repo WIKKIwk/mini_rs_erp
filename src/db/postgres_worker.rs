@@ -23,7 +23,7 @@ impl WorkerStorePort for PostgresWorkerStore {
         let rows = sqlx::query_as::<_, (String, String, String, String)>(
             "SELECT id, name, COALESCE(phone, ''), level
              FROM mini_workers
-             WHERE active
+             WHERE active AND NOT preparation_only
                AND ($1 = '' OR lower(name) LIKE $2 OR lower(phone) LIKE $2 OR lower(level) LIKE $2)
              ORDER BY lower(name) ASC, id ASC
              LIMIT $3",
@@ -95,6 +95,7 @@ impl WorkerStorePort for PostgresWorkerStore {
                active = TRUE,
                deactivated_at = NULL,
                updated_at = now()
+             WHERE NOT mini_workers.preparation_only
              RETURNING id, name, COALESCE(phone, ''), level",
         )
         .bind(worker.id)
@@ -102,9 +103,10 @@ impl WorkerStorePort for PostgresWorkerStore {
         .bind(worker.phone)
         .bind(worker.level)
         .bind(payload)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(map_worker_write_error)?;
+        .map_err(map_worker_write_error)?
+        .ok_or(WorkerError::NotFound)?;
         sync_phone_alias(&mut tx, &id, &phone)
             .await
             .map_err(map_worker_write_error)?;
@@ -124,7 +126,7 @@ impl WorkerStorePort for PostgresWorkerStore {
              SET name = $2,
                  payload_json = jsonb_set(payload_json, '{name}', to_jsonb($2::text), true),
                  updated_at = now()
-             WHERE id = $1 AND active
+             WHERE id = $1 AND active AND NOT preparation_only
              RETURNING id, name, COALESCE(phone, ''), level",
         )
         .bind(id.trim())
@@ -150,7 +152,7 @@ impl WorkerStorePort for PostgresWorkerStore {
              SET level = $2,
                  payload_json = jsonb_set(payload_json, '{level}', to_jsonb($2::text), true),
                  updated_at = now()
-             WHERE id = $1 AND active
+             WHERE id = $1 AND active AND NOT preparation_only
              RETURNING id, name, COALESCE(phone, ''), level",
         )
         .bind(id.trim())
@@ -181,7 +183,7 @@ impl WorkerStorePort for PostgresWorkerStore {
              SET phone = $2,
                  payload_json = jsonb_set(payload_json, '{phone}', to_jsonb($2::text), true),
                  updated_at = now()
-             WHERE id = $1 AND active
+             WHERE id = $1 AND active AND NOT preparation_only
              RETURNING id, name, COALESCE(phone, ''), level",
         )
         .bind(id.trim())
@@ -219,7 +221,7 @@ impl WorkerStorePort for PostgresWorkerStore {
              SET active = FALSE,
                  deactivated_at = now(),
                  updated_at = now()
-             WHERE id = $1 AND active",
+             WHERE id = $1 AND active AND NOT preparation_only",
         )
         .bind(id.trim())
         .execute(&mut *tx)
@@ -228,6 +230,15 @@ impl WorkerStorePort for PostgresWorkerStore {
         if result.rows_affected() == 0 {
             return Err(WorkerError::NotFound);
         }
+        sqlx::query(
+            "UPDATE mini_preparation_team_memberships
+             SET ended_at = clock_timestamp()
+             WHERE worker_id = $1 AND ended_at IS NULL",
+        )
+        .bind(id.trim())
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| WorkerError::StoreFailed)?;
         remove_worker_from_groups(&mut tx, id)
             .await
             .map_err(|_| WorkerError::StoreFailed)?;

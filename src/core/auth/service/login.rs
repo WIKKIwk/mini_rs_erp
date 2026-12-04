@@ -19,7 +19,9 @@ impl AuthService {
         match &result {
             Ok(principal) => {
                 attempts.reset();
-                if let Some(store) = &self.admin_state_lookup {
+                if principal.role != PrincipalRole::TayyorlovIshchisi
+                    && let Some(store) = &self.admin_state_lookup
+                {
                     // A recovery failure must not turn a correct login into a failure.
                     if store
                         .remember_access_code(&principal.ref_, code.trim())
@@ -74,6 +76,7 @@ impl AuthService {
             PrincipalRole::Aparatchi => self.login_aparatchi(&normalized_phone, code).await,
             PrincipalRole::Qolipchi => self.login_qolipchi(&normalized_phone, code).await,
             PrincipalRole::Boyoqchi => self.login_boyoqchi(&normalized_phone, code).await,
+            PrincipalRole::TayyorlovIshchisi => self.login_preparation_worker(&normalized_phone, code).await,
             PrincipalRole::TayyorlovMasteri => {
                 self.login_system_user_by_role(&normalized_phone, code, role)
                     .await
@@ -210,6 +213,8 @@ impl AuthService {
             Ok(PrincipalRole::Qolipchi)
         } else if trimmed.starts_with("80") {
             Ok(PrincipalRole::Boyoqchi)
+        } else if trimmed.starts_with(crate::core::auth::access_codes::PREPARATION_WORKER_CODE_PREFIX) {
+            Ok(PrincipalRole::TayyorlovIshchisi)
         } else if trimmed.starts_with("96") {
             Ok(PrincipalRole::ChiqindiQabulchi)
         } else if trimmed.starts_with("95") {

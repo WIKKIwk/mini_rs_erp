@@ -15,6 +15,7 @@ pub enum PrincipalRole {
     MaterialTaminotchi,
     Admin,
     TayyorlovMasteri,
+    TayyorlovIshchisi,
     HomashyoRezkachi,
     SalesManager,
     Brigader,

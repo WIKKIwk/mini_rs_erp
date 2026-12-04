@@ -1,16 +1,18 @@
-use super::{ApiError, authorize, error, store};
+use super::{ApiError, authorize, authorize_admin, error, store};
 use crate::{
     app::AppState,
-    core::{auth::models::PrincipalRole, preparation::PreparationApparatusSettings},
+    core::{
+        auth::models::{Principal, PrincipalRole},
+        preparation::{PreparationApparatusSettings, PreparationError},
+    },
 };
 use axum::{
     Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{Path, State},
+    http::HeaderMap,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 pub(crate) async fn apparatus_settings(
     State(state): State<AppState>,
@@ -61,43 +63,147 @@ pub(crate) async fn workers(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    let settings = store(&state)?
-        .apparatus_settings(&actor.ref_)
+    let members = store(&state)?
+        .team_workers(&actor.ref_)
         .await
         .map_err(error)?;
-    if settings
-        .as_ref()
-        .and_then(|settings| settings["worker_required"].as_bool())
-        != Some(true)
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({"error":"Ishchilar bo‘limi o‘chiq"})),
-        ));
-    }
-
-    let scope = state.principal_assigned_apparatus(&actor).await;
-    if scope.is_empty() {
-        return Ok(Json(json!({"workers": []})));
-    }
-    let assignments = state
-        .admin
-        .role_assignments()
-        .await
-        .map_err(|_| error(crate::core::preparation::PreparationError::StoreFailed))?;
-    let ids: BTreeSet<_> = assignments
-        .into_iter()
-        .filter(|row| {
-            row.principal_role == PrincipalRole::Aparatchi
-                && row.assigned_apparatus.iter().any(|id| scope.contains(id))
-        })
-        .map(|row| row.principal_ref)
+    let workers: Vec<_> = members.iter().map(|member| member.worker()).collect();
+    let renameable_worker_ids: Vec<_> = members
+        .iter()
+        .filter(|member| member.preparation_only)
+        .map(|member| &member.id)
         .collect();
-    let mut workers = state
-        .workers
-        .workers_by_ids(&ids.into_iter().collect::<Vec<_>>())
+    let editable_worker_ids: Vec<_> = members.iter().map(|member| &member.id).collect();
+    Ok(Json(json!({
+        "workers": workers,
+        "editable_worker_ids": editable_worker_ids,
+        "renameable_worker_ids": renameable_worker_ids,
+        "login_worker_ids": members.iter().filter(|member| member.can_manage_login)
+            .map(|member| &member.id).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkerCreate {
+    request_id: String,
+    name: String,
+    level: String,
+}
+
+pub(crate) async fn create_worker(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<WorkerCreate>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    let worker = store(&state)?
+        .create_worker(
+            &actor.ref_,
+            input.request_id.trim(),
+            &input.name,
+            &input.level,
+        )
         .await
-        .map_err(|_| error(crate::core::preparation::PreparationError::StoreFailed))?;
-    workers.sort_by_cached_key(|worker| (worker.name.to_lowercase(), worker.id.clone()));
-    Ok(Json(json!({"workers": workers})))
+        .map_err(error)?;
+    Ok(Json(json!({"worker": worker})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkerUpdate {
+    name: Option<String>,
+    level: Option<String>,
+}
+
+pub(crate) async fn update_worker(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(worker_id): Path<String>,
+    Json(input): Json<WorkerUpdate>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    let worker = store(&state)?
+        .update_worker(
+            &actor.ref_,
+            &worker_id,
+            input.name.as_deref(),
+            input.level.as_deref(),
+        )
+        .await
+        .map_err(error)?;
+    Ok(Json(json!({"worker": worker})))
+}
+
+async fn authorize_team_admin(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Principal, ApiError> {
+    let actor = authorize_admin(state, headers).await?;
+    if actor.role != PrincipalRole::Admin {
+        return Err(error(PreparationError::Forbidden));
+    }
+    Ok(actor)
+}
+
+pub(crate) async fn admin_preparation_teams(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize_team_admin(&state, &headers).await?;
+    let teams = store(&state)?.preparation_teams().await.map_err(error)?;
+    Ok(Json(json!(teams)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TeamWorkerAssignment {
+    master_ref: String,
+    expected_team_id: Option<i64>,
+    level: String,
+}
+
+pub(crate) async fn admin_assign_team_worker(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(worker_id): Path<String>,
+    Json(input): Json<TeamWorkerAssignment>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize_team_admin(&state, &headers).await?;
+    store(&state)?
+        .assign_team_worker(
+            &actor.ref_,
+            &worker_id,
+            &input.master_ref,
+            input.expected_team_id,
+            &input.level,
+        )
+        .await
+        .map_err(error)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TeamMasterAssignment {
+    master_ref: String,
+    expected_master_ref: Option<String>,
+}
+
+pub(crate) async fn admin_replace_team_master(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(team_id): Path<i64>,
+    Json(input): Json<TeamMasterAssignment>,
+) -> Result<Json<Value>, ApiError> {
+    authorize_team_admin(&state, &headers).await?;
+    store(&state)?
+        .replace_team_master(
+            team_id,
+            input.expected_master_ref.as_deref(),
+            &input.master_ref,
+        )
+        .await
+        .map_err(error)?;
+    Ok(Json(json!({"ok": true})))
 }

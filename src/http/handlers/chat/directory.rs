@@ -70,6 +70,7 @@ pub(super) async fn resolve_target(
     }
 
     match role {
+        PrincipalRole::TayyorlovIshchisi => Err(chat_target_not_found()),
         PrincipalRole::Admin => {
             if ref_ != "admin" {
                 return Err(chat_target_not_found());

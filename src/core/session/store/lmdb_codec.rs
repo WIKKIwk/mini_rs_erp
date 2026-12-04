@@ -136,6 +136,7 @@ fn encode_role(role: &PrincipalRole) -> u8 {
         PrincipalRole::RezkaMaster => 13,
         PrincipalRole::Metalayzer => 14,
         PrincipalRole::ChiqindiQabulchi => 15,
+        PrincipalRole::TayyorlovIshchisi => 16,
     }
 }
 
@@ -156,6 +157,7 @@ fn decode_role(role: u8) -> Result<PrincipalRole, BoxedError> {
         13 => Ok(PrincipalRole::RezkaMaster),
         14 => Ok(PrincipalRole::Metalayzer),
         15 => Ok(PrincipalRole::ChiqindiQabulchi),
+        16 => Ok(PrincipalRole::TayyorlovIshchisi),
         _ => Err("invalid stored session principal role".into()),
     }
 }
