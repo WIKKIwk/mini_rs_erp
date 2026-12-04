@@ -102,6 +102,7 @@ mod paddon_unlock;
 mod paddon_visibility;
 mod pending_orders;
 mod preparation;
+mod preparation_apparatus_settings;
 mod preparation_orders;
 mod print_val;
 mod production_map_basic;

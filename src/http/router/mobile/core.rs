@@ -40,6 +40,13 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/werka/paddons/preview", get(crate::http::handlers::admin::werka_paddon_preview))
         .route("/v1/mobile/werka/paddons/receive", axum::routing::post(crate::http::handlers::admin::werka_paddon_receive))
         .route("/v1/mobile/preparation/snapshot", get(crate::http::handlers::preparation::snapshot))
+        .route(
+            "/v1/mobile/preparation/apparatus-settings",
+            get(crate::http::handlers::preparation::apparatus_settings)
+                .put(crate::http::handlers::preparation::save_apparatus_settings)
+                .patch(crate::http::handlers::preparation::save_worker_requirement),
+        )
+        .route("/v1/mobile/preparation/workers", get(crate::http::handlers::preparation::workers))
         .route("/v1/mobile/preparation/history", get(crate::http::handlers::preparation::history))
         .route("/v1/mobile/preparation/material-stock", get(crate::http::handlers::preparation::material_stock))
         .route("/v1/mobile/preparation/production/orders", get(crate::http::handlers::preparation::production_orders))

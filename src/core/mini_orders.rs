@@ -26,6 +26,7 @@ pub struct OrderMaterialTask {
 /// Prepared maps and the exact calculation must become visible together.
 pub struct NewProductionOrder {
     pub creation: Option<OrderCreationIdentity>,
+    pub recovery_source: Option<String>,
     pub map: ProductionMapDefinition,
     pub template_map: Option<ProductionMapDefinition>,
     pub template: CalculateOrderTemplate,
@@ -91,6 +92,7 @@ pub(crate) fn print_side_layout_key(template: &CalculateOrderTemplate) -> Option
 pub trait MiniOrderSink: Send + Sync {
     async fn save_template_map_atomic(
         &self, _map: &ProductionMapDefinition, _template: &CalculateOrderTemplate, _owner: &str,
+        _recovery_source: Option<&str>,
     ) -> Result<CalculateOrderTemplate, ProductionMapError> { Err(ProductionMapError::StoreFailed) }
     async fn print_side_preference(
         &self,

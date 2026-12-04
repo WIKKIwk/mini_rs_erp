@@ -1,5 +1,9 @@
 //! Bulk raw-material preparation. Quantities and percentages use six decimal
 //! places, like the ERP quantity columns; no floating-point stock arithmetic.
+
+#[path = "preparation_parts/apparatus_settings.rs"]
+mod apparatus_settings;
+pub(crate) use apparatus_settings::PreparationApparatusSettings;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

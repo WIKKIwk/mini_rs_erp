@@ -181,6 +181,30 @@ async fn admin_customers_and_items_read_like_go() {
 }
 
 #[tokio::test]
+async fn admin_finished_product_search_includes_combos_before_pagination_when_requested() {
+    let state = test_state();
+    let token = session(&state, PrincipalRole::Admin).await;
+    let app = build_router(state);
+    let base = "/v1/mobile/admin/items?group=tayyor%20mahsulot&q=combo-picker-fixture&limit=1";
+
+    for (suffix, expected) in [
+        ("", "A-FINISHED"),
+        ("&include_combos=true", "A-FINISHED"),
+        ("&include_combos=true&offset=1", "B-COMBO"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request("GET", &format!("{base}{suffix}"), &token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let items = json_body(response).await;
+        assert_eq!(items.as_array().unwrap().len(), 1);
+        assert_eq!(items[0]["code"], expected);
+    }
+}
+
+#[tokio::test]
 async fn admin_customer_list_passes_query_to_read_port() {
     let mut state = test_state();
     let seen_query = Arc::new(Mutex::new(String::new()));

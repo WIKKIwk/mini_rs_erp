@@ -172,8 +172,10 @@ impl MiniOrderSink for PostgresMiniOrderSink {
 
     async fn save_template_map_atomic(
         &self, map: &ProductionMapDefinition, template: &CalculateOrderTemplate, owner: &str,
+        recovery_source: Option<&str>,
     ) -> Result<CalculateOrderTemplate, ProductionMapError> {
         let mut tx=self.pool.begin().await.map_err(|_| ProductionMapError::StoreFailed)?;
+        super::postgres_calculate_order::lock_reusable_order_source(&mut tx, owner, template, recovery_source).await?;
         super::postgres_production_map::save_edited_map_tx(&mut tx,map).await?;
         let saved=super::postgres_calculate_order::upsert_template_tx(&mut tx,owner,template.clone()).await.map_err(|error| match error {
             crate::core::calculate_orders::CalculateOrderError::IdentityConflict => ProductionMapError::TemplateIdentityConflict,
@@ -367,6 +369,9 @@ impl MiniOrderSink for PostgresMiniOrderSink {
                 return Err(ProductionMapError::DuplicateOrderNumber);
             }
         }
+        super::postgres_calculate_order::lock_reusable_order_source(
+            &mut tx, &order.owner_key, &order.template, order.recovery_source.as_deref(),
+        ).await?;
         super::postgres_production_map::create_order_maps_tx(
             &mut tx,
             &order.map,

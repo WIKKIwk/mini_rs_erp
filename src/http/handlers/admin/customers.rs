@@ -334,16 +334,30 @@ pub async fn items(
                     .map_err(|_| server_error("finished items failed"))
             } else {
                 require_capability(&state, &principal, Capability::CatalogItemRead).await?;
-                state
-                    .admin
-                    .items_page_by_group(
-                        query.group.as_deref().unwrap_or(""),
-                        query.q.as_deref().unwrap_or(""),
-                        positive_int(query.limit.as_deref(), 50),
-                        optional_offset(query.offset.as_deref()),
+                let group = query.group.as_deref().unwrap_or("").trim();
+                let search = query.q.as_deref().unwrap_or("");
+                let limit = positive_int(query.limit.as_deref(), 50);
+                let offset = optional_offset(query.offset.as_deref());
+                let items = if query.include_combos == Some(true)
+                    && group.eq_ignore_ascii_case(
+                        crate::core::admin::item_customer_policy::FINISHED_GOODS_GROUP,
                     )
-                    .await
-                    .map(json_response)
+                {
+                    let groups = [
+                        group.to_owned(),
+                        crate::core::combo::COMBO_ITEM_GROUP.to_owned(),
+                    ];
+                    state
+                        .admin
+                        .items_page_in_groups(&groups, search, limit, offset)
+                        .await
+                } else {
+                    state
+                        .admin
+                        .items_page_by_group(group, search, limit, offset)
+                        .await
+                };
+                items.map(json_response)
                     .map_err(|_| server_error("admin items failed"))
             }
         }

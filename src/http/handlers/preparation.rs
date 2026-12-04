@@ -18,6 +18,10 @@ use std::collections::BTreeMap;
 
 type ApiError = (StatusCode, Json<Value>);
 
+mod apparatus_settings;
+pub(crate) use apparatus_settings::{
+    apparatus_settings, save_apparatus_settings, save_worker_requirement, workers,
+};
 mod order_estimates;
 mod orders;
 mod formula_library;

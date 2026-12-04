@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 
+mod apparatus_settings;
 mod warehouses;
 mod materials;
 mod material_stock;

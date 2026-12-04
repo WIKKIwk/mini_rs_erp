@@ -282,7 +282,7 @@ pub(crate) async fn update_operational_item_projections(
                      'name', CASE WHEN name = COALESCE(payload_json->>'product', product_name)
                                   THEN $3 ELSE name END)
                  ELSE '{}'::jsonb END
-         WHERE item_code = $1",
+         WHERE item_code = $1 AND reuse_item_code = $2",
     )
     .bind(original_code)
     .bind(code)

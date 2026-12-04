@@ -27,11 +27,14 @@ async fn save_production_map_with_order(
     }
     super::combos::validate_combo_map_catalog_identity(state, &input.map).await?;
     if !input.pending_order_id.is_empty() {
+        if input.template_action == "recover" {
+            return Err(bad_request("template_action_invalid"));
+        }
         return complete_pending_order(state, principal, input).await;
     }
     if !matches!(
         input.template_action.as_str(),
-        "" | "use" | "update" | "fork"
+        "" | "use" | "update" | "fork" | "recover"
     ) {
         return Err(bad_request("template_action_invalid"));
     }
@@ -46,6 +49,21 @@ async fn save_production_map_with_order(
     if let Some(response) = replay_order_creation(state, &owner_key, creation.as_ref()).await? {
         return Ok(json_response(response));
     }
+    let recovery_source = if input.template_action == "recover" {
+        let template = input.template.as_ref().ok_or_else(|| bad_request("template_required"))?;
+        let order_id = template.source_map_id.trim();
+        if !state.production_orders.enabled() || order_id.is_empty()
+            || template.item_code.trim() != input.map.product_code.trim()
+            || template.customer_ref.trim().is_empty()
+        {
+            return Err(conflict("template_identity_conflict"));
+        }
+        let order_id = order_id.to_owned();
+        input.template_action = "fork".into();
+        Some(order_id)
+    } else {
+        None
+    };
     let fork_template = input.template_action == "fork";
     validate_quick_template_identity(state, &owner_key, &input).await?;
     // The calculate draft owns the photo. Synchronize it before deriving a
@@ -170,6 +188,7 @@ async fn save_production_map_with_order(
             .production_orders
             .create_order_atomic(&crate::core::mini_orders::NewProductionOrder {
                 creation: creation.clone(),
+                recovery_source: recovery_source.clone(),
                 map: saved.map.clone(),
                 template_map,
                 template: snapshot.clone(),
@@ -208,7 +227,7 @@ async fn save_production_map_with_order(
         template.source_map_id = template_source_map_id_for_save(&saved.map, &template);
         let saved_template = state
             .production_orders
-            .save_template_map_atomic(&saved.map, &template, &owner_key)
+            .save_template_map_atomic(&saved.map, &template, &owner_key, recovery_source.as_deref())
             .await
             .map_err(production_map_error)?;
         state.production_maps.notify_live();

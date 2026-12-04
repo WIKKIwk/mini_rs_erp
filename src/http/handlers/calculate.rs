@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::body::{Body, Bytes};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Method, Response, StatusCode, Uri, header};
 use serde::Serialize;
 
@@ -71,12 +71,23 @@ pub async fn calculate_orders_route(
     State(state): State<AppState>,
     method: Method,
     headers: HeaderMap,
+    Query(query): Query<CalculateReuseQuery>,
     body: Bytes,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<CalculateErrorResponse>)> {
     let principal = authorize_calculate_admin(&state, &headers).await?;
     let key = principal_owner_key(&principal);
     match method {
         Method::GET => {
+            if let Some(item_code) = query.item_code {
+                let item_code = item_code.trim();
+                if item_code.is_empty() {
+                    return Err(bad_request("invalid_input", "item code kerak"));
+                }
+                let result = state.calculate_orders.reusable_calculation(
+                    &key, item_code, query.customer_ref.trim(), query.exclude_id.trim(),
+                ).await.map_err(calculate_order_error)?;
+                return Ok(Json(serde_json::json!({"ok":true, "reuse":result})));
+            }
             let templates = state
                 .calculate_orders
                 .list(&key)
@@ -131,6 +142,15 @@ pub async fn calculate_orders_route(
         }
         _ => Err(method_not_allowed()),
     }
+}
+
+#[derive(serde::Deserialize)]
+pub struct CalculateReuseQuery {
+    item_code: Option<String>,
+    #[serde(default)]
+    customer_ref: String,
+    #[serde(default)]
+    exclude_id: String,
 }
 
 pub async fn calculate_order_delete_route(

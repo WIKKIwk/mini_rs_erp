@@ -27,6 +27,7 @@ pub struct ItemQuery {
     pub order_id: Option<String>,
     pub parent: Option<String>,
     pub group: Option<String>,
+    pub include_combos: Option<bool>,
     pub limit: Option<String>,
     pub offset: Option<String>,
 }

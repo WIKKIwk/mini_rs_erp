@@ -90,6 +90,12 @@ pub struct CalculateOrderTemplate {
     pub source_map_id: String,
 }
 
+#[derive(Serialize)]
+pub struct ReusableCalculation {
+    pub template: CalculateOrderTemplate,
+    pub from_order: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CalculateOrderImage {
     pub image_id: String,
@@ -185,6 +191,19 @@ pub trait CalculateOrderStorePort: Send + Sync {
         &self,
         owner_key: &str,
     ) -> Result<Vec<CalculateOrderTemplate>, CalculateOrderError>;
+    async fn reusable_calculation(
+        &self,
+        owner: &str,
+        item_code: &str,
+        customer_ref: &str,
+        exclude_id: &str,
+    ) -> Result<Option<ReusableCalculation>, CalculateOrderError> {
+        Ok(self.list(owner).await?.into_iter()
+            .find(|t| t.item_code.trim() == item_code && t.products.is_empty()
+                && t.combo.is_none() && t.id != exclude_id
+                && (customer_ref.is_empty() || t.customer_ref.trim() == customer_ref))
+            .map(|template| ReusableCalculation { template, from_order: false }))
+    }
     async fn list_all(&self) -> Result<Vec<CalculateOrderTemplate>, CalculateOrderError> {
         Err(CalculateOrderError::StoreFailed)
     }

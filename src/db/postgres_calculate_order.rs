@@ -5,7 +5,7 @@ use sqlx::PgPool;
 
 use crate::core::calculate_orders::{
     CalculateOrderError, CalculateOrderImage, CalculateOrderStorePort, CalculateOrderTemplate,
-    OrderImageLookup,
+    OrderImageLookup, ReusableCalculation,
     hydrate_template_dimensions, hydrate_template_layers, validate_template,
 };
 use crate::core::formula::{DEFAULT_EDGE_ALLOWANCE_MM, derive_width_mm};
@@ -13,6 +13,30 @@ use crate::core::formula::{DEFAULT_EDGE_ALLOWANCE_MM, derive_width_mm};
 #[derive(Clone)]
 pub struct PostgresCalculateOrderStore {
     pool: PgPool,
+}
+
+const REUSABLE_ORDER_SNAPSHOT: &str =
+    include_str!("postgres_calculate_order_parts/reusable_order_snapshot.sql");
+
+pub(crate) async fn lock_reusable_order_source(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    owner: &str,
+    template: &CalculateOrderTemplate,
+    order_id: Option<&str>,
+) -> Result<(), crate::core::production_map::ProductionMapError> {
+    use crate::core::production_map::ProductionMapError;
+    let Some(order_id) = order_id else { return Ok(()) };
+    // Recheck identity while holding the product and source order through the
+    // save. A concurrent rename, reassignment or deletion cannot retarget it.
+    let sql = format!("{REUSABLE_ORDER_SNAPSHOT} FOR SHARE OF o FOR KEY SHARE OF i");
+    let source = sqlx::query_scalar::<_, serde_json::Value>(&sql)
+        .bind(owner).bind(template.item_code.trim()).bind(template.customer_ref.trim())
+        .bind(order_id)
+        .fetch_optional(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    if source.is_none() {
+        return Err(ProductionMapError::TemplateIdentityConflict);
+    }
+    Ok(())
 }
 
 impl PostgresCalculateOrderStore {
@@ -95,6 +119,45 @@ impl CalculateOrderStorePort for PostgresCalculateOrderStore {
         .map_err(|_| CalculateOrderError::StoreFailed)?;
 
         json_rows_to_templates(rows)
+    }
+
+    async fn reusable_calculation(
+        &self, owner: &str, item_code: &str, customer_ref: &str, exclude_id: &str,
+    ) -> Result<Option<ReusableCalculation>, CalculateOrderError> {
+        let row = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT t.payload_json || jsonb_build_object(
+                 'item_code', i.code, 'product', i.name,
+                 'name', CASE WHEN t.name = coalesce(t.payload_json->>'product',t.product_name)
+                              THEN i.name ELSE t.name END)
+             FROM mini_quick_order_templates t JOIN mini_items i ON i.code=t.reuse_item_code
+             WHERE i.code=$2 AND ($3='' OR t.customer_ref=$3) AND t.id<>$4
+               AND (t.owner_key=$1
+                 OR ($1 LIKE 'admin:%' AND (t.owner_key LIKE 'telegram:%' OR t.owner_key LIKE 'brigader:%'))
+                 OR ($1 LIKE 'brigader:%' AND (t.owner_key LIKE 'admin:%' OR t.owner_key LIKE 'telegram:%' OR t.owner_key LIKE 'brigader:%'))
+                 OR ($1 LIKE 'sales_manager:%' AND t.owner_key LIKE 'admin:%'))
+               AND (coalesce(btrim(t.payload_json->>'source_map_id'),'')=''
+                    OR EXISTS (SELECT FROM mini_production_maps m WHERE m.id=t.payload_json->>'source_map_id'))
+             ORDER BY t.saved_at DESC, t.id DESC LIMIT 1",
+        ).bind(owner).bind(item_code).bind(customer_ref).bind(exclude_id)
+            .fetch_optional(&self.pool).await.map_err(|_| CalculateOrderError::StoreFailed)?;
+        if let Some(value) = row {
+            return Ok(Some(ReusableCalculation {
+                template: serde_json::from_value(value).map_err(|_| CalculateOrderError::StoreFailed)?,
+                from_order: false,
+            }));
+        }
+        let row = sqlx::query_scalar::<_, serde_json::Value>(REUSABLE_ORDER_SNAPSHOT)
+            .bind(owner).bind(item_code).bind(customer_ref).bind(None::<&str>)
+            .fetch_optional(&self.pool).await.map_err(|_| CalculateOrderError::StoreFailed)?;
+        let template: Option<CalculateOrderTemplate> = row.map(serde_json::from_value)
+            .transpose().map_err(|_| CalculateOrderError::StoreFailed)?;
+        Ok(template.map(|mut template| {
+            if !template.image_id.is_empty() {
+                template.image_url = format!("/v1/mobile/admin/production-maps/order-image/view?order_id={}",
+                    urlencoding::encode(&template.source_map_id));
+            }
+            ReusableCalculation { template, from_order: true }
+        }))
     }
 
     async fn list_all(&self) -> Result<Vec<CalculateOrderTemplate>, CalculateOrderError> {

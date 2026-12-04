@@ -278,10 +278,17 @@ impl AdminReadPort for FakeAdminReadPort {
 
     async fn items_page(
         &self,
-        _query: &str,
+        query: &str,
         _limit: usize,
-        _offset: usize,
+        offset: usize,
     ) -> Result<Vec<SupplierItem>, AdminPortError> {
+        if query == "combo-picker-fixture" {
+            let mut finished = item("A-FINISHED");
+            finished.item_group = "tayyor mahsulot".into();
+            let mut combo = item("B-COMBO");
+            combo.item_group = "kombo".into();
+            return Ok([finished, combo].into_iter().skip(offset).collect());
+        }
         Ok(vec![item("ITEM-001")])
     }
 

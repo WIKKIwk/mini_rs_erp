@@ -1,0 +1,56 @@
+use super::PostgresPreparationStore;
+use crate::core::preparation::{PreparationApparatusSettings, PreparationError};
+use serde_json::Value;
+use sqlx::types::Json;
+
+impl PostgresPreparationStore {
+    pub(crate) async fn apparatus_settings(
+        &self,
+        owner_ref: &str,
+    ) -> Result<Option<Value>, PreparationError> {
+        let settings = sqlx::query_scalar::<_, Value>(
+            "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref = $1",
+        )
+        .bind(owner_ref)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(settings)
+    }
+
+    pub(crate) async fn save_apparatus_settings(
+        &self,
+        owner_ref: &str,
+        settings: &PreparationApparatusSettings,
+    ) -> Result<(), PreparationError> {
+        settings.validate()?;
+        sqlx::query(
+            "INSERT INTO mini_preparation_apparatus_settings (owner_ref, settings_json)
+             VALUES ($1, $2)
+             ON CONFLICT (owner_ref) DO UPDATE SET
+                 settings_json = mini_preparation_apparatus_settings.settings_json || EXCLUDED.settings_json",
+        )
+        .bind(owner_ref)
+        .bind(Json(settings))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn save_worker_requirement(
+        &self,
+        owner_ref: &str,
+        required: bool,
+    ) -> Result<(), PreparationError> {
+        sqlx::query(
+            "INSERT INTO mini_preparation_apparatus_settings (owner_ref, settings_json)
+             VALUES ($1, jsonb_build_object('worker_required', $2::boolean))
+             ON CONFLICT (owner_ref) DO UPDATE SET
+                 settings_json = mini_preparation_apparatus_settings.settings_json || EXCLUDED.settings_json",
+        )
+        .bind(owner_ref)
+        .bind(required)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
