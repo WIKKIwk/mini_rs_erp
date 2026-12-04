@@ -28,6 +28,9 @@ pub struct OrderListQuery {
     apparatus: String,
     #[serde(default)]
     all_apparatus: bool,
+    // An absent parameter keeps the combined list for older clients. An empty
+    // parameter selects the first material assigned to the current master.
+    material_id: Option<String>,
     #[serde(default)]
     search: String,
     #[serde(default)]
@@ -58,6 +61,7 @@ impl OrderListQuery {
     fn normalized(mut self) -> Result<Self, ApiError> {
         self.apparatus = self.apparatus.trim().to_string();
         self.search = self.search.trim().to_lowercase();
+        self.material_id = self.material_id.map(|id| id.trim().to_owned());
         if !(1..=50).contains(&self.limit)
             || self.search.chars().count() > 120
             || self.cursor.len() > 256
@@ -69,6 +73,10 @@ impl OrderListQuery {
                 .length
                 .is_some_and(|length| !(1..=MAX_LIVE_PREFIX).contains(&length))
             || (self.all_apparatus && !self.apparatus.is_empty())
+            || self
+                .material_id
+                .as_ref()
+                .is_some_and(|id| !self.all_apparatus || id.len() > 256)
             || (!self.apparatus.is_empty()
                 && !crate::core::apparatus_standard::ApparatusId::is_valid(&self.apparatus))
         {
@@ -143,6 +151,21 @@ struct ReadScope {
     selected: Option<RuntimeApparatusConfiguration>,
     responsibilities: Vec<(String, String)>,
     all_apparatus: bool,
+    materials: Value,
+    selected_material: Option<String>,
+}
+
+fn selected_material<'a>(materials: &'a Value, requested: &str) -> &'a str {
+    let mut ids = materials
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|material| material["material_id"].as_str());
+    let first = ids.next().unwrap_or_default();
+    if requested.is_empty() || requested == first {
+        return first;
+    }
+    ids.find(|id| *id == requested).unwrap_or(first)
 }
 
 async fn read_scope(
@@ -171,6 +194,11 @@ async fn read_scope(
         .list_responsibilities(&principal.ref_)
         .await
         .map_err(error)?;
+    let materials = assignments["materials"].clone();
+    let selected_material = query
+        .material_id
+        .as_ref()
+        .map(|requested| selected_material(&materials, requested).to_owned());
     let assignments = responsibilities(&assignments);
     let mut configurations = if query.all_apparatus {
         Vec::new()
@@ -215,7 +243,18 @@ async fn read_scope(
             )
         })
         .collect::<Vec<_>>();
-    let key = if query.all_apparatus {
+    let key = if let Some(requested) = &query.material_id {
+        digest((
+            PROJECTION,
+            "material",
+            &principal.role,
+            &principal.ref_,
+            &query.search,
+            query.limit,
+            requested,
+            &materials,
+        ))
+    } else if query.all_apparatus {
         digest((
             PROJECTION,
             "all_apparatus",
@@ -244,6 +283,8 @@ async fn read_scope(
         selected,
         responsibilities: assignments,
         all_apparatus: query.all_apparatus,
+        materials,
+        selected_material,
     })
 }
 

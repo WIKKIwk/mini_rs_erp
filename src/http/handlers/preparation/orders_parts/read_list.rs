@@ -27,7 +27,12 @@ async fn read_list(
         }
         if cached.is_none() {
             let catalog = store(state)?
-                .order_list_catalog(&principal.ref_, &scope.apparatus_id, scope.all_apparatus)
+                .order_list_catalog(
+                    &principal.ref_,
+                    &scope.apparatus_id,
+                    scope.all_apparatus,
+                    scope.selected_material.as_deref(),
+                )
                 .await
                 .map_err(error)?;
             if responsibilities(&catalog.responsibilities) != scope.responsibilities {
@@ -235,6 +240,11 @@ async fn read_list(
             "next_cursor":next_cursor});
         if scope.all_apparatus {
             payload["all_apparatus"] = true.into();
+        }
+        if let Some(requested) = &query.material_id {
+            payload["material_id"] = json!(requested);
+            payload["selected_material_id"] = json!(scope.selected_material);
+            payload["materials"] = scope.materials;
         }
         return Ok(payload);
     }

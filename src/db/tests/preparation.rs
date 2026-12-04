@@ -12,6 +12,86 @@ use std::collections::BTreeMap;
 use super::seed_standard_canonical_apparatus;
 
 #[tokio::test]
+async fn preparation_order_catalog_filters_each_assigned_material() {
+    let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres:///postgres".into());
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    let db = format!("mini_test_preparation_materials_{:016x}", rand::random::<u64>());
+    sqlx::query(&format!("CREATE DATABASE {db}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect_with(url.parse::<PgConnectOptions>().unwrap().database(&db))
+        .await
+        .unwrap();
+    let checks = pool.clone();
+    let outcome = tokio::spawn(async move {
+        crate::db::postgres::apply_postgres_migrations_through(&checks, 121)
+            .await
+            .unwrap();
+        seed_standard_canonical_apparatus(&checks).await;
+        apply_foundation_migration(&checks).await.unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO mini_preparation_material_responsibilities
+                (principal_role,principal_ref,material_id,material_name)
+            VALUES ('tayyorlov_masteri','master','cpp','CPP'),
+                   ('tayyorlov_masteri','master','mcp','MCP'),
+                   ('tayyorlov_masteri','another','pet','PET');"#,
+        )
+        .execute(&checks)
+        .await
+        .unwrap();
+        for (id, created, layers) in [
+            ("zakaz-cpp", 3, json!([{"material_id":"cpp","micron":20}])),
+            ("zakaz-shared", 2, json!([{"material_id":"cpp"},{"material_id":"mcp"}])),
+            ("zakaz-mcp", 1, json!([{"alternatives":[{"material_id":"mcp"}]}])),
+            ("zakaz-pet", 4, json!([{"material_id":"pet"}])),
+        ] {
+            sqlx::query(
+                "INSERT INTO mini_production_maps
+                    (id,product_code,title,code,map_json,lifecycle_status,created_at)
+                 VALUES ($1,'P',$1,$1,$2,'released',to_timestamp($3))",
+            )
+            .bind(id)
+            .bind(json!({"id":id,"title":id,"order_kg":100,"nodes":[],"edges":[]}))
+            .bind(f64::from(created))
+            .execute(&checks)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO mini_orders(id,code,order_number,product_name)
+                VALUES ($1,$1,$1,'P')")
+                .bind(id).execute(&checks).await.unwrap();
+            sqlx::query("INSERT INTO mini_order_products(id,order_id,product_name,layers_json)
+                VALUES ($1,$1,'P',$2)")
+                .bind(id).bind(layers).execute(&checks).await.unwrap();
+        }
+        let store = PostgresPreparationStore::new(checks);
+        for (material, expected) in [
+            (None, &["zakaz-cpp", "zakaz-shared", "zakaz-mcp"][..]),
+            (Some("cpp"), &["zakaz-cpp", "zakaz-shared"][..]),
+            (Some("mcp"), &["zakaz-shared", "zakaz-mcp"][..]),
+            (Some("pet"), &[][..]),
+        ] {
+            let catalog = store.order_list_catalog("master", "", true, material).await.unwrap();
+            let allowed = catalog
+                .candidates
+                .iter()
+                .filter(|candidate| candidate.allowed)
+                .map(|candidate| candidate.map.id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(allowed, expected, "{material:?}");
+        }
+    })
+    .await;
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE {db}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    outcome.unwrap();
+}
+
+#[tokio::test]
 async fn preparation_material_warehouse_options_are_fresh_and_owner_scoped() {
     let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL")
         .unwrap_or_else(|_| "postgres:///postgres".into());

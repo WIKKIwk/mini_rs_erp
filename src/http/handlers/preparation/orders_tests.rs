@@ -183,3 +183,15 @@ fn preparation_order_query_is_bounded_and_responsibility_scope_is_stable() {
     assert_eq!(a, b);
     assert_ne!(digest(&a), digest(&a[..1]));
 }
+
+#[test]
+fn preparation_order_material_selection_uses_only_assigned_ids() {
+    let materials = json!([
+        {"material_id":"cpp", "material_name":"CPP"},
+        {"material_id":"mcp", "material_name":"MCP"},
+    ]);
+    assert_eq!(selected_material(&materials, ""), "cpp");
+    assert_eq!(selected_material(&materials, "mcp"), "mcp");
+    assert_eq!(selected_material(&materials, "unassigned"), "cpp");
+    assert_eq!(selected_material(&json!([]), ""), "");
+}

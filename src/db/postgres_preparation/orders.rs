@@ -64,6 +64,7 @@ impl PostgresPreparationStore {
         owner: &str,
         apparatus: &str,
         all_apparatus: bool,
+        material_id: Option<&str>,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -116,7 +117,8 @@ impl PostgresPreparationStore {
              (jsonb_typeof(m.map_json->'order_kg')='number'
               AND (m.map_json->>'order_kg')::numeric>0 AND EXISTS (
                 SELECT 1 FROM mini_preparation_material_responsibilities r
-                WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1 AND (
+                WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
+                  AND ($4::text IS NULL OR r.material_id=$4) AND (
                   EXISTS (SELECT 1 FROM mini_order_products p
                     LEFT JOIN LATERAL jsonb_array_elements(COALESCE(p.layers_json,'[]'::jsonb)) l ON true
                     WHERE p.order_id=m.id AND (
@@ -153,7 +155,7 @@ impl PostgresPreparationStore {
                AND ($3 OR m.id IN (SELECT map_id FROM mini_production_map_nodes
                    WHERE canonical_apparatus_id=$2 OR canonical_alternative_apparatus_id=$2))
              ORDER BY CASE WHEN $3 THEN m.created_at ELSE m.updated_at END DESC,m.id ASC",
-        ).bind(owner).bind(apparatus).bind(all_apparatus).fetch_all(&mut *tx).await?;
+        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).fetch_all(&mut *tx).await?;
         let mut candidates = Vec::with_capacity(rows.len());
         for row in rows {
             let payload: Value = row.try_get("summary")?;
