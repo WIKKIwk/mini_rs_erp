@@ -258,11 +258,11 @@ async fn read_list(
             "next_cursor":next_cursor});
         if scope.all_apparatus {
             payload["all_apparatus"] = true.into();
+            payload["materials"] = scope.materials;
         }
         if let Some(requested) = &query.material_id {
             payload["material_id"] = json!(requested);
             payload["selected_material_id"] = json!(scope.selected_material);
-            payload["materials"] = scope.materials;
             payload["micron"] = json!(query.micron);
             payload["micron_counts"] = json!(value.micron_counts);
         }

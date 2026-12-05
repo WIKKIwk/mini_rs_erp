@@ -293,6 +293,8 @@ async fn preparation_orders_all_apparatus_keeps_material_scope_and_legacy_pages(
     assert_eq!(first["apparatus_id"], "");
     assert_eq!(first["apparatus"], json!([]));
     assert_eq!(first["total"], 4);
+    assert_eq!(first["materials"][0]["material_id"], "list-film");
+    assert!(first.get("material_id").is_none());
     let cursor = first["next_cursor"].as_str().unwrap();
     let second = fixture
         .get(
@@ -376,16 +378,40 @@ async fn preparation_orders_all_apparatus_keeps_material_scope_and_legacy_pages(
 
     let preparation = fixture.state.preparation.as_ref().unwrap();
     preparation
-        .unassign_responsibility(MaterialResponsibilityDelete {
-            principal_ref: MASTER.into(),
-            material_id: "list-film".into(),
-        })
-        .await
-        .unwrap();
-    preparation
         .assign_responsibility(MaterialResponsibilityAssign {
             principal_ref: MASTER.into(),
             material_id: "list-foil".into(),
+        })
+        .await
+        .unwrap();
+    sqlx::query("UPDATE mini_order_products SET layers_json=$1 WHERE order_id=$2")
+        .bind(json!([{"material_id":"list-film"}, {"material_id":"list-foil"}]))
+        .bind(&both)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let combined = fixture
+        .get(&format!("{LIST}?all_apparatus=true"), &fixture.master)
+        .await;
+    assert_eq!(combined.status(), StatusCode::OK);
+    let combined = json_body(combined).await;
+    assert_eq!(combined["materials"].as_array().unwrap().len(), 2);
+    assert_eq!(combined["total"], 5);
+    assert_eq!(
+        ids(&combined).into_iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            print.as_str(),
+            lamination.as_str(),
+            both.as_str(),
+            other_material.as_str(),
+            no_apparatus.as_str(),
+        ])
+    );
+
+    preparation
+        .unassign_responsibility(MaterialResponsibilityDelete {
+            principal_ref: MASTER.into(),
+            material_id: "list-film".into(),
         })
         .await
         .unwrap();
@@ -396,7 +422,7 @@ async fn preparation_orders_all_apparatus_keeps_material_scope_and_legacy_pages(
         ids(&json_body(reassigned).await)
             .into_iter()
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from([other_material.as_str(), lamination.as_str()])
+        BTreeSet::from([other_material.as_str(), lamination.as_str(), both.as_str()])
     );
     fixture.close().await;
 }

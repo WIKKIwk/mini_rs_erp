@@ -28,8 +28,8 @@ pub struct OrderListQuery {
     apparatus: String,
     #[serde(default)]
     all_apparatus: bool,
-    // An absent parameter keeps the combined list for older clients. An empty
-    // parameter selects the first material assigned to the current master.
+    // Omit the parameter for the combined list. An empty parameter selects
+    // the first material assigned to the current master.
     material_id: Option<String>,
     micron: Option<u32>,
     #[serde(default)]
@@ -267,7 +267,7 @@ async fn read_scope(
             &principal.ref_,
             &query.search,
             query.limit,
-            &assignments,
+            &materials,
         ))
     } else {
         digest((
