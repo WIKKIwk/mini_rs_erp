@@ -178,6 +178,7 @@ async fn check_settings(url: String, db: String) {
 
     let settings = json!({
         "mouth_width_mm": 1100.5, "worker_required": true,
+        "variant_limit_m": 40000.0,
         "width_rules": [{"from_micron": 20.0, "to_micron": 30.0, "extra_mm": 40.0}]
     });
     for (token, expected) in [
@@ -210,6 +211,20 @@ async fn check_settings(url: String, db: String) {
             PATH,
             &master,
             &overlapping.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+    let mut negative_limit = settings.clone();
+    negative_limit["variant_limit_m"] = json!(-1);
+    let invalid = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            PATH,
+            &master,
+            &negative_limit.to_string(),
         ))
         .await
         .unwrap();

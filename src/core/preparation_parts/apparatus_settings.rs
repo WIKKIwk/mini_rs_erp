@@ -12,6 +12,8 @@ pub(crate) struct PreparationApparatusSettings {
     mouth_width_max_m: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     worker_required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant_limit_m: Option<f64>,
     width_rules: Vec<WidthRule>,
 }
 
@@ -25,6 +27,14 @@ struct WidthRule {
 
 impl PreparationApparatusSettings {
     pub(crate) fn validate_and_normalize(&mut self) -> Result<(), PreparationError> {
+        if self
+            .variant_limit_m
+            .is_some_and(|limit| !limit.is_finite() || limit < 0.0)
+        {
+            return Err(PreparationError::Invalid(
+                "Variant metraji limiti 0 yoki musbat son bo‘lishi kerak",
+            ));
+        }
         match (self.mouth_width_min_m, self.mouth_width_max_m) {
             (Some(min), Some(max))
                 if min.is_finite() && min > 0.0 && max >= min && (max * 1000.0).is_finite() =>
@@ -66,5 +76,37 @@ impl PreparationApparatusSettings {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PreparationApparatusSettings;
+    use serde_json::json;
+
+    #[test]
+    fn preparation_variant_limit_accepts_zero_and_rejects_negative_values() {
+        let legacy = json!({
+            "mouth_width_min_m": 2.2,
+            "mouth_width_max_m": 2.5,
+            "width_rules": []
+        });
+        let mut legacy_settings: PreparationApparatusSettings =
+            serde_json::from_value(legacy.clone()).unwrap();
+        legacy_settings.validate_and_normalize().unwrap();
+        assert!(legacy_settings.variant_limit_m.is_none());
+
+        for (limit, valid) in [(0.0, true), (40_000.0, true), (-1.0, false)] {
+            let mut input = legacy.clone();
+            input["variant_limit_m"] = json!(limit);
+            let mut settings: PreparationApparatusSettings = serde_json::from_value(input).unwrap();
+            assert_eq!(settings.validate_and_normalize().is_ok(), valid);
+            if valid {
+                assert_eq!(
+                    serde_json::to_value(settings).unwrap()["variant_limit_m"],
+                    limit
+                );
+            }
+        }
     }
 }
