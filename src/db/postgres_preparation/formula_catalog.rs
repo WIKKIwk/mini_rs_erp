@@ -1,5 +1,8 @@
 use super::*;
 
+// Material-wide recipes use the existing catalog keys without a product or order.
+pub(crate) const MATERIAL_RECIPE_SCOPE_PREFIX: &str = "@preparation/material/";
+
 impl PostgresPreparationStore {
     /// List recipes, including empty and historical variants, once per owner.
     pub async fn formula_catalog(&self, owner: &str) -> Result<Value, PreparationError> {
@@ -15,11 +18,12 @@ impl PostgresPreparationStore {
     ) -> Result<Vec<Value>, PreparationError> {
         Ok(sqlx::query_scalar(
             "WITH listed_variants AS (
-                SELECT * FROM mini_preparation_formula_variants
+                SELECT *, product_code=($4 || lower(material_id)) AS material_only
+                FROM mini_preparation_formula_variants
                 WHERE owner_ref=$1 AND catalog_source_id IS NULL
                   AND ($2::text[] IS NULL OR product_code=ANY($2))
             ), recipe_scopes AS (
-                SELECT product_code,material_id FROM listed_variants
+                SELECT product_code,material_id FROM listed_variants WHERE NOT material_only
                 UNION
                 SELECT chosen.product_code,chosen.material_id
                 FROM mini_preparation_order_formula_selections chosen
@@ -68,8 +72,10 @@ impl PostgresPreparationStore {
             SELECT jsonb_build_object(
                 'id',v.id,'formula_code',v.formula_code,'name',v.name,
                 'product_code',v.product_code,
-                'product_title',public.mini_preparation_formula_set_default_name(v.product_code),
-                'set_name',COALESCE(s.name,public.mini_preparation_formula_set_default_name(v.product_code)),
+                'product_title',CASE WHEN v.material_only THEN '' ELSE
+                    public.mini_preparation_formula_set_default_name(v.product_code) END,
+                'set_name',CASE WHEN v.material_only THEN '' ELSE
+                    COALESCE(s.name,public.mini_preparation_formula_set_default_name(v.product_code)) END,
                 'material_id',v.material_id,
                 'can_create',EXISTS(SELECT 1 FROM mini_preparation_material_responsibilities r
                     WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
@@ -120,6 +126,7 @@ impl PostgresPreparationStore {
         .bind(owner)
         .bind(products)
         .bind(include_sort)
+        .bind(MATERIAL_RECIPE_SCOPE_PREFIX)
         .fetch_all(db)
         .await?)
     }

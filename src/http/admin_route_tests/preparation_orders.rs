@@ -199,6 +199,63 @@ fn ids(page: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
+async fn material_recipe_is_saved_without_a_product_order() {
+    let _serial = DATABASE_GATE.lock().await;
+    let fixture = Fixture::create().await;
+    sqlx::query(
+        "INSERT INTO mini_items(code,name,item_group) VALUES ('List-PE','PE','All Item Groups')",
+    )
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO mini_preparation_materials(item_code,owner_ref,name_key)
+        VALUES ('List-PE',$1,'pe')",
+    )
+    .bind(MASTER)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+
+    let call = |method: &str, path: &str, body: Value| {
+        let app = build_router(fixture.state.clone());
+        let request = request_with_body(method, path, &fixture.master, &body.to_string());
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            (response.status(), json_body(response).await)
+        }
+    };
+    let prefix = "/v1/mobile/preparation";
+    let scope = "@preparation/material/list-film";
+    let (status, variant) = call("POST", &format!("{prefix}/formula-variants"), json!({
+        "product_code":scope,"material_id":"list-film","request_id":"material-recipe-1","name":"Asosiy"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{variant}");
+    let id = variant["id"].as_str().unwrap();
+    let (status, formula) = call(
+        "POST",
+        &format!("{prefix}/formulas?variant_id={id}"),
+        json!({
+            "product_code":scope,"material_id":"list-film","name":"A",
+            "lines":[{"item_code":"List-PE","percent":"100"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{formula}");
+    let (status, catalog) = call("GET", &format!("{prefix}/formula-catalog"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let entry = &catalog["formulas"][0];
+    assert_eq!(entry["id"], id);
+    assert_eq!(entry["product_title"], "");
+    assert_eq!(entry["order_codes"], json!([]));
+    assert_eq!(entry["shares_complete"], true);
+    let (status, sets) = call("GET", &format!("{prefix}/formula-sets"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{sets}");
+    assert_eq!(sets["sets"], json!([]));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls() {
     let _serial = DATABASE_GATE.lock().await;
     let fixture = Fixture::create().await;

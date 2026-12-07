@@ -1,3 +1,4 @@
+use super::formula_catalog::MATERIAL_RECIPE_SCOPE_PREFIX;
 use super::*;
 
 impl PostgresPreparationStore {
@@ -74,12 +75,14 @@ impl PostgresPreparationStore {
               ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=s.owner_ref
              AND lower(r.material_id)=lower(f.material_id)
             WHERE s.owner_ref=$1 AND ($2::text[] IS NULL OR s.product_code=ANY($2))
+              AND s.product_code<>($4 || lower(f.material_id))
             GROUP BY s.set_id
             ORDER BY greatest(s.updated_at,max(f.updated_at)) DESC,s.set_id",
         )
         .bind(owner)
         .bind(products)
         .bind(include_sort)
+        .bind(MATERIAL_RECIPE_SCOPE_PREFIX)
         .fetch_all(db)
         .await?)
     }
