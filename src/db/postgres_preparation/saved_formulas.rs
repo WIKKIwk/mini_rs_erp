@@ -31,21 +31,10 @@ impl PostgresPreparationStore {
     pub async fn list_saved_formulas_variant(&self, owner: &str, product_code: &str, material_id: &str, variant_id: &str)
         -> Result<Value, PreparationError> {
         let (code, material) = saved_scope(product_code, material_id)?;
-        let formulas: Vec<Value> = sqlx::query_scalar(
-            "SELECT jsonb_build_object('formula_code',formula_code,'name',name,'lines',lines,'share_percent',share_percent::text,'variant_id',variant_id)
-             FROM mini_preparation_formulas
-             WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3
-             AND variant_id=COALESCE(NULLIF($4,''),(SELECT id FROM mini_preparation_formula_variants
-                 WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND is_default))
-             ORDER BY lower(name),name",
-        )
-        .bind(owner)
-        .bind(code)
-        .bind(material)
-        .bind(variant_id.trim())
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(json!({"product_code":code,"material_id":material,"formulas":formulas}))
+        let mut contents = self.list_catalog_formula_contents(owner, code, material, variant_id, true).await?;
+        contents["product_code"] = json!(code);
+        contents["material_id"] = json!(material);
+        Ok(contents)
     }
 
     pub async fn update_saved_formula(

@@ -63,7 +63,7 @@ impl PostgresPreparationStore {
             "schema_version":1,"owner_ref":owner,"product_code":product,
             "material_id":reference.material_id.trim(),"material_name":material_name,
             "variant_id":variant,"variant_name":recipe.name,"revision_id":recipe.revision,
-            "captured_at":captured_at,"formulas":recipe.formulas
+            "captured_at":captured_at,"formulas":recipe.formulas,"additives":recipe.additives
         });
         validate_print_recipe(&snapshot)?;
         tx.commit().await?;
@@ -75,6 +75,12 @@ pub(super) fn validate_print_recipe(snapshot: &Value) -> Result<(), PreparationE
     let formulas = snapshot["formulas"]
         .as_array()
         .ok_or(PreparationError::Invalid("Shnek formulasi topilmadi"))?;
+    if let Some(additives) = snapshot.get("additives") {
+        FormulaAdditivesUpdate {
+            additives: formula_revisions::parse_stored_formula_lines(additives)?,
+        }
+        .normalized()?;
+    }
     let mut shares = Vec::new();
     for formula in formulas {
         let name = formula["name"].as_str().unwrap_or_default().to_owned();

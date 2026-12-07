@@ -233,6 +233,18 @@ async fn material_recipe_is_saved_without_a_product_order() {
     })).await;
     assert_eq!(status, StatusCode::OK, "{variant}");
     let id = variant["id"].as_str().unwrap();
+    let additives_url = format!(
+        "{prefix}/formula-variants/additives?product_code={scope}&material_id=list-film&variant_id={id}"
+    );
+    let (status, invalid) = call("PATCH", &additives_url, json!({
+        "additives":[{"item_code":"List-Add","percent":"100"}]
+    })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    let (status, addons) = call("PATCH", &additives_url, json!({
+        "additives":[{"item_code":"List-Add","percent":"2"}]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{addons}");
+    assert_eq!(addons["additives"][0]["percent"], "2.000000");
     let (status, formula) = call(
         "POST",
         &format!("{prefix}/formulas?variant_id={id}"),
@@ -267,9 +279,13 @@ async fn material_recipe_is_saved_without_a_product_order() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["additives"], addons["additives"]);
     let line = &saved["formulas"][0]["lines"][1];
     assert_eq!(line["additive"], true);
     assert_eq!(line["percent"], "1.000000");
+    let (status, cleared) = call("PATCH", &additives_url, json!({"additives":[]})).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["additives"], json!([]));
     let (status, catalog) = call("GET", &format!("{prefix}/formula-catalog"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{catalog}");
     let entry = &catalog["formulas"][0];
@@ -323,6 +339,11 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     .execute(&fixture.pool)
     .await
     .unwrap();
+    sqlx::query("UPDATE mini_preparation_formula_variants SET additives=$1 WHERE id='fv-cutting'")
+        .bind(json!([{"item_code":"ADD-2","name":"Umumiy qo‘shimcha","percent":"2","additive":true}]))
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
     let mut workers = Vec::new();
     for (i, owner) in [MASTER, MASTER, OTHER_MASTER].into_iter().enumerate() {
         let worker = store.create_worker(owner, &format!("cut-worker-{i}"), "Cut worker", "Master")
@@ -390,7 +411,9 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(recipe["variant_name"], "Asosiy");
     assert_eq!(recipe["formulas"][0]["lines"][0]["name"], "Polietilen");
     assert_eq!(recipe["formulas"][0]["lines"][1]["additive"], true);
-    sqlx::query("UPDATE mini_preparation_formula_variants SET name='Yangi nom' WHERE id='fv-cutting'")
+    assert_eq!(recipe["additives"][0]["item_code"], "ADD-2");
+    assert_eq!(recipe["additives"][0]["percent"], "2");
+    sqlx::query("UPDATE mini_preparation_formula_variants SET name='Yangi nom',additives='[]' WHERE id='fv-cutting'")
         .execute(&fixture.pool)
         .await
         .unwrap();

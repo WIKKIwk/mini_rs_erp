@@ -74,29 +74,42 @@ pub(super) async fn catalog_recipe(
     .await?)
 }
 
+pub(super) async fn catalog_additives(
+    tx: &mut Transaction<'_, Postgres>,
+    variant: &str,
+) -> Result<Value, PreparationError> {
+    Ok(sqlx::query_scalar("SELECT additives FROM mini_preparation_formula_variants WHERE id=$1")
+        .bind(variant)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+
 pub(super) async fn recipe_revision(
     tx: &mut Transaction<'_, Postgres>,
     variant: &str,
     formulas: &Value,
+    additives: &Value,
 ) -> Result<i64, PreparationError> {
     // Formula writers and order selection share the owner's transaction lock.
     let existing = sqlx::query_scalar(
         "SELECT id FROM mini_preparation_formula_revisions
-         WHERE variant_id=$1 AND content_key=public.mini_preparation_recipe_key($2)",
+         WHERE variant_id=$1 AND content_key=public.mini_preparation_recipe_key($2,$3)",
     )
     .bind(variant)
     .bind(formulas)
+    .bind(additives)
     .fetch_optional(&mut **tx)
     .await?;
     if let Some(id) = existing {
         return Ok(id);
     }
     Ok(sqlx::query_scalar(
-        "INSERT INTO mini_preparation_formula_revisions(variant_id,content_key,formulas)
-         VALUES ($1,public.mini_preparation_recipe_key($2),$2) RETURNING id",
+        "INSERT INTO mini_preparation_formula_revisions(variant_id,content_key,formulas,additives)
+         VALUES ($1,public.mini_preparation_recipe_key($2,$3),$2,$3) RETURNING id",
     )
     .bind(variant)
     .bind(formulas)
+    .bind(additives)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -105,6 +118,7 @@ pub(super) struct OrderRecipe {
     pub name: String,
     pub revision: i64,
     pub formulas: Value,
+    pub additives: Value,
     pub is_pinned: bool,
 }
 
@@ -127,8 +141,8 @@ pub(super) async fn selected_recipe(
     scope: &OrderRecipeScope<'_>,
     variant: &str,
 ) -> Result<Option<OrderRecipe>, PreparationError> {
-    let row: Option<(String, i64, Value, bool)> = sqlx::query_as(
-        "SELECT s.display_name, r.id, r.formulas, s.is_pinned
+    let row: Option<(String, i64, Value, Value, bool)> = sqlx::query_as(
+        "SELECT s.display_name, r.id, r.formulas, r.additives, s.is_pinned
          FROM mini_preparation_order_formula_selections s
          JOIN mini_preparation_formula_revisions r ON r.id=s.revision_id
          WHERE s.owner_ref=$1 AND s.order_id=$2 AND s.variant_id=$3
@@ -142,10 +156,11 @@ pub(super) async fn selected_recipe(
     .fetch_optional(&mut **tx)
     .await?;
     Ok(
-        row.map(|(name, revision, formulas, is_pinned)| OrderRecipe {
+        row.map(|(name, revision, formulas, additives, is_pinned)| OrderRecipe {
             name,
             revision,
             formulas,
+            additives,
             is_pinned,
         }),
     )
@@ -169,7 +184,8 @@ pub(super) async fn pin_order_recipe(
     .fetch_one(&mut **tx)
     .await?;
     let formulas = catalog_recipe(tx, variant).await?;
-    let revision = recipe_revision(tx, variant, &formulas).await?;
+    let additives = catalog_additives(tx, variant).await?;
+    let revision = recipe_revision(tx, variant, &formulas, &additives).await?;
     // An empty catalog has no recipe to freeze. Retain the order name while
     // the operator fills in the reusable draft, then pin on an explicit selection.
     let is_pinned = product != scope.product
@@ -203,9 +219,9 @@ pub(super) async fn update_order_revision(
     tx: &mut Transaction<'_, Postgres>,
     scope: &OrderRecipeScope<'_>,
     variant: &str,
-    formulas: &Value,
+    recipe: &OrderRecipe,
 ) -> Result<(), PreparationError> {
-    let revision = recipe_revision(tx, variant, formulas).await?;
+    let revision = recipe_revision(tx, variant, &recipe.formulas, &recipe.additives).await?;
     sqlx::query(
         "UPDATE mini_preparation_order_formula_selections SET revision_id=$6
          WHERE owner_ref=$1 AND order_id=$2 AND variant_id=$3

@@ -58,7 +58,7 @@ impl PostgresPreparationStore {
                     .ok_or(PreparationError::Conflict("Shnek formulalari o‘zgargan. Ro‘yxatni yangilang"))?;
                 formula["share_percent"] = json!(decimal_text(*percent));
             }
-            formula_revisions::update_order_revision(&mut tx, &scope, variant_id.trim(), &recipe.formulas).await?;
+            formula_revisions::update_order_revision(&mut tx, &scope, variant_id.trim(), &recipe).await?;
             tx.commit().await?;
             return Ok(json!({"product_code":code,"material_id":material,"formulas":recipe.formulas}));
         }

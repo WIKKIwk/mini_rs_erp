@@ -88,6 +88,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/preparation/formula-variants", get(crate::http::handlers::preparation::formula_variants)
             .post(crate::http::handlers::preparation::formula_variant_create)
             .patch(crate::http::handlers::preparation::formula_variant_rename))
+        .route("/v1/mobile/preparation/formula-variants/additives", axum::routing::patch(crate::http::handlers::preparation::formula_variant_additives_update))
         .route("/v1/mobile/preparation/formula-variants/reuse", axum::routing::post(crate::http::handlers::preparation::formula_variant_reuse))
         .route("/v1/mobile/preparation/formula-variants/order", axum::routing::delete(crate::http::handlers::preparation::formula_variant_remove_from_order)
             .post(crate::http::handlers::preparation::formula_variant_select))

@@ -232,22 +232,6 @@ impl PostgresPreparationStore {
         if material.is_empty() || material.chars().count() > 128 {
             return Err(PreparationError::Invalid("Homashyo tanlanmadi"));
         }
-        let formulas_value: Value = sqlx::query_scalar(
-            "SELECT COALESCE(jsonb_agg(f ORDER BY lower(f->>'name'), f->>'name') FILTER (WHERE f IS NOT NULL), '[]'::jsonb)
-             FROM (SELECT jsonb_build_object('formula_code',formula_code,'name', name, 'lines', lines, 'share_percent', share_percent::text, 'variant_id',variant_id) AS f
-                   FROM mini_preparation_formulas
-                   WHERE owner_ref=$1 AND product_code=$2 AND lower(material_id)=lower($3)
-                   AND variant_id=COALESCE(NULLIF($4,''),(SELECT id FROM mini_preparation_formula_variants
-                       WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND is_default))) s",
-        )
-        .bind(owner)
-        .bind(code)
-        .bind(material)
-        .bind(variant_id.trim())
-        .fetch_one(&self.pool)
-        .await
-        .map_err(PreparationError::from)?;
-        let formulas = formulas_value.as_array().cloned().unwrap_or_default();
         // Biriktirilmagan homashyo so'rovi bo'sh qaytadi (fail-closed).
         let assigned_name: Option<String> = sqlx::query_scalar(
             "SELECT material_name FROM mini_preparation_material_responsibilities
@@ -262,8 +246,11 @@ impl PostgresPreparationStore {
             return Ok(json!({"product_code": code, "material_id": material,
                 "material_name": "", "formulas": []}));
         };
-        Ok(json!({"product_code": code, "material_id": material,
-            "material_name": assigned_name, "formulas": formulas}))
+        let mut contents = self.list_catalog_formula_contents(owner, code, material, variant_id, false).await?;
+        contents["product_code"] = json!(code);
+        contents["material_id"] = json!(material);
+        contents["material_name"] = json!(assigned_name);
+        Ok(contents)
     }
 
     pub async fn delete_formula(
@@ -315,7 +302,7 @@ impl PostgresPreparationStore {
             if formulas.len() == before {
                 return Err(PreparationError::Invalid("Formula topilmadi"));
             }
-            formula_revisions::update_order_revision(&mut tx, &scope, variant_id.trim(), &recipe.formulas).await?;
+            formula_revisions::update_order_revision(&mut tx, &scope, variant_id.trim(), &recipe).await?;
             tx.commit().await?;
             return Ok(json!({"product_code":code,"material_id":material,"name":formula,"deleted":true}));
         }

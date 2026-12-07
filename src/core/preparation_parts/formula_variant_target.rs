@@ -63,6 +63,41 @@ pub struct FormulaSharesUpdate {
     pub shares: Vec<FormulaShare>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormulaAdditivesUpdate {
+    pub additives: Vec<FormulaLine>,
+}
+
+impl FormulaAdditivesUpdate {
+    pub fn normalized(self) -> Result<Vec<NormalizedFormulaLine>, PreparationError> {
+        if self.additives.len() > 100 {
+            return Err(PreparationError::Invalid("Ko‘pi bilan 100 ta qo‘shimcha tanlang"));
+        }
+        let mut additives = BTreeMap::new();
+        let mut total = 0;
+        for line in self.additives {
+            let code = line.item_code.trim();
+            if code.is_empty() || additives.contains_key(code) {
+                return Err(PreparationError::Invalid("Seriyo bo‘sh yoki takrorlangan"));
+            }
+            let percent = decimal(&line.percent)?;
+            if percent >= 100 * SCALE - total {
+                return Err(PreparationError::Invalid(
+                    "Qo‘shimchalar jami 100% dan kichik bo‘lishi kerak",
+                ));
+            }
+            total += percent;
+            additives.insert(code.to_owned(), NormalizedFormulaLine {
+                item_code: code.to_owned(),
+                percent,
+                additive: true,
+            });
+        }
+        Ok(additives.into_values().collect())
+    }
+}
+
 impl FormulaSharesUpdate {
     pub fn normalized(&self) -> Result<Vec<(String, i64)>, PreparationError> {
         if self.product_code.trim().is_empty() || self.product_code.trim().chars().count() > 160

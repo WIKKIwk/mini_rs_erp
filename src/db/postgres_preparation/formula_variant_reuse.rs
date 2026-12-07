@@ -202,11 +202,18 @@ impl PostgresPreparationStore {
             );
             suffix_number += 1;
         }
+        let additives = FormulaAdditivesUpdate {
+            additives: formula_revisions::parse_stored_formula_lines(
+                &formula_revisions::catalog_additives(&mut tx, source).await?,
+            )?,
+        }
+        .normalized()?;
+        let additives = formula_revisions::resolve_formula_lines(&mut tx, owner, additives).await?;
         let id: String = sqlx::query_scalar(
-            "INSERT INTO mini_preparation_formula_variants(owner_ref,product_code,material_id,name,request_id,is_default)
+            "INSERT INTO mini_preparation_formula_variants(owner_ref,product_code,material_id,name,request_id,is_default,additives)
              VALUES ($1,$2,$3,$4,$5,NOT EXISTS(SELECT 1 FROM mini_preparation_formula_variants
-                 WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND is_default)) RETURNING id",
-        ).bind(owner).bind(product).bind(material).bind(name).bind(request_id)
+                 WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND is_default),$6) RETURNING id",
+        ).bind(owner).bind(product).bind(material).bind(name).bind(request_id).bind(additives)
             .fetch_one(&mut *tx).await?;
         for (name, lines, share) in formulas {
             let lines = formula_revisions::formula_line_payload(lines, |code| names[code].clone());

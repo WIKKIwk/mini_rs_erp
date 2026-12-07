@@ -289,7 +289,7 @@ impl PostgresPreparationStore {
     }
 }
 
-fn validate_target(product: &str, material: &str, variant: &str) -> Result<(), PreparationError> {
+pub(super) fn validate_target(product: &str, material: &str, variant: &str) -> Result<(), PreparationError> {
     if product.is_empty()
         || product.chars().count() > 160
         || material.chars().count() > 128

@@ -8,6 +8,16 @@ pub async fn formula_variant_rename(
     store(&state)?.rename_formula_variant(&actor.ref_, target, &input.name).await.map(Json).map_err(error)
 }
 
+pub async fn formula_variant_additives_update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(target): Query<FormulaVariantTarget>,
+    Json(input): Json<FormulaAdditivesUpdate>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?.update_recipe_additives(&actor.ref_, target, input).await.map(Json).map_err(error)
+}
+
 pub async fn formula_variant_reuse(
     State(state): State<AppState>, headers: HeaderMap,
     Query(query): Query<FormulaVariantOrderContext>, Json(input): Json<FormulaVariantReuse>,

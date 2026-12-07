@@ -57,6 +57,7 @@ async fn cutting_formula_snapshot(
         "Bu xomashyo uchun shnek formulasi topilmadi",
     ))?;
     let formulas = super::formula_revisions::catalog_recipe(tx, variant).await?;
+    let additives = super::formula_revisions::catalog_additives(tx, variant).await?;
     let snapshot = json!({
         "schema_version": 1,
         "variant_id": variant,
@@ -64,7 +65,8 @@ async fn cutting_formula_snapshot(
         "variant_code": code,
         "product_code": product,
         "material_id": material,
-        "formulas": formulas
+        "formulas": formulas,
+        "additives": additives
     });
     super::formula_print_snapshot::validate_print_recipe(&snapshot)?;
     Ok(snapshot)
