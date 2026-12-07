@@ -1,6 +1,63 @@
 use super::formula_variant_orders::OrderRecipeScope;
 use super::*;
 
+pub(super) fn parse_stored_formula_lines(lines: &Value) -> Result<Vec<FormulaLine>, PreparationError> {
+    #[derive(serde::Deserialize)]
+    struct StoredLine {
+        item_code: String,
+        percent: String,
+        #[serde(default)]
+        additive: bool,
+    }
+
+    let lines: Vec<StoredLine> = serde::Deserialize::deserialize(lines)
+        .map_err(|_| PreparationError::Invalid("Formula tarkibi noto‘g‘ri"))?;
+    Ok(lines.into_iter().map(|line| FormulaLine {
+        item_code: line.item_code,
+        percent: line.percent,
+        additive: line.additive,
+    }).collect())
+}
+
+// The same JSON is read by the catalog, order revisions and production snapshots.
+pub(super) fn formula_line_payload(
+    lines: Vec<NormalizedFormulaLine>,
+    mut names: impl FnMut(&str) -> String,
+) -> Value {
+    let mut rows: Vec<_> = lines.into_iter().map(|line| {
+        let name = names(&line.item_code);
+        (line, name)
+    }).collect();
+    rows.sort_by(|(first, first_name), (second, second_name)| {
+        first.additive.cmp(&second.additive)
+            .then_with(|| first_name.to_lowercase().cmp(&second_name.to_lowercase()))
+            .then_with(|| first.item_code.cmp(&second.item_code))
+    });
+    Value::Array(rows.into_iter().map(|(line, name)| {
+        let mut value = json!({"item_code":line.item_code,"name":name,"percent":decimal_text(line.percent)});
+        if line.additive {
+            value["additive"] = json!(true);
+        }
+        value
+    }).collect())
+}
+
+pub(super) async fn resolve_formula_lines(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: &str,
+    lines: Vec<NormalizedFormulaLine>,
+) -> Result<Value, PreparationError> {
+    let mut names = BTreeMap::new();
+    // Normalized lines arrive in code order. Lock each ingredient once.
+    for line in &lines {
+        if !names.contains_key(&line.item_code) {
+            let name = material_name(tx, owner, &line.item_code).await?;
+            names.insert(line.item_code.clone(), name);
+        }
+    }
+    Ok(formula_line_payload(lines, |code| names[code].clone()))
+}
+
 pub(super) async fn catalog_recipe(
     tx: &mut Transaction<'_, Postgres>,
     variant: &str,

@@ -1320,6 +1320,7 @@ async fn preparation_formula_material_scope_and_order_materials() {
         material_id: material_id.into(),
         lines: vec![FormulaLine {
             item_code: code.clone(),
+            additive: false,
             percent: "100".into(),
         }],
     };

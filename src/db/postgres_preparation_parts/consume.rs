@@ -175,27 +175,10 @@ impl PostgresPreparationStore {
         // Scope: formula faqat o'ziga biriktirilgan homashyoga yoziladi.
         let scope_material_name =
             responsibility_material_name(&mut tx, &actor.ref_, &material_id).await?;
-        // Resolve names in code order (deadlock-safe), then sort lines
-        // alphabetically by material name for stable display.
-        let mut lines: Vec<(String, String, i64)> = Vec::new();
-        for (code, percent) in normalized {
-            let material = material_name(&mut tx, &actor.ref_, &code).await?;
-            lines.push((code, material, percent));
-        }
-        lines.sort_by(|a, b| {
-            a.1.to_lowercase()
-                .cmp(&b.1.to_lowercase())
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        let payload: Vec<Value> = lines
-            .iter()
-            .map(|(code, material, percent)| {
-                json!({"item_code": code, "name": material, "percent": decimal_text(*percent)})
-            })
-            .collect();
+        let payload = formula_revisions::resolve_formula_lines(&mut tx, &actor.ref_, normalized).await?;
         if let Some(recipe) = selected {
             let mut formula = order_formula_contents::upsert_order_component(
-                &mut tx, &scope, variant_id.trim(), recipe, &name, json!(payload),
+                &mut tx, &scope, variant_id.trim(), recipe, &name, payload,
             ).await?;
             formula["product_code"] = json!(product_code);
             formula["material_id"] = json!(material_id);
@@ -218,7 +201,7 @@ impl PostgresPreparationStore {
         .bind(&material_id)
         .bind(&scope_material_name)
         .bind(&name)
-        .bind(json!(payload))
+        .bind(&payload)
         .bind(&variant)
         .fetch_one(&mut *tx)
         .await?;

@@ -78,15 +78,7 @@ pub(super) fn validate_print_recipe(snapshot: &Value) -> Result<(), PreparationE
     let mut shares = Vec::new();
     for formula in formulas {
         let name = formula["name"].as_str().unwrap_or_default().to_owned();
-        let lines = formula["lines"]
-            .as_array()
-            .ok_or(PreparationError::Invalid("Shnek tarkibi kiritilmagan"))?
-            .iter()
-            .map(|line| FormulaLine {
-                item_code: line["item_code"].as_str().unwrap_or_default().to_owned(),
-                percent: line["percent"].as_str().unwrap_or_default().to_owned(),
-            })
-            .collect();
+        let lines = formula_revisions::parse_stored_formula_lines(&formula["lines"])?;
         FormulaUpsert {
             product_code: snapshot["product_code"]
                 .as_str()

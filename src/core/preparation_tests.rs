@@ -89,18 +89,38 @@ fn preparation_formula_sorts_alphabetically_and_validates() {
         lines: vec![
             FormulaLine {
                 item_code: "B".into(),
+                additive: false,
                 percent: "30".into(),
             },
             FormulaLine {
                 item_code: "A".into(),
+                additive: false,
                 percent: "70".into(),
             },
         ],
     };
     assert_eq!(input.product_key().unwrap(), "PC-1");
     let lines = input.normalized_lines().unwrap();
-    assert_eq!(lines[0].0, "A");
-    assert_eq!(lines[1].0, "B");
+    assert_eq!(lines[0].item_code, "A");
+    assert_eq!(lines[1].item_code, "B");
+    let mut with_additives: FormulaUpsert = serde_json::from_str(r#"{
+        "product_code":"PC-1","material_id":"builtin-pe","lines":[
+            {"item_code":"A","percent":"18"},
+            {"item_code":"B","percent":"64"},
+            {"item_code":"C","percent":"18"},
+            {"item_code":"D","percent":"2","additive":true},
+            {"item_code":"E","percent":"1","additive":true},
+            {"item_code":"F","percent":"4","additive":true}
+        ]
+    }"#).unwrap();
+    assert_eq!(
+        with_additives.normalized_lines().unwrap()
+            .into_iter().filter(|line| line.additive)
+            .map(|line| line.percent).collect::<Vec<_>>(),
+        [2 * SCALE, SCALE, 4 * SCALE],
+    );
+    with_additives.lines[5].percent = "97".into();
+    assert!(with_additives.normalized_lines().is_err());
     // Jami 100% bo'lmasa (kam yoki ortiqcha) — rad etiladi.
     for percents in [["10", "80"], ["60", "50"], ["100", "1"]] {
         let bad_total = FormulaUpsert {
@@ -110,10 +130,12 @@ fn preparation_formula_sorts_alphabetically_and_validates() {
             lines: vec![
                 FormulaLine {
                     item_code: "A".into(),
+                    additive: false,
                     percent: percents[0].into(),
                 },
                 FormulaLine {
                     item_code: "B".into(),
+                    additive: false,
                     percent: percents[1].into(),
                 },
             ],
@@ -130,10 +152,12 @@ fn preparation_formula_sorts_alphabetically_and_validates() {
         lines: vec![
             FormulaLine {
                 item_code: "A".into(),
+                additive: false,
                 percent: "50".into(),
             },
             FormulaLine {
                 item_code: "A".into(),
+                additive: false,
                 percent: "50".into(),
             },
         ],
@@ -145,6 +169,7 @@ fn preparation_formula_sorts_alphabetically_and_validates() {
         material_id: "builtin-pe".into(),
         lines: vec![FormulaLine {
             item_code: "A".into(),
+            additive: false,
             percent: "10".into(),
         }],
     };
@@ -156,6 +181,7 @@ fn preparation_formula_sorts_alphabetically_and_validates() {
         material_id: "builtin-pe".into(),
         lines: vec![FormulaLine {
             item_code: "A".into(),
+            additive: false,
             percent: "100".into(),
         }],
     };
@@ -166,6 +192,7 @@ fn preparation_formula_sorts_alphabetically_and_validates() {
         material_id: "builtin-pe".into(),
         lines: vec![FormulaLine {
             item_code: "A".into(),
+            additive: false,
             percent: "100".into(),
         }],
     };

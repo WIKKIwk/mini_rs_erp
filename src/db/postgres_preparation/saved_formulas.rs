@@ -84,19 +84,7 @@ impl PostgresPreparationStore {
         .ok_or(PreparationError::Invalid(
             "Formula topilmadi. Ro‘yxatni yangilang",
         ))?;
-        let mut lines = Vec::new();
-        for (item_code, percent) in normalized {
-            let item_name = material_name(&mut tx, &actor.ref_, &item_code).await?;
-            lines.push((item_code, item_name, percent));
-        }
-        lines.sort_by(|a, b| {
-            a.1.to_lowercase()
-                .cmp(&b.1.to_lowercase())
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        let payload: Vec<Value> = lines.iter().map(|(item_code, item_name, percent)|
-            json!({"item_code":item_code,"name":item_name,"percent":decimal_text(*percent)})
-        ).collect();
+        let payload = formula_revisions::resolve_formula_lines(&mut tx, &actor.ref_, normalized).await?;
         // Lock ingredient rows before the formula, like catalog rename/delete.
         // UPDATE-only plus the affected-row check prevents resurrecting a formula
         // that was deleted while its ingredients were being resolved.
@@ -109,7 +97,7 @@ impl PostgresPreparationStore {
         .bind(code)
         .bind(material)
         .bind(&name)
-        .bind(json!(payload))
+        .bind(&payload)
         .bind(&variant)
         .fetch_optional(&mut *tx)
         .await?;

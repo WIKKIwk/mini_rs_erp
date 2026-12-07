@@ -203,14 +203,15 @@ async fn material_recipe_is_saved_without_a_product_order() {
     let _serial = DATABASE_GATE.lock().await;
     let fixture = Fixture::create().await;
     sqlx::query(
-        "INSERT INTO mini_items(code,name,item_group) VALUES ('List-PE','PE','All Item Groups')",
+        "INSERT INTO mini_items(code,name,item_group) VALUES
+            ('List-PE','PE','All Item Groups'), ('List-Add','Qo‘shimcha','All Item Groups')",
     )
     .execute(&fixture.pool)
     .await
     .unwrap();
     sqlx::query(
         "INSERT INTO mini_preparation_materials(item_code,owner_ref,name_key)
-        VALUES ('List-PE',$1,'pe')",
+        VALUES ('List-PE',$1,'pe'), ('List-Add',$1,'add')",
     )
     .bind(MASTER)
     .execute(&fixture.pool)
@@ -237,11 +238,38 @@ async fn material_recipe_is_saved_without_a_product_order() {
         &format!("{prefix}/formulas?variant_id={id}"),
         json!({
             "product_code":scope,"material_id":"list-film","name":"A",
-            "lines":[{"item_code":"List-PE","percent":"100"}]
+            "lines":[
+                {"item_code":"List-PE","percent":"100"},
+                {"item_code":"List-Add","percent":"2","additive":true}
+            ]
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{formula}");
+    assert_eq!(formula["lines"][1]["additive"], true);
+    let (status, updated) = call(
+        "PATCH",
+        &format!("{prefix}/formulas/saved?variant_id={id}"),
+        json!({
+            "product_code":scope,"material_id":"list-film","name":"A",
+            "lines":[
+                {"item_code":"List-PE","percent":"100"},
+                {"item_code":"List-Add","percent":"1","additive":true}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, saved) = call(
+        "GET",
+        &format!("{prefix}/formulas/saved?product_code={scope}&material_id=list-film&variant_id={id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let line = &saved["formulas"][0]["lines"][1];
+    assert_eq!(line["additive"], true);
+    assert_eq!(line["percent"], "1.000000");
     let (status, catalog) = call("GET", &format!("{prefix}/formula-catalog"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{catalog}");
     let entry = &catalog["formulas"][0];
@@ -288,7 +316,10 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
          VALUES ('fv-cutting', $1, 'cut-product', 'list-film', 'A', $2, 100)",
     )
     .bind(MASTER)
-    .bind(json!([{"item_code":"PE-1","name":"Polietilen","percent":"100"}]))
+    .bind(json!([
+        {"item_code":"PE-1","name":"Polietilen","percent":"100"},
+        {"item_code":"ADD-1","name":"Qo‘shimcha","percent":"4","additive":true}
+    ]))
     .execute(&fixture.pool)
     .await
     .unwrap();
@@ -358,6 +389,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let recipe = &saved["job"]["plan"]["preparation_formula"];
     assert_eq!(recipe["variant_name"], "Asosiy");
     assert_eq!(recipe["formulas"][0]["lines"][0]["name"], "Polietilen");
+    assert_eq!(recipe["formulas"][0]["lines"][1]["additive"], true);
     sqlx::query("UPDATE mini_preparation_formula_variants SET name='Yangi nom' WHERE id='fv-cutting'")
         .execute(&fixture.pool)
         .await

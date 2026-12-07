@@ -3,12 +3,6 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(serde::Deserialize)]
-struct StoredFormulaLine {
-    item_code: String,
-    percent: String,
-}
-
 impl PostgresPreparationStore {
     pub async fn available_formula_variants(
         &self,
@@ -162,14 +156,7 @@ impl PostgresPreparationStore {
         let mut formulas = Vec::new();
         let mut ingredients = BTreeSet::new();
         for (name, lines, share) in source_formulas {
-            let lines = serde_json::from_value::<Vec<StoredFormulaLine>>(lines)
-                .map_err(|_| PreparationError::Invalid("Formula tarkibi noto‘g‘ri"))?
-                .into_iter()
-                .map(|line| FormulaLine {
-                    item_code: line.item_code,
-                    percent: line.percent,
-                })
-                .collect();
+            let lines = formula_revisions::parse_stored_formula_lines(&lines)?;
             let lines = FormulaUpsert {
                 product_code: product.into(),
                 material_id: material.into(),
@@ -177,7 +164,7 @@ impl PostgresPreparationStore {
                 lines,
             }
             .normalized_lines()?;
-            ingredients.extend(lines.iter().map(|(code, _)| code.clone()));
+            ingredients.extend(lines.iter().map(|line| line.item_code.clone()));
             formulas.push((name, lines, share));
         }
         let mut names = BTreeMap::new();
@@ -222,26 +209,12 @@ impl PostgresPreparationStore {
         ).bind(owner).bind(product).bind(material).bind(name).bind(request_id)
             .fetch_one(&mut *tx).await?;
         for (name, lines, share) in formulas {
-            let mut lines: Vec<_> = lines
-                .into_iter()
-                .map(|(code, percent)| {
-                    let name = names[&code].clone();
-                    (code, name, percent)
-                })
-                .collect();
-            lines.sort_by(|a, b| {
-                a.1.to_lowercase()
-                    .cmp(&b.1.to_lowercase())
-                    .then_with(|| a.0.cmp(&b.0))
-            });
-            let lines: Vec<Value> = lines.into_iter().map(|(code, name, percent)|
-                json!({"item_code":code,"name":name,"percent":decimal_text(percent)})
-            ).collect();
+            let lines = formula_revisions::formula_line_payload(lines, |code| names[code].clone());
             sqlx::query(
                 "INSERT INTO mini_preparation_formulas(owner_ref,product_code,material_id,material_name,variant_id,name,lines,share_percent)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text::numeric)",
             ).bind(owner).bind(product).bind(material).bind(&target_material).bind(&id)
-                .bind(name).bind(json!(lines)).bind(share).execute(&mut *tx).await?;
+                .bind(name).bind(lines).bind(share).execute(&mut *tx).await?;
         }
         order_formula_contents::record_catalog_revision(&mut tx, &id).await?;
         let result = variant_summary(&mut tx, owner, &id).await?;

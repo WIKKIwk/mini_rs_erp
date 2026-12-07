@@ -143,19 +143,19 @@ impl FormulaUpsert {
         Ok(id)
     }
 
-    /// Validated (item_code, percent) pairs sorted alphabetically by code.
-    /// Display order by name is applied by the caller once names resolve.
-    /// Safety rule: percentages must total exactly 100%.
-    pub fn normalized_lines(&self) -> Result<Vec<(String, i64)>, PreparationError> {
+    /// Base proportions total 100%. Additive percentages are shares of the
+    /// finished mixture and must leave room for the base ingredients.
+    pub fn normalized_lines(&self) -> Result<Vec<NormalizedFormulaLine>, PreparationError> {
         if self.lines.is_empty() || self.lines.len() > 100 {
             return Err(PreparationError::Invalid("1–100 ta seriyo tanlang"));
         }
         let mut seen = BTreeSet::new();
         let mut result = Vec::new();
-        let mut total: i64 = 0;
+        let mut base_total = 0;
+        let mut additive_total = 0;
         for line in &self.lines {
             let code = line.item_code.trim();
-            if code.is_empty() || !seen.insert(code.to_string()) {
+            if code.is_empty() || !seen.insert((code, line.additive)) {
                 return Err(PreparationError::Invalid(
                     "Seriyo bo‘sh yoki takrorlangan",
                 ));
@@ -166,17 +166,28 @@ impl FormulaUpsert {
                     "Foiz 100 dan oshmasligi kerak",
                 ));
             }
-            total = total.checked_add(percent).ok_or(PreparationError::Invalid(
-                "Jami foiz hisoblanmadi",
-            ))?;
-            result.push((code.to_string(), percent));
+            if line.additive {
+                additive_total += percent;
+            } else {
+                base_total += percent;
+            }
+            result.push(NormalizedFormulaLine {
+                item_code: code.to_owned(),
+                percent,
+                additive: line.additive,
+            });
         }
-        if total != 100 * SCALE {
+        if base_total != 100 * SCALE {
             return Err(PreparationError::Invalid(
                 "Jami foiz 100% bo‘lishi kerak",
             ));
         }
-        result.sort_by(|a, b| a.0.cmp(&b.0));
+        if additive_total >= 100 * SCALE {
+            return Err(PreparationError::Invalid(
+                "Qo‘shimchalar jami 100% dan kichik bo‘lishi kerak",
+            ));
+        }
+        result.sort_by(|a, b| a.item_code.cmp(&b.item_code).then(a.additive.cmp(&b.additive)));
         Ok(result)
     }
 }

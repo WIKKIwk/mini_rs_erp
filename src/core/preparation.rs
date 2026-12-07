@@ -460,6 +460,14 @@ pub struct PreparationWarehouseDelete {
 pub struct FormulaLine {
     pub item_code: String,
     pub percent: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub additive: bool,
+}
+
+pub struct NormalizedFormulaLine {
+    pub item_code: String,
+    pub percent: i64,
+    pub additive: bool,
 }
 
 /// A client selects a recipe; its contents are always loaded by the server.
