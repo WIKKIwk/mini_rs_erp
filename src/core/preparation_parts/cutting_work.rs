@@ -13,6 +13,8 @@ pub(crate) struct CuttingPlanRequest {
     pub micron: u32,
     pub width_mm: f64,
     pub parent_metres: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_variant_id: Option<String>,
     pub orders: Vec<CuttingOrderInput>,
     #[serde(default)]
     pub variants: Vec<CuttingVariantInput>,
@@ -44,6 +46,8 @@ pub(crate) struct CuttingPlan {
     pub width_mm: f64,
     pub parent_metres: f64,
     pub extra_width_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation_formula: Option<Value>,
     pub orders: Vec<CuttingPlanOrder>,
     pub variants: Vec<CuttingVariantInput>,
 }
@@ -99,6 +103,13 @@ impl CuttingPlanRequest {
             || self.variants.len() > 200
         {
             return Err(PreparationError::Invalid("Bichim ma’lumotlari noto‘g‘ri"));
+        }
+        if self
+            .formula_variant_id
+            .as_ref()
+            .is_some_and(|id| id.is_empty() || id.len() > 160 || id.trim() != id)
+        {
+            return Err(PreparationError::Invalid("Shnek formulasi noto‘g‘ri"));
         }
         let mut order_ids = BTreeSet::new();
         if self.orders.iter().any(|order| {
@@ -193,6 +204,7 @@ impl CuttingPlanRequest {
             width_mm: self.width_mm,
             parent_metres: self.parent_metres,
             extra_width_mm: extra,
+            preparation_formula: None,
             orders,
             variants: self.variants.clone(),
         })

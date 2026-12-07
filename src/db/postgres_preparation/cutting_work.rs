@@ -6,7 +6,7 @@ use crate::core::preparation::{
     },
 };
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction, types::Json};
 use std::collections::BTreeMap;
 
@@ -34,6 +34,39 @@ pub(crate) struct CuttingJob {
     completion: Option<Json<CuttingCommand>>,
 }
 
+async fn cutting_formula_snapshot(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+    material: &str,
+    variant: &str,
+) -> Result<Value, PreparationError> {
+    let (name, code, product): (String, String, String) = sqlx::query_as(
+        "SELECT name, formula_code, product_code FROM mini_preparation_formula_variants
+         WHERE id=$1 AND owner_ref=$2 AND lower(material_id)=lower($3)
+           AND catalog_source_id IS NULL",
+    )
+    .bind(variant)
+    .bind(master)
+    .bind(material)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(PreparationError::Invalid(
+        "Bu xomashyo uchun shnek formulasi topilmadi",
+    ))?;
+    let formulas = super::formula_revisions::catalog_recipe(tx, variant).await?;
+    let snapshot = json!({
+        "schema_version": 1,
+        "variant_id": variant,
+        "variant_name": name,
+        "variant_code": code,
+        "product_code": product,
+        "material_id": material,
+        "formulas": formulas
+    });
+    super::formula_print_snapshot::validate_print_recipe(&snapshot)?;
+    Ok(snapshot)
+}
+
 impl PostgresPreparationStore {
     pub(crate) async fn submit_cutting_job(
         &self,
@@ -42,7 +75,7 @@ impl PostgresPreparationStore {
     ) -> Result<CuttingJob, PreparationError> {
         request.validate()?;
         let payload = serde_json::to_value(&request).expect("validated cutting submission");
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.formula_write_transaction(master).await?;
         super::workers::require_worker_settings(&mut tx, master).await?;
         let team = super::workers::lock_master_team(&mut tx, master).await?;
         lock_team_queue(&mut tx, team).await?;
@@ -99,7 +132,13 @@ impl PostgresPreparationStore {
         .bind(master)
         .fetch_one(&mut *tx)
         .await?;
-        let plan = request.resolve(material_name, &candidates, &settings)?;
+        let mut plan = request.resolve(material_name, &candidates, &settings)?;
+        let variant = request
+            .formula_variant_id
+            .as_deref()
+            .ok_or(PreparationError::Invalid("Shnek formulasini tanlang"))?;
+        plan.preparation_formula =
+            Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?);
 
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO mini_preparation_cutting_jobs(team_id, submitted_by, request_id, request_json, plan)

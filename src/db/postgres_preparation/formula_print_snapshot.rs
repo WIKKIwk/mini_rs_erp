@@ -71,7 +71,7 @@ impl PostgresPreparationStore {
     }
 }
 
-fn validate_print_recipe(snapshot: &Value) -> Result<(), PreparationError> {
+pub(super) fn validate_print_recipe(snapshot: &Value) -> Result<(), PreparationError> {
     let formulas = snapshot["formulas"]
         .as_array()
         .ok_or(PreparationError::Invalid("Shnek formulasi topilmadi"))?;

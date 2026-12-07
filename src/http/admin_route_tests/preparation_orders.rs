@@ -215,6 +215,26 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
             "mouth_width_max_m":2.5,"width_rules":[]}))
         .execute(&fixture.pool).await.unwrap();
     let store = fixture.state.preparation.as_ref().unwrap();
+    sqlx::query(
+        "INSERT INTO mini_preparation_formula_variants(id, owner_ref, product_code, material_id, name)
+         VALUES ('fv-cutting', $1, 'cut-product', 'list-film', 'Asosiy'),
+                ('fv-foreign', $2, 'cut-product', 'list-film', 'Boshqa master')",
+    )
+    .bind(MASTER)
+    .bind(OTHER_MASTER)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO mini_preparation_formulas
+            (variant_id, owner_ref, product_code, material_id, name, lines, share_percent)
+         VALUES ('fv-cutting', $1, 'cut-product', 'list-film', 'A', $2, 100)",
+    )
+    .bind(MASTER)
+    .bind(json!([{"item_code":"PE-1","name":"Polietilen","percent":"100"}]))
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
     let mut workers = Vec::new();
     for (i, owner) in [MASTER, MASTER, OTHER_MASTER].into_iter().enumerate() {
         let worker = store.create_worker(owner, &format!("cut-worker-{i}"), "Cut worker", "Master")
@@ -246,10 +266,24 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     });
     let submit = format!("{CUT}/submit");
     let queue = format!("{CUT}/queue");
+    assert_eq!(call("POST", &submit, &fixture.master, plan.clone()).await.0, StatusCode::BAD_REQUEST);
+    let mut plan = plan;
+    plan["formula_variant_id"] = json!("fv-foreign");
+    assert_eq!(call("POST", &submit, &fixture.master, plan.clone()).await.0, StatusCode::BAD_REQUEST);
+    plan["formula_variant_id"] = json!("fv-cutting");
     let (status, saved) = call("POST", &submit, &fixture.master, plan.clone()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     let first_id = saved["job"]["id"].as_i64().unwrap();
     assert_eq!(saved["job"]["plan"]["orders"][1]["metres"], json!(10000.0));
+    let recipe = &saved["job"]["plan"]["preparation_formula"];
+    assert_eq!(recipe["variant_name"], "Asosiy");
+    assert_eq!(recipe["formulas"][0]["lines"][0]["name"], "Polietilen");
+    sqlx::query("UPDATE mini_preparation_formula_variants SET name='Yangi nom' WHERE id='fv-cutting'")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let (_, queued) = call("GET", &queue, &workers[0].0, Value::Null).await;
+    assert_eq!(&queued["jobs"][0]["plan"]["preparation_formula"], recipe);
     assert_eq!(call("POST", &submit, &fixture.master, plan.clone()).await, (status, saved));
     assert_eq!(call("POST", &submit, &workers[0].0, plan.clone()).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call("GET", &queue, &workers[2].0, Value::Null).await.1["jobs"], json!([]));
