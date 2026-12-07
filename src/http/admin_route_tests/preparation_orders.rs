@@ -266,6 +266,29 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     });
     let submit = format!("{CUT}/submit");
     let queue = format!("{CUT}/queue");
+    let mut legacy = plan.clone();
+    legacy["request_id"] = json!("test-cut-legacy");
+    legacy["variants"] = json!([]);
+    let legacy_id: i64 = sqlx::query_scalar(
+        "INSERT INTO mini_preparation_cutting_jobs(team_id, submitted_by, request_id, request_json, plan)
+         SELECT id, master_ref, $2::jsonb->>'request_id', $2,
+                $2 || '{\"material_name\":\"List film\",\"extra_width_mm\":0}'::jsonb ||
+                jsonb_build_object('orders', (
+                    SELECT jsonb_agg(item || '{\"code\":\"\",\"title\":\"\"}'::jsonb)
+                    FROM jsonb_array_elements($2->'orders') AS item))
+         FROM mini_preparation_teams WHERE master_ref=$1 RETURNING id",
+    )
+    .bind(MASTER)
+    .bind(&legacy)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    let legacy_action = format!("{queue}/{legacy_id}/action");
+    let blocked = call("POST", &legacy_action, &workers[0].0,
+        json!({"request_id":"legacy-start","revision":0,"action":"start"})).await;
+    assert_eq!(blocked.0, StatusCode::CONFLICT);
+    assert_eq!(blocked.1["error"], "Shnek formulasi biriktirilmagan.");
+
     assert_eq!(call("POST", &submit, &fixture.master, plan.clone()).await.0, StatusCode::BAD_REQUEST);
     let mut plan = plan;
     plan["formula_variant_id"] = json!("fv-foreign");
@@ -311,6 +334,14 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let token = &workers[winner].0;
     assert_eq!(call("POST", &action, token, start).await.1["job"]["worker_id"],
         json!(workers[winner].1));
+    legacy["formula_variant_id"] = json!("fv-cutting");
+    let (status, repaired) = call("POST", &submit, &fixture.master, legacy).await;
+    assert_eq!(status, StatusCode::OK, "{repaired}");
+    assert_eq!(repaired["job"]["id"], legacy_id);
+    assert_eq!(repaired["job"]["plan"]["preparation_formula"]["variant_name"], "Yangi nom");
+    let (_, queued) = call("GET", &queue, token, Value::Null).await;
+    assert_eq!(queued["jobs"][0]["id"], first_id);
+    assert_eq!(queued["jobs"][1]["id"], legacy_id);
 
     for (revision, name, status) in [(1, "pause", "paused"), (2, "remainder", "paused"),
         (3, "resume", "in_progress")] {
@@ -332,6 +363,29 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(daily["jobs"][0]["completion"]["rolls"][0]["metres"], json!(9650.0));
     assert_eq!(call("GET", &format!("{CUT}/daily"), &workers[1-winner].0, Value::Null)
         .await.1["jobs"], json!([]));
+    // Simulate work that had already been paused by an older client.
+    sqlx::query("UPDATE mini_preparation_cutting_jobs
+        SET status='paused', worker_id=$2, started_at=now(), plan=plan-'preparation_formula'
+        WHERE id=$1")
+        .bind(legacy_id)
+        .bind(&workers[winner].1)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    for command in [
+        json!({"request_id":"legacy-resume","revision":0,"action":"resume"}),
+        json!({"request_id":"legacy-complete","revision":0,"action":"complete",
+            "remainder_m":0,"rolls":[{"order_id":first,"metres":1000}]}),
+    ] {
+        let (status, response) = call("POST", &legacy_action, token, command).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(response["error"], "Shnek formulasi biriktirilmagan.");
+    }
+    let (status, closed) = call("POST", &legacy_action, token,
+        json!({"request_id":"legacy-close","revision":0,"action":"complete",
+            "remainder_m":0,"note":"Formula biriktirilmagan"})).await;
+    assert_eq!(status, StatusCode::OK, "{closed}");
+    assert_eq!(closed["job"]["completion"]["rolls"], json!([]));
     fixture.close().await;
 }
 

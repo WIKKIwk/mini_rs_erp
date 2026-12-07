@@ -20,6 +20,9 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
     (SELECT e.command FROM mini_preparation_cutting_events e
         WHERE e.job_id=j.id AND e.action='complete') AS completion";
 
+const QUEUE_ORDER: &str = "(j.status = 'pending' AND j.plan->>'preparation_formula' IS NULL),
+    (j.status = 'pending'), j.id";
+
 #[derive(Serialize, sqlx::FromRow)]
 pub(crate) struct CuttingJob {
     pub id: i64,
@@ -74,12 +77,16 @@ impl PostgresPreparationStore {
         request: CuttingPlanRequest,
     ) -> Result<CuttingJob, PreparationError> {
         request.validate()?;
+        let variant = request
+            .formula_variant_id
+            .as_deref()
+            .ok_or(PreparationError::Invalid("Shnek formulasini tanlang"))?;
         let payload = serde_json::to_value(&request).expect("validated cutting submission");
         let mut tx = self.formula_write_transaction(master).await?;
         super::workers::require_worker_settings(&mut tx, master).await?;
         let team = super::workers::lock_master_team(&mut tx, master).await?;
         lock_team_queue(&mut tx, team).await?;
-        if let Some((id, previous)) = sqlx::query_as::<_, (i64, Value)>(
+        let legacy_job = if let Some((id, previous)) = sqlx::query_as::<_, (i64, Value)>(
             "SELECT id, request_json FROM mini_preparation_cutting_jobs
              WHERE team_id=$1 AND submitted_by=$2 AND request_id=$3",
         )
@@ -89,13 +96,24 @@ impl PostgresPreparationStore {
         .fetch_optional(&mut *tx)
         .await?
         {
-            if previous != payload {
+            let job = read_job(&mut tx, team, id).await?;
+            if previous == payload {
+                tx.commit().await?;
+                return Ok(job);
+            }
+            // A master can resubmit the same pending cut with its first formula.
+            let mut legacy_request = request.clone();
+            legacy_request.formula_variant_id = None;
+            if job.status != "pending"
+                || job.plan.preparation_formula.is_some()
+                || previous != serde_json::to_value(&legacy_request).expect("validated legacy cut")
+            {
                 return Err(changed());
             }
-            let job = read_job(&mut tx, team, id).await?;
-            tx.commit().await?;
-            return Ok(job);
-        }
+            Some(id)
+        } else {
+            None
+        };
         let catalog =
             Self::order_list_catalog_tx(&mut tx, master, "", true, Some(&request.material_id))
                 .await?;
@@ -133,18 +151,26 @@ impl PostgresPreparationStore {
         .fetch_one(&mut *tx)
         .await?;
         let mut plan = request.resolve(material_name, &candidates, &settings)?;
-        let variant = request
-            .formula_variant_id
-            .as_deref()
-            .ok_or(PreparationError::Invalid("Shnek formulasini tanlang"))?;
         plan.preparation_formula =
             Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?);
 
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO mini_preparation_cutting_jobs(team_id, submitted_by, request_id, request_json, plan)
-             VALUES ($1, $2, $3, $4, $5) RETURNING id",
-        ).bind(team).bind(master).bind(&request.request_id).bind(payload).bind(Json(plan))
-            .fetch_one(&mut *tx).await?;
+        let id = if let Some(id) = legacy_job {
+            sqlx::query(
+                "UPDATE mini_preparation_cutting_jobs SET request_json=$2, plan=$3 WHERE id=$1",
+            )
+            .bind(id)
+            .bind(payload)
+            .bind(Json(plan))
+            .execute(&mut *tx)
+            .await?;
+            id
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO mini_preparation_cutting_jobs(team_id, submitted_by, request_id, request_json, plan)
+                 VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            ).bind(team).bind(master).bind(&request.request_id).bind(payload).bind(Json(plan))
+                .fetch_one(&mut *tx).await?
+        };
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
         Ok(job)
@@ -158,7 +184,7 @@ impl PostgresPreparationStore {
         let team = worker_team(&mut tx, worker).await?;
         let jobs = sqlx::query_as(&format!(
             "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j
-             WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY j.id"
+             WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER}"
         ))
         .bind(team)
         .fetch_all(&mut *tx)
@@ -218,11 +244,18 @@ impl PostgresPreparationStore {
             return Err(changed());
         }
         let next = command.action.next(&job.status).ok_or_else(changed)?;
+        let produces_rolls = matches!(command.action, CuttingAction::Start | CuttingAction::Resume)
+            || (command.action == CuttingAction::Complete && !command.rolls.is_empty());
+        if job.plan.preparation_formula.is_none() && produces_rolls {
+            return Err(PreparationError::Conflict(
+                "Shnek formulasi biriktirilmagan.",
+            ));
+        }
         if command.action == CuttingAction::Start {
-            let head: Option<i64> = sqlx::query_scalar(
-                "SELECT id FROM mini_preparation_cutting_jobs
-                 WHERE team_id=$1 AND status <> 'completed' ORDER BY id LIMIT 1",
-            )
+            let head: Option<i64> = sqlx::query_scalar(&format!(
+                "SELECT j.id FROM mini_preparation_cutting_jobs j
+                 WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER} LIMIT 1"
+            ))
             .bind(team)
             .fetch_optional(&mut *tx)
             .await?;
