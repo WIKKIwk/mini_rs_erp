@@ -30,7 +30,7 @@ pub(super) async fn enforce_scope(
                 request.uri().path(),
                 "/v1/mobile/me" | "/v1/mobile/profile" | "/v1/mobile/profile/avatar"
                     | "/v1/mobile/profile/avatar/view" | "/v1/mobile/auth/logout"
-            ),
+            ) || allows_preparation_cutting(request.method(), request.uri().path()),
             PrincipalRole::RezkaMaster => {
                 super::rezka_master::allows(request.method(), request.uri().path())
                     && state
@@ -49,6 +49,17 @@ pub(super) async fn enforce_scope(
         }
     }
     next.run(request).await
+}
+
+fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
+    if method == Method::GET {
+        return matches!(path,
+            "/v1/mobile/preparation/cutting/queue" | "/v1/mobile/preparation/cutting/daily");
+    }
+    method == Method::POST && path
+        .strip_prefix("/v1/mobile/preparation/cutting/queue/")
+        .and_then(|value| value.strip_suffix("/action"))
+        .is_some_and(|id| id.parse::<i64>().is_ok_and(|id| id > 0))
 }
 
 fn under(path: &str, root: &str) -> bool {

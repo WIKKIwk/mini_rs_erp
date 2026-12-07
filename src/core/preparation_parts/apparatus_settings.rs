@@ -1,5 +1,20 @@
 use super::PreparationError;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub(super) fn apparatus_widths_mm(settings: &Value) -> Option<(f64, f64)> {
+    let min = settings["mouth_width_min_m"].as_f64()?;
+    let max = settings["mouth_width_max_m"].as_f64()?;
+    if min <= 0.0 || max < min {
+        return None;
+    }
+    // Match the mobile planner's interpretation of legacy millimetre inputs.
+    Some(if min >= 1000.0 {
+        (min, max)
+    } else {
+        (min * 1000.0, max * 1000.0)
+    })
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

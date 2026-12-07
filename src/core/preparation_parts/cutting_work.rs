@@ -1,0 +1,326 @@
+use super::PreparationError;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+const EPS: f64 = 1e-7;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingPlanRequest {
+    pub request_id: String,
+    pub material_id: String,
+    pub micron: u32,
+    pub width_mm: f64,
+    pub parent_metres: f64,
+    pub orders: Vec<CuttingOrderInput>,
+    #[serde(default)]
+    pub variants: Vec<CuttingVariantInput>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingOrderInput {
+    pub order_id: String,
+    pub lanes: u32,
+    pub width_mm: f64,
+    pub metres: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingVariantInput {
+    pub order_id: Option<String>,
+    pub lanes: u32,
+    pub width_mm: f64,
+    pub metres_per_lane: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct CuttingPlan {
+    pub material_id: String,
+    pub material_name: String,
+    pub micron: u32,
+    pub width_mm: f64,
+    pub parent_metres: f64,
+    pub extra_width_mm: f64,
+    pub orders: Vec<CuttingPlanOrder>,
+    pub variants: Vec<CuttingVariantInput>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct CuttingPlanOrder {
+    pub order_id: String,
+    pub code: String,
+    pub title: String,
+    #[serde(flatten)]
+    pub dimensions: CuttingPlanDimensions,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct CuttingPlanDimensions {
+    pub lanes: u32,
+    pub width_mm: f64,
+    pub metres: f64,
+}
+
+pub(crate) struct CuttingCandidate {
+    pub code: String,
+    pub title: String,
+    pub width_mm: f64,
+    pub metres: f64,
+}
+
+fn positive(value: f64) -> bool {
+    value.is_finite() && value > 0.0
+}
+
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= EPS
+}
+
+pub(crate) fn valid_request_id(input: &str) -> bool {
+    (8..=128).contains(&input.len())
+        && input
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+impl CuttingPlanRequest {
+    pub(crate) fn validate(&self) -> Result<(), PreparationError> {
+        if !valid_request_id(&self.request_id)
+            || self.material_id.is_empty()
+            || self.material_id.len() > 256
+            || self.micron == 0
+            || !positive(self.width_mm)
+            || !positive(self.parent_metres)
+            || self.orders.is_empty()
+            || self.orders.len() > 200
+            || self.variants.len() > 200
+        {
+            return Err(PreparationError::Invalid("Bichim ma’lumotlari noto‘g‘ri"));
+        }
+        let mut order_ids = BTreeSet::new();
+        if self.orders.iter().any(|order| {
+            !order.order_id.starts_with("zakaz-")
+                || order.order_id.len() > 256
+                || !order_ids.insert(&order.order_id)
+                || order.lanes == 0
+                || !positive(order.metres)
+                || !positive(order.width_mm)
+        }) || self.variants.iter().any(|variant| {
+            variant.lanes == 0 || !positive(variant.width_mm) || !positive(variant.metres_per_lane)
+        }) {
+            return Err(PreparationError::Invalid("Bichim kadrlari noto‘g‘ri"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        material_name: String,
+        candidates: &BTreeMap<String, CuttingCandidate>,
+        settings: &Value,
+    ) -> Result<CuttingPlan, PreparationError> {
+        let changed = || PreparationError::Conflict("Bichim o‘zgargan. Qayta hisoblang.");
+        let (min, max, extra, budget) = limits(settings, self.micron)?;
+        let mut width = extra;
+        let mut variant_total = 0.0;
+        let mut conversions = BTreeMap::new();
+        for variant in &self.variants {
+            variant_total += variant.metres_per_lane * f64::from(variant.lanes);
+            if let Some(id) = &variant.order_id {
+                let order = self
+                    .orders
+                    .iter()
+                    .find(|order| &order.order_id == id)
+                    .ok_or_else(changed)?;
+                if !same(variant.width_mm, order.width_mm)
+                    || variant.lanes != order.lanes
+                    || variant.metres_per_lane >= self.parent_metres
+                    || conversions.insert(id, variant.metres_per_lane).is_some()
+                {
+                    return Err(changed());
+                }
+            } else {
+                if !same(variant.metres_per_lane, self.parent_metres)
+                    || !candidates
+                        .values()
+                        .any(|order| same(order.width_mm, variant.width_mm))
+                {
+                    return Err(changed());
+                }
+                width += variant.width_mm * f64::from(variant.lanes);
+            }
+        }
+        if variant_total > budget + EPS {
+            return Err(changed());
+        }
+
+        let mut orders = Vec::with_capacity(self.orders.len());
+        for input in &self.orders {
+            let candidate = candidates.get(&input.order_id).ok_or_else(changed)?;
+            let variant = conversions
+                .get(&input.order_id)
+                .copied()
+                .unwrap_or_default();
+            let expected = (self.parent_metres - variant) * f64::from(input.lanes);
+            if !same(input.width_mm, candidate.width_mm)
+                || expected > candidate.metres + EPS
+                || !same(expected, input.metres)
+            {
+                return Err(changed());
+            }
+            width += candidate.width_mm * f64::from(input.lanes);
+            orders.push(CuttingPlanOrder {
+                order_id: input.order_id.clone(),
+                code: candidate.code.clone(),
+                title: candidate.title.clone(),
+                dimensions: CuttingPlanDimensions {
+                    lanes: input.lanes,
+                    width_mm: candidate.width_mm,
+                    metres: input.metres,
+                },
+            });
+        }
+        if width < min - EPS || width > max + EPS || !same(width, self.width_mm) {
+            return Err(changed());
+        }
+        Ok(CuttingPlan {
+            material_id: self.material_id.clone(),
+            material_name,
+            micron: self.micron,
+            width_mm: self.width_mm,
+            parent_metres: self.parent_metres,
+            extra_width_mm: extra,
+            orders,
+            variants: self.variants.clone(),
+        })
+    }
+}
+
+fn limits(settings: &Value, micron: u32) -> Result<(f64, f64, f64, f64), PreparationError> {
+    use super::apparatus_settings::apparatus_widths_mm;
+    let (min, max) = apparatus_widths_mm(settings)
+        .ok_or(PreparationError::Conflict("Apparat enini sozlang."))?;
+    let micron = f64::from(micron);
+    let extra = settings["width_rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|rule| {
+            let low = rule["from_micron"].as_f64()?;
+            let high = rule["to_micron"].as_f64()?;
+            (low <= micron && micron <= high)
+                .then(|| rule["extra_mm"].as_f64())
+                .flatten()
+        })
+        .unwrap_or_default();
+    Ok((
+        min,
+        max,
+        extra,
+        settings["variant_limit_m"].as_f64().unwrap_or_default(),
+    ))
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CuttingAction {
+    Start,
+    Pause,
+    Resume,
+    Remainder,
+    Complete,
+}
+
+impl CuttingAction {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Remainder => "remainder",
+            Self::Complete => "complete",
+        }
+    }
+
+    pub(crate) fn next(self, status: &str) -> Option<&'static str> {
+        match (self, status) {
+            (Self::Start, "pending") | (Self::Resume, "paused") => Some("in_progress"),
+            (Self::Pause, "in_progress") => Some("paused"),
+            (Self::Remainder, "in_progress") => Some("in_progress"),
+            (Self::Remainder, "paused") => Some("paused"),
+            (Self::Complete, "in_progress" | "paused") => Some("completed"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingCommand {
+    pub request_id: String,
+    pub revision: i64,
+    pub action: CuttingAction,
+    pub remainder_m: Option<f64>,
+    #[serde(default)]
+    pub rolls: Vec<CuttingActualRoll>,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingActualRoll {
+    pub order_id: Option<String>,
+    pub variant_index: Option<usize>,
+    pub metres: f64,
+}
+
+impl CuttingCommand {
+    pub(crate) fn validate(&self, plan: &CuttingPlan) -> Result<(), PreparationError> {
+        let invalid = PreparationError::Invalid("Bichim hisoboti noto‘g‘ri");
+        if !valid_request_id(&self.request_id)
+            || self.revision < 0
+            || self.note.chars().count() > 1000
+            || self.rolls.len() > 500
+        {
+            return Err(invalid);
+        }
+        match self.action {
+            CuttingAction::Remainder | CuttingAction::Complete => {
+                let remainder = self.remainder_m.ok_or(PreparationError::Invalid(
+                    "Astatkani kiriting. Qolmagan bo‘lsa 0 yozing.",
+                ))?;
+                if !remainder.is_finite()
+                    || remainder < 0.0
+                    || (self.action == CuttingAction::Remainder
+                        && (remainder == 0.0 || !self.rolls.is_empty()))
+                    || (self.action == CuttingAction::Complete
+                        && self.rolls.is_empty()
+                        && self.note.trim().is_empty())
+                {
+                    return Err(invalid);
+                }
+                if self.rolls.iter().any(|roll| {
+                    !positive(roll.metres)
+                        || !match (&roll.order_id, roll.variant_index) {
+                            (Some(id), None) => {
+                                plan.orders.iter().any(|order| &order.order_id == id)
+                            }
+                            (None, Some(index)) => index < plan.variants.len(),
+                            _ => false,
+                        }
+                }) {
+                    return Err(invalid);
+                }
+            }
+            _ if self.remainder_m.is_some() || !self.rolls.is_empty() || !self.note.is_empty() => {
+                return Err(invalid);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

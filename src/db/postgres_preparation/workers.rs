@@ -253,6 +253,19 @@ impl PostgresPreparationStore {
                 "Ishchining jamoasi o‘zgargan. Ro‘yxatni yangilang",
             ));
         }
+        if current.as_ref().is_some_and(|row| row.0 != team)
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM mini_preparation_cutting_jobs
+                 WHERE worker_id=$1 AND status IN ('in_progress', 'paused'))",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(PreparationError::Conflict(
+                "Avval ishchining boshlangan bichimini tugating.",
+            ));
+        }
         if current.is_some() {
             sqlx::query(
                 "UPDATE mini_preparation_team_memberships

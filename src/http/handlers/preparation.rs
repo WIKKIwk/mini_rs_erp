@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 type ApiError = (StatusCode, Json<Value>);
 
 mod apparatus_settings;
+mod cutting_work;
+pub(crate) use cutting_work::{apply_cutting_action, cutting_daily, cutting_queue, submit_cutting_job};
 pub(crate) use apparatus_settings::{
     admin_assign_team_worker, admin_preparation_teams, admin_replace_team_master, apparatus_settings,
     create_worker, save_apparatus_settings, save_worker_requirement,

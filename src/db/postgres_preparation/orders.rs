@@ -77,6 +77,18 @@ impl PostgresPreparationStore {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
+        let catalog = Self::order_list_catalog_tx(&mut tx, owner, apparatus, all_apparatus, material_id).await?;
+        tx.commit().await?;
+        Ok(catalog)
+    }
+
+    pub(super) async fn order_list_catalog_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+        apparatus: &str,
+        all_apparatus: bool,
+        material_id: Option<&str>,
+    ) -> Result<PreparationOrderCatalog, PreparationError> {
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id',material_id,'material_name',material_name)
              FROM mini_preparation_material_responsibilities
@@ -84,10 +96,9 @@ impl PostgresPreparationStore {
              ORDER BY lower(material_id),lower(material_name)",
         )
         .bind(owner)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
         if responsibilities.is_empty() {
-            tx.commit().await?;
             return Ok(PreparationOrderCatalog {
                 responsibilities: json!({"materials":[]}),
                 sequence: Vec::new(),
@@ -98,7 +109,7 @@ impl PostgresPreparationStore {
             "SELECT order_ids FROM mini_queue_sequences WHERE canonical_apparatus_id=$1",
         )
         .bind(apparatus)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
         // The indexed node projection is only a candidate filter. Shared Rust
         // topology and alternative selection still decide actual membership.
@@ -164,7 +175,7 @@ impl PostgresPreparationStore {
                AND ($3 OR m.id IN (SELECT map_id FROM mini_production_map_nodes
                    WHERE canonical_apparatus_id=$2 OR canonical_alternative_apparatus_id=$2))
              ORDER BY CASE WHEN $3 THEN m.created_at ELSE m.updated_at END DESC,m.id ASC",
-        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).fetch_all(&mut *tx).await?;
+        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).fetch_all(&mut **tx).await?;
         let mut candidates = Vec::with_capacity(rows.len());
         for row in rows {
             let payload: Value = row.try_get("summary")?;
@@ -183,7 +194,7 @@ impl PostgresPreparationStore {
             .filter(|candidate| candidate.allowed)
             .map(|candidate| candidate.map.clone())
             .collect::<Vec<_>>();
-        super::order_customers::fill_customers(&mut tx, &mut maps).await?;
+        super::order_customers::fill_customers(tx, &mut maps).await?;
         for (candidate, map) in candidates
             .iter_mut()
             .filter(|candidate| candidate.allowed)
@@ -206,7 +217,7 @@ impl PostgresPreparationStore {
                 include_str!("order_microns.sql"),
             )
             .bind(&ids)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?
             .into_iter()
             .collect::<BTreeMap<_, _>>();
@@ -216,7 +227,6 @@ impl PostgresPreparationStore {
                 }
             }
         }
-        tx.commit().await?;
         Ok(PreparationOrderCatalog {
             responsibilities: json!({"materials":responsibilities}),
             sequence: sequence

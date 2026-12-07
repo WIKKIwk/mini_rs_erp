@@ -198,6 +198,109 @@ fn ids(page: &Value) -> Vec<&str> {
         .collect()
 }
 
+#[tokio::test]
+async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls() {
+    let _serial = DATABASE_GATE.lock().await;
+    let fixture = Fixture::create().await;
+    let first = fixture.seed_order("8970", "list-film", false).await;
+    let second = fixture.seed_order("8971", "list-film", false).await;
+    sqlx::query("UPDATE mini_order_products SET layers_json=$1 WHERE order_id=ANY($2)")
+        .bind(json!([{"material_id":"list-film","micron":"30"}]))
+        .bind(vec![first.clone(), second.clone()])
+        .execute(&fixture.pool).await.unwrap();
+    sqlx::query("INSERT INTO mini_preparation_apparatus_settings(owner_ref, settings_json)
+        VALUES ($1, $3), ($2, $3)")
+        .bind(MASTER).bind(OTHER_MASTER)
+        .bind(json!({"worker_required":true, "mouth_width_min_m":2.1,
+            "mouth_width_max_m":2.5,"width_rules":[]}))
+        .execute(&fixture.pool).await.unwrap();
+    let store = fixture.state.preparation.as_ref().unwrap();
+    let mut workers = Vec::new();
+    for (i, owner) in [MASTER, MASTER, OTHER_MASTER].into_iter().enumerate() {
+        let worker = store.create_worker(owner, &format!("cut-worker-{i}"), "Cut worker", "Master")
+            .await.unwrap();
+        sqlx::query("INSERT INTO mini_preparation_worker_credentials(worker_id, phone, credential_hash)
+            VALUES ($1,$2,'fixture-hash')")
+            .bind(&worker.id).bind(format!("+99890123000{i}"))
+            .execute(&fixture.pool).await.unwrap();
+        workers.push((session_for(&fixture.state, PrincipalRole::TayyorlovIshchisi, &worker.id).await,
+            worker.id));
+    }
+
+    const CUT: &str = "/v1/mobile/preparation/cutting";
+    let call = |method: &str, path: &str, token: &str, body: Value| {
+        let app = build_router(fixture.state.clone());
+        let request = request_with_body(method, path, token, &body.to_string());
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            (response.status(), json_body(response).await)
+        }
+    };
+    let plan = json!({
+        "request_id":"test-cut-first", "material_id":"list-film", "micron":30,
+        "width_mm":2100.0, "parent_metres":10000.0,
+        "orders":[
+            {"order_id":first, "lanes":2, "width_mm":700.0, "metres":20000.0},
+            {"order_id":second, "lanes":1, "width_mm":700.0, "metres":10000.0}
+        ]
+    });
+    let submit = format!("{CUT}/submit");
+    let queue = format!("{CUT}/queue");
+    let (status, saved) = call("POST", &submit, &fixture.master, plan.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let first_id = saved["job"]["id"].as_i64().unwrap();
+    assert_eq!(saved["job"]["plan"]["orders"][1]["metres"], json!(10000.0));
+    assert_eq!(call("POST", &submit, &fixture.master, plan.clone()).await, (status, saved));
+    assert_eq!(call("POST", &submit, &workers[0].0, plan.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call("GET", &queue, &workers[2].0, Value::Null).await.1["jobs"], json!([]));
+
+    let mut next = plan;
+    next["request_id"] = json!("test-cut-second");
+    next["parent_metres"] = json!(9000.0);
+    next["orders"][0]["metres"] = json!(18000.0);
+    next["orders"][1]["metres"] = json!(9000.0);
+    let (status, second_job) = call("POST", &submit, &fixture.master, next).await;
+    assert_eq!(status, StatusCode::OK, "{second_job}");
+    let second_id = second_job["job"]["id"].as_i64().unwrap();
+    let action = format!("{queue}/{first_id}/action");
+    let start = json!({"request_id":"test-start-1","revision":0,"action":"start"});
+    let next_action = format!("{queue}/{second_id}/action");
+    assert_eq!(call("POST", &next_action, &workers[0].0, start.clone()).await.0, StatusCode::CONFLICT);
+    assert_eq!(call("POST", &action, &workers[2].0, start.clone()).await.0, StatusCode::FORBIDDEN);
+    let (a, b) = tokio::join!(
+        call("POST", &action, &workers[0].0, start.clone()),
+        call("POST", &action, &workers[1].0, start.clone()),
+    );
+    assert!(matches!((a.0, b.0), (StatusCode::OK, StatusCode::FORBIDDEN)
+        | (StatusCode::FORBIDDEN, StatusCode::OK)), "{a:?} {b:?}");
+    let winner = usize::from(b.0 == StatusCode::OK);
+    let token = &workers[winner].0;
+    assert_eq!(call("POST", &action, token, start).await.1["job"]["worker_id"],
+        json!(workers[winner].1));
+
+    for (revision, name, status) in [(1, "pause", "paused"), (2, "remainder", "paused"),
+        (3, "resume", "in_progress")] {
+        let mut command = json!({"request_id":format!("test-{name}-1"),"revision":revision,"action":name});
+        if name == "remainder" { command["remainder_m"] = json!(125.0); }
+        let (code, job) = call("POST", &action, token, command).await;
+        assert_eq!(code, StatusCode::OK, "{job}");
+        assert_eq!(job["job"]["status"], status);
+    }
+    let mut complete = json!({"request_id":"test-complete-1","revision":4,"action":"complete",
+        "rolls":[{"order_id":first,"metres":9650.0}]});
+    assert_eq!(call("POST", &action, token, complete.clone()).await.0, StatusCode::BAD_REQUEST);
+    complete["remainder_m"] = json!(0.0);
+    let (status, finished) = call("POST", &action, token, complete).await;
+    assert_eq!(status, StatusCode::OK, "{finished}");
+    assert_eq!(finished["job"]["reported_remainder_m"], json!(125.0));
+    let (status, daily) = call("GET", &format!("{CUT}/daily"), token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{daily}");
+    assert_eq!(daily["jobs"][0]["completion"]["rolls"][0]["metres"], json!(9650.0));
+    assert_eq!(call("GET", &format!("{CUT}/daily"), &workers[1-winner].0, Value::Null)
+        .await.1["jobs"], json!([]));
+    fixture.close().await;
+}
+
 fn assert_compact(page: &Value) {
     for excluded in [
         "maps",
