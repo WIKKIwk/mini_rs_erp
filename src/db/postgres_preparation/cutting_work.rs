@@ -5,8 +5,9 @@ use crate::core::preparation::{
         CuttingAction, CuttingCandidate, CuttingCommand, CuttingPlan, CuttingPlanRequest,
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction, types::Json};
 use std::collections::BTreeMap;
 
@@ -21,7 +22,7 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
         WHERE e.job_id=j.id AND e.action='complete') AS completion";
 
 const QUEUE_ORDER: &str = "(j.status = 'pending' AND j.plan->>'preparation_formula' IS NULL),
-    (j.status = 'pending'), j.id";
+    (j.status = 'pending'), j.queue_position NULLS LAST, j.id";
 
 #[derive(Serialize, sqlx::FromRow)]
 pub(crate) struct CuttingJob {
@@ -35,6 +36,49 @@ pub(crate) struct CuttingJob {
     completed_at: Option<i64>,
     reported_remainder_m: f64,
     completion: Option<Json<CuttingCommand>>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CuttingWorkMap {
+    jobs: Vec<CuttingJob>,
+    sequence_version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingSequenceMove {
+    pub sequence_version: String,
+    pub job_id: i64,
+    pub before_id: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CompletedCuttingPage {
+    jobs: Vec<CuttingJob>,
+    next_before_id: Option<i64>,
+}
+
+fn sequence_version(team: i64, ids: &[i64]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(team.to_be_bytes());
+    for id in ids {
+        hash.update(id.to_be_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
+impl CuttingWorkMap {
+    fn new(team: i64, jobs: Vec<CuttingJob>) -> Self {
+        let sequence_version = sequence_version(team, &Self::movable_ids(&jobs));
+        Self { jobs, sequence_version }
+    }
+
+    fn movable_ids(jobs: &[CuttingJob]) -> Vec<i64> {
+        jobs.iter()
+            .filter(|job| job.status == "pending" && job.plan.preparation_formula.is_some())
+            .map(|job| job.id)
+            .collect()
+    }
 }
 
 async fn cutting_formula_snapshot(
@@ -184,15 +228,102 @@ impl PostgresPreparationStore {
     ) -> Result<Vec<CuttingJob>, PreparationError> {
         let mut tx = self.pool.begin().await?;
         let team = worker_team(&mut tx, worker).await?;
-        let jobs = sqlx::query_as(&format!(
+        let jobs = read_queue(&mut tx, team).await?;
+        tx.commit().await?;
+        Ok(jobs)
+    }
+
+    pub(crate) async fn cutting_work_map(
+        &self,
+        master: &str,
+    ) -> Result<CuttingWorkMap, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        let jobs = read_queue(&mut tx, team).await?;
+        tx.commit().await?;
+        Ok(CuttingWorkMap::new(team, jobs))
+    }
+
+    pub(crate) async fn move_cutting_sequence(
+        &self,
+        master: &str,
+        command: CuttingSequenceMove,
+    ) -> Result<CuttingWorkMap, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        lock_team_queue(&mut tx, team).await?;
+        let jobs = read_queue(&mut tx, team).await?;
+        let mut ids = CuttingWorkMap::movable_ids(&jobs);
+        if sequence_version(team, &ids) != command.sequence_version {
+            return Err(PreparationError::Conflict("Bichim navbati o‘zgardi. Qayta urinib ko‘ring."));
+        }
+        let from = ids.iter().position(|id| *id == command.job_id)
+            .ok_or(PreparationError::Invalid("Bu bichimning o‘rnini o‘zgartirib bo‘lmaydi."))?;
+        if command.before_id == Some(command.job_id) {
+            return Err(PreparationError::Invalid("Bichim o‘zidan oldinga ko‘chmaydi."));
+        }
+        ids.remove(from);
+        let to = match command.before_id {
+            Some(before) => ids.iter().position(|id| *id == before)
+                .ok_or(PreparationError::Invalid("Navbatdagi bichim topilmadi."))?,
+            None => ids.len(),
+        };
+        ids.insert(to, command.job_id);
+        if from == to {
+            tx.commit().await?;
+            return Ok(CuttingWorkMap::new(team, jobs));
+        }
+        sqlx::query(
+            "UPDATE mini_preparation_cutting_jobs j SET queue_position = ordered.position
+             FROM unnest($2::bigint[]) WITH ORDINALITY AS ordered(id, position)
+             WHERE j.team_id = $1 AND j.id = ordered.id",
+        )
+        .bind(team)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        let jobs = read_queue(&mut tx, team).await?;
+        tx.commit().await?;
+        Ok(CuttingWorkMap::new(team, jobs))
+    }
+
+    pub(crate) async fn completed_cutting_work(
+        &self,
+        master: &str,
+        before_id: Option<i64>,
+        search: &str,
+    ) -> Result<CompletedCuttingPage, PreparationError> {
+        const PAGE_SIZE: usize = 30;
+        let mut tx = self.pool.begin().await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        let mut jobs: Vec<CuttingJob> = sqlx::query_as(&format!(
             "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j
-             WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER}"
+             WHERE j.team_id = $1 AND j.status = 'completed'
+               AND ($2::bigint IS NULL OR (j.completed_at, j.id) < (
+                   SELECT completed_at, id FROM mini_preparation_cutting_jobs
+                   WHERE team_id = $1 AND id = $2 AND status = 'completed'
+               ))
+               AND ($3 = '' OR strpos(lower(concat_ws(' ', j.id, j.plan->>'material_name',
+                   j.plan->>'micron', j.plan->>'width_mm', j.plan->>'parent_metres',
+                   j.plan->'preparation_formula'->>'variant_name')), lower($3)) > 0
+                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(j.plan->'orders') AS orders(item)
+                       WHERE strpos(lower(concat_ws(' ', item->>'code', item->>'title')), lower($3)) > 0))
+             ORDER BY j.completed_at DESC, j.id DESC LIMIT $4",
         ))
         .bind(team)
+        .bind(before_id)
+        .bind(search)
+        .bind((PAGE_SIZE + 1) as i64)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(jobs)
+        let next_before_id = if jobs.len() > PAGE_SIZE {
+            jobs.truncate(PAGE_SIZE);
+            jobs.last().map(|job| job.id)
+        } else {
+            None
+        };
+        Ok(CompletedCuttingPage { jobs, next_before_id })
     }
 
     pub(crate) async fn cutting_daily(
@@ -320,6 +451,20 @@ async fn lock_team_queue(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+async fn read_queue(
+    tx: &mut Transaction<'_, Postgres>,
+    team: i64,
+) -> Result<Vec<CuttingJob>, PreparationError> {
+    let jobs = sqlx::query_as(&format!(
+        "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j
+         WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER}"
+    ))
+    .bind(team)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(jobs)
 }
 
 async fn read_job(

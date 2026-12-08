@@ -455,6 +455,39 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(queued["jobs"][0]["id"], first_id);
     assert_eq!(queued["jobs"][1]["id"], legacy_id);
 
+    let work_map = format!("{CUT}/work-map");
+    let sequence = format!("{work_map}/sequence");
+    let (status, master_view) = call("GET", &work_map, &fixture.master, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{master_view}");
+    assert_eq!(master_view["jobs"], queued["jobs"]);
+    assert_eq!(call("GET", &work_map, token, Value::Null).await.0, StatusCode::FORBIDDEN);
+    let (status, other_view) = call("GET", &work_map, &fixture.other, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{other_view}");
+    assert_eq!(other_view["jobs"], json!([]));
+    let command = json!({
+        "sequence_version": master_view["sequence_version"], "job_id": second_id,
+        "before_id": legacy_id,
+    });
+    let foreign_command = json!({
+        "sequence_version": other_view["sequence_version"], "job_id": second_id,
+        "before_id": legacy_id,
+    });
+    assert_eq!(call("POST", &sequence, &fixture.other, foreign_command).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("POST", &sequence, token, command.clone()).await.0, StatusCode::FORBIDDEN);
+    let active_command = json!({
+        "sequence_version": master_view["sequence_version"], "job_id": first_id,
+        "before_id": legacy_id,
+    });
+    assert_eq!(call("POST", &sequence, &fixture.master, active_command).await.0, StatusCode::BAD_REQUEST);
+    let (status, moved) = call("POST", &sequence, &fixture.master, command.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["jobs"][0]["id"], first_id);
+    assert_eq!(moved["jobs"][1]["id"], second_id);
+    assert_eq!(moved["jobs"][2]["id"], legacy_id);
+    assert_eq!(call("POST", &sequence, &fixture.master, command).await.0, StatusCode::CONFLICT);
+    let (_, worker_view) = call("GET", &queue, token, Value::Null).await;
+    assert_eq!(worker_view["jobs"], moved["jobs"]);
+
     for (revision, name, status) in [(1, "pause", "paused"), (2, "remainder", "paused"),
         (3, "resume", "in_progress")] {
         let mut command = json!({"request_id":format!("test-{name}-1"),"revision":revision,"action":name});
@@ -475,6 +508,14 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(daily["jobs"][0]["completion"]["rolls"][0]["metres"], json!(9650.0));
     assert_eq!(call("GET", &format!("{CUT}/daily"), &workers[1-winner].0, Value::Null)
         .await.1["jobs"], json!([]));
+    let (_, next) = call("GET", &queue, token, Value::Null).await;
+    assert_eq!(next["jobs"][0]["id"], second_id);
+    let completed = format!("{work_map}/completed?q=List%20film");
+    let (status, history) = call("GET", &completed, &fixture.master, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["jobs"][0]["id"], first_id);
+    assert_eq!(history["jobs"][0]["completion"]["rolls"][0]["metres"], json!(9650.0));
+    assert_eq!(call("GET", &completed, &fixture.other, Value::Null).await.1["jobs"], json!([]));
     // Simulate work that had already been paused by an older client.
     sqlx::query("UPDATE mini_preparation_cutting_jobs
         SET status='paused', worker_id=$2, started_at=now(), plan=plan-'preparation_formula'

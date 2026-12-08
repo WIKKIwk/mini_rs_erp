@@ -9,6 +9,9 @@ use crate::{
         },
     },
 };
+use crate::db::postgres_preparation::cutting_work::{
+    CompletedCuttingPage, CuttingSequenceMove, CuttingWorkMap,
+};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -37,12 +40,8 @@ async fn cutting_worker(state: &AppState, headers: &HeaderMap) -> Result<Princip
     Ok(principal)
 }
 
-pub(crate) async fn submit_cutting_job(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(plan): Json<CuttingPlanRequest>,
-) -> Result<Json<Value>, ApiError> {
-    let master = authorize(&state, &headers).await?;
+async fn cutting_master(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    let master = authorize(state, headers).await?;
     if !state
         .admin
         .principal_is_active(&master)
@@ -51,11 +50,57 @@ pub(crate) async fn submit_cutting_job(
     {
         return Err(error(PreparationError::Forbidden));
     }
+    Ok(master)
+}
+
+pub(crate) async fn submit_cutting_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(plan): Json<CuttingPlanRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
     let job = store(&state)?
         .submit_cutting_job(&master.ref_, plan)
         .await
         .map_err(error)?;
     Ok(Json(json!({"job": job})))
+}
+
+pub(crate) async fn cutting_work_map(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<CuttingWorkMap>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    store(&state)?.cutting_work_map(&master.ref_).await.map(Json).map_err(error)
+}
+
+pub(crate) async fn move_cutting_sequence(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(command): Json<CuttingSequenceMove>,
+) -> Result<Json<CuttingWorkMap>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    store(&state)?.move_cutting_sequence(&master.ref_, command).await.map(Json).map_err(error)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CompletedCuttingQuery {
+    before_id: Option<i64>,
+    #[serde(default)]
+    q: String,
+}
+
+pub(crate) async fn completed_cutting_work(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<CompletedCuttingQuery>,
+) -> Result<Json<CompletedCuttingPage>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    store(&state)?
+        .completed_cutting_work(&master.ref_, query.before_id, query.q.trim())
+        .await
+        .map(Json)
+        .map_err(error)
 }
 
 pub(crate) async fn cutting_queue(
