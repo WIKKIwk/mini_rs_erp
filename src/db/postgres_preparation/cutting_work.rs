@@ -52,6 +52,13 @@ pub(crate) struct CuttingSequenceMove {
     pub before_id: Option<i64>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingPlanEdit {
+    pub revision: i64,
+    pub plan: CuttingPlanRequest,
+}
+
 #[derive(Serialize)]
 pub(crate) struct CompletedCuttingPage {
     jobs: Vec<CuttingJob>,
@@ -116,6 +123,58 @@ async fn cutting_formula_snapshot(
     Ok(snapshot)
 }
 
+async fn resolve_cutting_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+    request: &CuttingPlanRequest,
+) -> Result<CuttingPlan, PreparationError> {
+    let catalog =
+        PostgresPreparationStore::order_list_catalog_tx(tx, master, "", true, Some(&request.material_id))
+            .await?;
+    let material_name: String = sqlx::query_scalar(
+        "SELECT material_name FROM mini_preparation_material_responsibilities
+         WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1 AND material_id=$2 FOR SHARE",
+    ).bind(master).bind(&request.material_id).fetch_optional(&mut **tx).await?
+        .ok_or(PreparationError::Forbidden)?;
+    let candidates = catalog
+        .candidates
+        .into_iter()
+        .filter(|candidate| candidate.allowed && candidate.microns.contains(&request.micron))
+        .filter_map(|candidate| {
+            let map = candidate.map;
+            let code = if map.order_number.is_empty() {
+                map.code
+            } else {
+                map.order_number
+            };
+            Some((
+                map.id,
+                CuttingCandidate {
+                    code,
+                    title: map.title,
+                    width_mm: map.width_mm?,
+                    metres: map.base_length?,
+                },
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let settings: Value = sqlx::query_scalar(
+        "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1",
+    )
+    .bind(master)
+    .fetch_one(&mut **tx)
+    .await?;
+    request.resolve(material_name, &candidates, &settings)
+}
+
+fn require_pending_edit(job: &CuttingJob) -> Result<(), PreparationError> {
+    if job.status == "pending" {
+        Ok(())
+    } else {
+        Err(PreparationError::Conflict("Bichim boshlangan. Rejani tahrirlab bo‘lmaydi."))
+    }
+}
+
 impl PostgresPreparationStore {
     pub(crate) async fn submit_cutting_job(
         &self,
@@ -160,49 +219,14 @@ impl PostgresPreparationStore {
         } else {
             None
         };
-        let catalog =
-            Self::order_list_catalog_tx(&mut tx, master, "", true, Some(&request.material_id))
-                .await?;
-        let material_name: String = sqlx::query_scalar(
-            "SELECT material_name FROM mini_preparation_material_responsibilities
-             WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1 AND material_id=$2 FOR SHARE",
-        ).bind(master).bind(&request.material_id).fetch_optional(&mut *tx).await?
-            .ok_or(PreparationError::Forbidden)?;
-        let candidates = catalog
-            .candidates
-            .into_iter()
-            .filter(|candidate| candidate.allowed && candidate.microns.contains(&request.micron))
-            .filter_map(|candidate| {
-                let map = candidate.map;
-                let code = if map.order_number.is_empty() {
-                    map.code
-                } else {
-                    map.order_number
-                };
-                Some((
-                    map.id,
-                    CuttingCandidate {
-                        code,
-                        title: map.title,
-                        width_mm: map.width_mm?,
-                        metres: map.base_length?,
-                    },
-                ))
-            })
-            .collect::<BTreeMap<_, _>>();
-        let settings: Value = sqlx::query_scalar(
-            "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1",
-        )
-        .bind(master)
-        .fetch_one(&mut *tx)
-        .await?;
-        let mut plan = request.resolve(material_name, &candidates, &settings)?;
+        let mut plan = resolve_cutting_plan(&mut tx, master, &request).await?;
         plan.preparation_formula =
             Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?);
 
         let id = if let Some(id) = legacy_job {
             sqlx::query(
-                "UPDATE mini_preparation_cutting_jobs SET request_json=$2, plan=$3 WHERE id=$1",
+                "UPDATE mini_preparation_cutting_jobs SET request_json=$2, plan=$3,
+                 revision=revision+1 WHERE id=$1",
             )
             .bind(id)
             .bind(payload)
@@ -217,6 +241,83 @@ impl PostgresPreparationStore {
             ).bind(team).bind(master).bind(&request.request_id).bind(payload).bind(Json(plan))
                 .fetch_one(&mut *tx).await?
         };
+        let job = read_job(&mut tx, team, id).await?;
+        tx.commit().await?;
+        Ok(job)
+    }
+
+    pub(crate) async fn cutting_edit_source(
+        &self,
+        master: &str,
+        id: i64,
+    ) -> Result<CuttingJob, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        let job = read_job(&mut tx, team, id).await?;
+        require_pending_edit(&job)?;
+        tx.commit().await?;
+        Ok(job)
+    }
+
+    pub(crate) async fn edit_cutting_plan(
+        &self,
+        master: &str,
+        id: i64,
+        edit: CuttingPlanEdit,
+    ) -> Result<CuttingJob, PreparationError> {
+        edit.plan.validate()?;
+        let request = serde_json::to_value(&edit).expect("validated cutting edit");
+        let mut tx = self.formula_write_transaction(master).await?;
+        super::workers::require_worker_settings(&mut tx, master).await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        lock_team_queue(&mut tx, team).await?;
+        let job = read_job(&mut tx, team, id).await?;
+        if let Some((author, previous)) = sqlx::query_as::<_, (String, Value)>(
+            "SELECT master_ref, request_json FROM mini_preparation_cutting_plan_edits
+             WHERE job_id=$1 AND request_id=$2",
+        )
+        .bind(id)
+        .bind(&edit.plan.request_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            if author != master || previous != request {
+                return Err(changed());
+            }
+            tx.commit().await?;
+            return Ok(job);
+        }
+        require_pending_edit(&job)?;
+        if job.revision != edit.revision {
+            return Err(PreparationError::Conflict("Bichim yangilangan. Tahrirlashni qayta oching."));
+        }
+        let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan).await?;
+        plan.preparation_formula = match edit.plan.formula_variant_id.as_deref() {
+            Some(variant) => Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?),
+            None if plan.material_id == job.plan.material_id => job.plan.preparation_formula.clone(),
+            None => None,
+        };
+        if plan.preparation_formula.is_none() {
+            return Err(PreparationError::Invalid("Shnek formulasini tanlang"));
+        }
+        let previous_plan = serde_json::to_value(&job.plan.0).expect("saved cutting plan");
+        let next_plan = serde_json::to_value(&plan).expect("validated cutting plan");
+        if previous_plan == next_plan {
+            tx.commit().await?;
+            return Ok(job);
+        }
+        let revision = job.revision + 1;
+        sqlx::query("UPDATE mini_preparation_cutting_jobs SET plan=$2, revision=$3 WHERE id=$1")
+            .bind(id).bind(&next_plan).bind(revision)
+            .execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO mini_preparation_cutting_plan_edits
+                (job_id, revision, master_ref, request_id, request_json, before_plan, after_plan)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(id).bind(revision).bind(master).bind(&edit.plan.request_id)
+        .bind(request).bind(previous_plan).bind(next_plan)
+        .execute(&mut *tx).await?;
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
         Ok(job)

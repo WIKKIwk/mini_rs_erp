@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use crate::db::postgres_preparation::cutting_work::{
-    CompletedCuttingPage, CuttingSequenceMove, CuttingWorkMap,
+    CompletedCuttingPage, CuttingPlanEdit, CuttingSequenceMove, CuttingWorkMap,
 };
 use axum::{
     Json,
@@ -72,6 +72,27 @@ pub(crate) async fn cutting_work_map(
 ) -> Result<Json<CuttingWorkMap>, ApiError> {
     let master = cutting_master(&state, &headers).await?;
     store(&state)?.cutting_work_map(&master.ref_).await.map(Json).map_err(error)
+}
+
+pub(crate) async fn cutting_edit_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    let job = store(&state)?.cutting_edit_source(&master.ref_, id).await.map_err(error)?;
+    Ok(Json(json!({"job": job})))
+}
+
+pub(crate) async fn edit_cutting_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(edit): Json<CuttingPlanEdit>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    let job = store(&state)?.edit_cutting_plan(&master.ref_, id, edit).await.map_err(error)?;
+    Ok(Json(json!({"job": job})))
 }
 
 pub(crate) async fn move_cutting_sequence(

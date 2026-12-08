@@ -81,6 +81,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/preparation/cutting/work-map", get(crate::http::handlers::preparation::cutting_work_map))
         .route("/v1/mobile/preparation/cutting/work-map/sequence", post(crate::http::handlers::preparation::move_cutting_sequence))
         .route("/v1/mobile/preparation/cutting/work-map/completed", get(crate::http::handlers::preparation::completed_cutting_work))
+        .route("/v1/mobile/preparation/cutting/work-map/{id}/edit", get(crate::http::handlers::preparation::cutting_edit_source).put(crate::http::handlers::preparation::edit_cutting_plan))
         .route("/v1/mobile/preparation/orders/live", get(crate::http::handlers::preparation::order_list_live))
         .route("/v1/mobile/preparation/orders/{order_id}", get(crate::http::handlers::preparation::order_detail))
         .route("/v1/mobile/preparation/formula-orders", get(crate::http::handlers::preparation::formula_orders))

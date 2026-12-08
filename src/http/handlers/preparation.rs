@@ -22,7 +22,7 @@ mod apparatus_settings;
 mod cutting_work;
 pub(crate) use cutting_work::{
     apply_cutting_action, completed_cutting_work, cutting_daily, cutting_queue, cutting_work_map,
-    move_cutting_sequence, submit_cutting_job,
+    cutting_edit_source, edit_cutting_plan, move_cutting_sequence, submit_cutting_job,
 };
 pub(crate) use apparatus_settings::{
     admin_assign_team_worker, admin_preparation_teams, admin_replace_team_master, apparatus_settings,

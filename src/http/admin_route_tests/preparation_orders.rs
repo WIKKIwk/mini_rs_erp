@@ -488,6 +488,42 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let (_, worker_view) = call("GET", &queue, token, Value::Null).await;
     assert_eq!(worker_view["jobs"], moved["jobs"]);
 
+    let edit_route = format!("{work_map}/{second_id}/edit");
+    let (status, source) = call("GET", &edit_route, &fixture.master, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{source}");
+    assert_eq!(source, second_job);
+    assert_eq!(call("GET", &edit_route, &fixture.other, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call("GET", &edit_route, token, Value::Null).await.0, StatusCode::FORBIDDEN);
+    let edit = json!({"revision":0,"plan":{
+        "request_id":"test-cut-edit", "material_id":"list-film", "micron":30,
+        "width_mm":2100.0, "parent_metres":8500.0,
+        "orders":[
+            {"order_id":first, "lanes":2, "width_mm":700.0, "metres":17000.0},
+            {"order_id":second, "lanes":1, "width_mm":700.0, "metres":8500.0}
+        ]
+    }});
+    let mut invalid = edit.clone();
+    invalid["plan"]["width_mm"] = json!(2499.0);
+    assert_eq!(call("PUT", &edit_route, &fixture.master, invalid).await.0, StatusCode::CONFLICT);
+    let active_edit = format!("{work_map}/{first_id}/edit");
+    assert_eq!(call("PUT", &active_edit, &fixture.master, edit.clone()).await.0, StatusCode::CONFLICT);
+    let (status, edited) = call("PUT", &edit_route, &fixture.master, edit.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["job"]["id"], second_id);
+    assert_eq!(edited["job"]["revision"], 1);
+    assert_eq!(edited["job"]["plan"]["parent_metres"], 8500.0);
+    assert_eq!(edited["job"]["plan"]["preparation_formula"], source["job"]["plan"]["preparation_formula"]);
+    assert_eq!(call("PUT", &edit_route, &fixture.master, edit.clone()).await.1, edited);
+    let mut stale = edit;
+    stale["plan"]["request_id"] = json!("test-cut-edit-stale");
+    assert_eq!(call("PUT", &edit_route, &fixture.master, stale).await.0, StatusCode::CONFLICT);
+    let audit: (String, Value, Value) = sqlx::query_as(
+        "SELECT master_ref, before_plan, after_plan FROM mini_preparation_cutting_plan_edits WHERE job_id=$1",
+    ).bind(second_id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(audit, (MASTER.into(), source["job"]["plan"].clone(), edited["job"]["plan"].clone()));
+    let (_, worker_view) = call("GET", &queue, token, Value::Null).await;
+    assert_eq!(worker_view["jobs"][1], edited["job"]);
+
     for (revision, name, status) in [(1, "pause", "paused"), (2, "remainder", "paused"),
         (3, "resume", "in_progress")] {
         let mut command = json!({"request_id":format!("test-{name}-1"),"revision":revision,"action":name});
@@ -526,8 +562,8 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         .await
         .unwrap();
     for command in [
-        json!({"request_id":"legacy-resume","revision":0,"action":"resume"}),
-        json!({"request_id":"legacy-complete","revision":0,"action":"complete",
+        json!({"request_id":"legacy-resume","revision":1,"action":"resume"}),
+        json!({"request_id":"legacy-complete","revision":1,"action":"complete",
             "remainder_m":0,"rolls":[{"order_id":first,"metres":1000}]}),
     ] {
         let (status, response) = call("POST", &legacy_action, token, command).await;
@@ -535,7 +571,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         assert_eq!(response["error"], "Shnek formulasi biriktirilmagan.");
     }
     let (status, closed) = call("POST", &legacy_action, token,
-        json!({"request_id":"legacy-close","revision":0,"action":"complete",
+        json!({"request_id":"legacy-close","revision":1,"action":"complete",
             "remainder_m":0,"note":"Formula biriktirilmagan"})).await;
     assert_eq!(status, StatusCode::OK, "{closed}");
     assert_eq!(closed["job"]["completion"]["rolls"], json!([]));
