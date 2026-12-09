@@ -33,7 +33,16 @@ pub(crate) async fn worker_login_profile(
         .worker_login_profile(&master.ref_, &worker, None)
         .await
         .map_err(error)?;
-    Ok(private_profile(json!({"profile": profile})))
+    let code = profile.access_code(&worker).map_err(error)?;
+    Ok(private_profile(profile_response(profile, code)))
+}
+
+fn profile_response(profile: impl serde::Serialize, code: Option<String>) -> Value {
+    let mut response = json!({"profile": profile});
+    if let Some(code) = code {
+        response["code"] = json!(code);
+    }
+    response
 }
 
 #[derive(Deserialize)]
@@ -52,11 +61,11 @@ pub(crate) async fn change_worker_login(
 ) -> Result<impl IntoResponse, ApiError> {
     let master = authorize(&state, &headers).await?;
     let preparation = store(&state)?;
-    let (change, code) = match input {
+    let change = match input {
         WorkerLoginRequest::Phone { phone } => {
             let phone = normalize_phone(&phone.replace([' ', '-', '(', ')'], ""))
                 .map_err(|_| error(PreparationError::Invalid("Telefon raqami noto‘g‘ri")))?;
-            (WorkerLoginChange::Phone(phone), None)
+            WorkerLoginChange::Phone(phone)
         }
         WorkerLoginRequest::Generate => {
             preparation
@@ -68,9 +77,9 @@ pub(crate) async fn change_worker_login(
             let hash = hash_password(code.clone())
                 .await
                 .map_err(|_| error(PreparationError::StoreFailed))?;
-            (WorkerLoginChange::CodeHash(hash), Some(code))
+            WorkerLoginChange::Code { hash, code }
         }
-        WorkerLoginRequest::Disable => (WorkerLoginChange::Disable, None),
+        WorkerLoginRequest::Disable => WorkerLoginChange::Disable,
     };
     let (profile, changed) = preparation
         .worker_login_profile(&master.ref_, &worker, Some(change))
@@ -83,9 +92,6 @@ pub(crate) async fn change_worker_login(
             .await
             .map_err(|_| error(PreparationError::StoreFailed))?;
     }
-    let mut response = json!({"profile": profile});
-    if let Some(code) = code {
-        response["code"] = json!(code);
-    }
-    Ok(private_profile(response))
+    let code = profile.access_code(&worker).map_err(error)?;
+    Ok(private_profile(profile_response(profile, code)))
 }

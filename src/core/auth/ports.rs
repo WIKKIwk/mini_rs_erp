@@ -89,7 +89,20 @@ pub trait PreparationWorkerLookup: Send + Sync {
     async fn preparation_worker_credentials(
         &self,
         phone: &str,
-    ) -> Result<Option<(WorkerRecord, String)>, AuthPortError>;
+    ) -> Result<Option<PreparationWorkerCredential>, AuthPortError>;
+
+    async fn remember_preparation_worker_code(
+        &self,
+        worker: &str,
+        hash: &str,
+        code: &str,
+    ) -> Result<(), AuthPortError>;
+}
+
+pub struct PreparationWorkerCredential {
+    pub worker: WorkerRecord,
+    pub hash: String,
+    pub has_encrypted_code: bool,
 }
 
 #[async_trait]

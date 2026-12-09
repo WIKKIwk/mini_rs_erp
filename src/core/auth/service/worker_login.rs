@@ -11,13 +11,22 @@ impl AuthService {
         code: &str,
     ) -> Result<Principal, AuthError> {
         let lookup = self.preparation_worker_lookup.as_ref().ok_or(AuthError::InvalidCredentials)?;
-        let (worker, hash) = lookup
+        let credential = lookup
             .preparation_worker_credentials(phone)
             .await
             .map_err(|_| AuthError::Internal)?
             .ok_or(AuthError::InvalidCredentials)?;
-        if !super::helpers::code_matches(&hash, code).await? {
+        if !super::helpers::code_matches(&credential.hash, code).await? {
             return Err(AuthError::InvalidCredentials);
+        }
+        let worker = credential.worker;
+        if !credential.has_encrypted_code
+            && lookup
+                .remember_preparation_worker_code(&worker.id, &credential.hash, code)
+                .await
+                .is_err()
+        {
+            tracing::warn!("could not store recoverable preparation worker access code");
         }
         Ok(Principal {
             role: PrincipalRole::TayyorlovIshchisi,

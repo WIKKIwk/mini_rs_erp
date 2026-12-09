@@ -60,7 +60,7 @@ async fn check_settings(url: String, db: String) {
     .execute(&pool)
     .await
     .unwrap();
-    apply_postgres_migrations_through_version(&pool, "0230")
+    apply_postgres_migrations_through_version(&pool, "0238")
         .await
         .unwrap();
 
@@ -342,7 +342,7 @@ async fn check_settings(url: String, db: String) {
 
     let worker_path = format!("{WORKERS}/{worker_id}");
     assert_eq!(own["login_worker_ids"], json!(["legacy-prep", worker_id]));
-    check_worker_login(&router, &worker_path, &master, &other).await;
+    check_worker_login(&router, &pool, &worker_path, &master, &other).await;
     let assigned_path = format!("{WORKERS}/prep-visible");
     for (token, path, expected) in [
         (&other, worker_path.as_str(), StatusCode::FORBIDDEN),
@@ -576,7 +576,13 @@ async fn check_settings(url: String, db: String) {
     assert_eq!(json_body(read).await, json!({"settings": updated}));
 }
 
-async fn check_worker_login(router: &axum::Router, worker: &str, master: &str, other: &str) {
+async fn check_worker_login(
+    router: &axum::Router,
+    pool: &sqlx::PgPool,
+    worker: &str,
+    master: &str,
+    other: &str,
+) {
     let path = format!("{worker}/login");
     let send = |method: &str, uri: &str, token: &str, body: &str| {
         router.clone().oneshot(request_with_body(method, uri, token, body))
@@ -599,9 +605,14 @@ async fn check_worker_login(router: &axum::Router, worker: &str, master: &str, o
     let generated = json_body(generated).await;
     let code = generated["code"].as_str().unwrap();
     assert!(code.starts_with("97") && code.len() == 12);
-    let profile = json_body(send("GET", &path, master, "").await.unwrap()).await;
+    let response = send("GET", &path, master, "").await.unwrap();
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+    let profile = json_body(response).await;
     assert_eq!(profile["profile"]["login_enabled"], true);
-    assert!(profile.get("code").is_none());
+    assert_eq!(profile["code"], code);
+    let denied = send("GET", &path, other, "").await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(denied).await["code"], "preparation_scope");
 
     let login_path = "/v1/mobile/auth/login";
     let input = json!({"phone":"+998901238822","code":code}).to_string();
@@ -619,6 +630,8 @@ async fn check_worker_login(router: &axum::Router, worker: &str, master: &str, o
     assert_eq!(send("POST", login_path, "", &input).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     assert_eq!(send("GET", "/v1/mobile/me", token, "").await.unwrap().status(), StatusCode::UNAUTHORIZED);
     let rotated = json_body(rotated).await;
+    let profile = json_body(send("GET", &path, master, "").await.unwrap()).await;
+    assert_eq!(profile["code"], rotated["code"]);
     let new_input = json!({"phone":"+998901238822","code":rotated["code"]}).to_string();
     let login = send("POST", login_path, "", &new_input).await.unwrap();
     assert_eq!(login.status(), StatusCode::OK);
@@ -627,7 +640,32 @@ async fn check_worker_login(router: &axum::Router, worker: &str, master: &str, o
 
     let disabled = send("PATCH", &path, master, r#"{"action":"disable"}"#).await.unwrap();
     assert_eq!(disabled.status(), StatusCode::OK);
-    assert_eq!(json_body(disabled).await["profile"]["login_enabled"], false);
+    let disabled = json_body(disabled).await;
+    assert_eq!(disabled["profile"]["login_enabled"], false);
+    assert!(disabled.get("code").is_none());
     assert_eq!(send("POST", login_path, "", &new_input).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     assert_eq!(send("GET", "/v1/mobile/me", token, "").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    // An older credential has only a hash until the worker signs in with it.
+    let legacy_code = "971234567890";
+    let legacy_hash = crate::core::auth::password::hash_password(legacy_code.into()).await.unwrap();
+    sqlx::query("UPDATE mini_preparation_worker_credentials SET credential_hash = $1 WHERE phone = $2")
+        .bind(legacy_hash)
+        .bind("+998901238822")
+        .execute(pool)
+        .await
+        .unwrap();
+    let profile = json_body(send("GET", &path, master, "").await.unwrap()).await;
+    assert_eq!(profile["profile"]["login_enabled"], true);
+    assert!(profile.get("code").is_none());
+
+    let bad_input = json!({"phone":"+998901238822","code":"970000000000"}).to_string();
+    assert_eq!(send("POST", login_path, "", &bad_input).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    let profile = json_body(send("GET", &path, master, "").await.unwrap()).await;
+    assert!(profile.get("code").is_none());
+
+    let legacy_input = json!({"phone":"+998901238822","code":legacy_code}).to_string();
+    assert_eq!(send("POST", login_path, "", &legacy_input).await.unwrap().status(), StatusCode::OK);
+    let profile = json_body(send("GET", &path, master, "").await.unwrap()).await;
+    assert_eq!(profile["code"], legacy_code);
 }
