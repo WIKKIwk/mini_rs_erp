@@ -76,6 +76,20 @@ pub(super) async fn apply_queue_progress_tx(
                 ..QueueActionProgressWriteResult::default()
             });
         }
+        if let Some(expected) = write.event.payload_json["queue_expected_map_fingerprint"].as_str() {
+            let current = sqlx::query_scalar::<_, sqlx::types::Json<ProductionMapDefinition>>(
+                "SELECT map_json FROM mini_production_maps WHERE id = $1",
+            )
+            .bind(&write.event.order_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| ProductionMapError::StoreFailed)?;
+            if current.as_ref().is_none_or(|map|
+                crate::core::production_map::wip_route::production_map_fingerprint(&map.0) != expected)
+            {
+                return Err(ProductionMapError::WipRouteChanged);
+            }
+        }
         if let Some(raw) = write.event.payload_json.get("qolip_confirmation") {
             let confirmation: crate::core::production_map::AutomaticQolipConfirmation = serde_json::from_value(raw.clone())
                 .map_err(|_| ProductionMapError::QueueActionNotAllowed)?;

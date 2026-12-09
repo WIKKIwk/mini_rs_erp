@@ -10,7 +10,24 @@ use super::{
     ProductionMapDefinition, ProductionMapError, ProductionMapNodeKind, ProductionMapService,
 };
 
-const APPARATUS_ID: &str = "apparatus:default:asset-005";
+pub(crate) const APPARATUS_ID: &str = "apparatus:default:asset-005";
+
+mod edit;
+pub(crate) use edit::{EditStatus, plan_enable};
+
+pub(super) fn strict_queue(
+    apparatus: &str,
+    sequence: &[String],
+    maps: &[ProductionMapDefinition],
+) -> Vec<String> {
+    if apparatus != APPARATUS_ID {
+        return sequence.to_vec();
+    }
+    let lacquer: std::collections::BTreeSet<_> = maps.iter()
+        .filter(|map| map.nodes.iter().any(|node| node.flexo_lak))
+        .map(|map| map.id.as_str()).collect();
+    sequence.iter().filter(|id| !lacquer.contains(id.as_str())).cloned().collect()
+}
 
 pub(super) fn supports(apparatus: &RuntimeApparatusConfiguration) -> bool {
     apparatus.runtime.apparatus_id.as_str() == APPARATUS_ID

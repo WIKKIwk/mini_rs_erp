@@ -435,8 +435,11 @@ impl ProductionMapService {
                 .iter()
                 .find_map(|(order_id, state)| state.is_active().then_some(order_id.as_str()));
             let is_bosma = pechat::is_pechat_apparatus(canonical);
-            let actionable_order_id =
-                queue_state::first_actionable_order_id(&sequence, &effective_states);
+            let strict_sequence = (storage_key == crate::core::production_map::flexo_lak::APPARATUS_ID)
+                .then(|| crate::core::production_map::flexo_lak::strict_queue(&storage_key, &sequence, maps));
+            let actionable_order_id = queue_state::first_actionable_order_id(
+                strict_sequence.as_deref().unwrap_or(&sequence), &effective_states,
+            );
             let mut apparatus_controls = BTreeMap::new();
 
             let station = StationQueueSnapshot {

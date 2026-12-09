@@ -182,6 +182,15 @@ pub trait MiniOrderSink: Send + Sync {
         Err(super::order_edit::OrderEditError::Store)
     }
 
+    async fn edit_flexo_lak(
+        &self,
+        _order_id: &str,
+        _catalog: &[super::apparatus_standard::RuntimeApparatusConfiguration],
+        _actor: Option<&QueueActionActor>,
+    ) -> Result<super::production_map::flexo_lak::EditStatus, OrderEditError> {
+        Err(OrderEditError::Store)
+    }
+
     async fn order_edit_source(
         &self,
         _order_id: &str,

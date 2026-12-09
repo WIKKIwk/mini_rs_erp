@@ -114,7 +114,8 @@ pub(super) async fn validate_write_tx(
                 .get("queue_expected_policy_revision")
                 .and_then(serde_json::Value::as_u64)
                 != Some(policy.source_revision)
-            || event.policy.as_str() != policy.discipline.as_str()
+            || event.payload_json["queue_expected_apparatus_policy"].as_str()
+                .unwrap_or_else(|| event.policy.as_str()) != policy.discipline.as_str()
         {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }

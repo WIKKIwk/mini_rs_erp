@@ -132,6 +132,73 @@ pub(crate) async fn create_order_maps_tx(
     Ok(())
 }
 
+pub(crate) async fn lock_flexo_lak_edit_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: &str, apparatus: &str,
+) -> Result<(), ProductionMapError> {
+    transaction_locks::lock_order_and_apparatuses_tx(tx, id, &[apparatus]).await
+}
+
+pub(crate) async fn flexo_lak_edit_facts(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: &str,
+) -> Result<crate::core::production_map::map_edit::MapEditFacts, ProductionMapError> {
+    let mut facts = map_helpers::load_map_edit_facts(&mut **tx, id).await?;
+    // A canceled start can leave the queue pending even though the operation
+    // had already begun. Keep the append-only start evidence in the guard.
+    let started = sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT canonical_apparatus_id FROM mini_queue_action_events
+         WHERE order_id = $1 AND action IN ('start', 'resume')
+             AND canonical_apparatus_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)?;
+    for apparatus in started {
+        let state = facts.queue_states.entry(apparatus).or_insert_with(|| "pending".into());
+        if state == "pending" {
+            *state = "in_progress".into();
+        }
+    }
+    Ok(facts)
+}
+
+pub(crate) async fn save_flexo_lak_batches_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    batches: &[crate::core::production_map::OrderProgressBatch],
+) -> Result<(), ProductionMapError> {
+    for batch in batches {
+        let revision = i64::try_from(batch.revision)
+            .map_err(|_| ProductionMapError::WipRouteChanged)?;
+        let result = sqlx::query(
+            "UPDATE mini_progress_batches
+             SET next_apparatus = $2, canonical_next_apparatus_id = $2,
+                 payload_json = $3, revision = revision + 1, updated_at = now()
+             WHERE batch_id = $1 AND order_id = $4
+               AND revision = $5 AND wip_status = 'waiting'
+               AND used_by_session_id = '' AND processed_by_session_id = ''
+               AND used_by_apparatus = '' AND processed_by_apparatus = ''",
+        )
+        .bind(&batch.batch_id)
+        .bind(&batch.next_apparatus)
+        .bind(&batch.payload_json)
+        .bind(&batch.order_id)
+        .bind(revision)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?;
+        if result.rows_affected() != 1 {
+            return Err(ProductionMapError::WipRouteChanged);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn save_flexo_lak_sequence_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, apparatus: &str, sequence: &[String],
+) -> Result<(), ProductionMapError> {
+    catalog_helpers::save_apparatus_sequence_tx(tx, apparatus, sequence).await
+}
+
 pub(crate) async fn lock_order_for_edit_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: &str,
 ) -> Result<(), ProductionMapError> {

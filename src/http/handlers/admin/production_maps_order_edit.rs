@@ -1,6 +1,8 @@
 #[derive(Deserialize)]
 pub struct OpenedOrderEditQuery {
     id: String,
+    #[serde(default)]
+    flexo_lak: bool,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +120,20 @@ pub async fn production_map_order_edit(
         return Err(method_not_allowed());
     }
     let _guard = state.production_maps.queue_action_guard().await;
+    if query.flexo_lak {
+        let catalog = state.apparatus.list_runtime_configurations().await
+            .map_err(canonical_apparatus_error)?;
+        let actor = queue_action_actor(&principal);
+        let save = method == Method::PUT;
+        let status = state.production_orders.edit_flexo_lak(
+            query.id.trim(), &catalog, save.then_some(&actor),
+        ).await.map_err(opened_order_edit_error)?;
+        if save && status.enabled {
+            state.production_maps.notify_live();
+        }
+        return Ok(json_response(status));
+    }
+
     let current = state
         .production_orders
         .order_edit_source(query.id.trim())

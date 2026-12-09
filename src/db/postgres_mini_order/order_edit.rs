@@ -1,3 +1,7 @@
+#[path = "order_edit/flexo_lak.rs"]
+mod flexo_lak;
+pub(super) use flexo_lak::edit_flexo_lak;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::{PgPool, Postgres, Transaction};

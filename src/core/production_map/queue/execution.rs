@@ -56,7 +56,7 @@ impl ProductionMapService {
         {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
-        let policy = effective_apparatus_queue_policy(canonical.as_ref());
+        let apparatus_policy = effective_apparatus_queue_policy(canonical.as_ref());
         let stored_sequence = sequences
             .get(&storage_key)
             .map(Vec::as_slice)
@@ -91,6 +91,15 @@ impl ProductionMapService {
             .find(|map| map.id.trim() == order_id)
             .ok_or(ProductionMapError::MapNotFound)?;
         let canonical = crate::core::production_map::flexo_lak::for_order(&canonical, order_map);
+        let policy = if crate::core::production_map::flexo_lak::is_lak_workflow(&canonical) {
+            ApparatusQueuePolicy::FreePick
+        } else {
+            apparatus_policy
+        };
+        let strict_sequence = (policy == ApparatusQueuePolicy::StrictSequence
+            && storage_key == crate::core::production_map::flexo_lak::APPARATUS_ID)
+            .then(|| crate::core::production_map::flexo_lak::strict_queue(&storage_key, &sequence, &all_maps));
+        let execution_sequence = strict_sequence.as_deref().unwrap_or(&sequence);
         if !apparatus::print_assignment_allows_order(order_map, &canonical) {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }
@@ -234,11 +243,14 @@ impl ProductionMapService {
             );
         } else {
             if requeued_resume {
-                apply_requeued_resume(policy, &sequence, &mut parsed, order_id)?;
+                if parsed.iter().any(|(id, state)| id != order_id && state.is_active()) {
+                    return Err(ProductionMapError::QueueActionNotAllowed);
+                }
+                apply_requeued_resume(policy, execution_sequence, &mut parsed, order_id)?;
             } else {
                 apply_queue_policy(
                     policy,
-                    &sequence,
+                    execution_sequence,
                     &mut parsed,
                     order_id,
                     queue_action,
@@ -274,6 +286,19 @@ impl ProductionMapService {
             event.payload_json["queue_expected_sequence"] = serde_json::json!(stored_sequence);
             event.payload_json["queue_expected_states"] = serde_json::json!(all_states.get(&storage_key).cloned().unwrap_or_default());
             event.payload_json["queue_expected_policy_revision"] = serde_json::json!(canonical.queue.source_revision);
+            if policy != apparatus_policy {
+                event.payload_json["queue_expected_apparatus_policy"] =
+                    serde_json::json!(apparatus_policy.as_str());
+            }
+        }
+        if matches!(queue_action, queue_state::ApparatusQueueAction::Start | queue_state::ApparatusQueueAction::Resume)
+            || (canonical.runtime.execution_profile.technology
+                == crate::core::apparatus_standard::ProcessTechnology::Rotogravure
+                && queue_action.records_progress_output())
+        {
+            event.payload_json["queue_expected_map_fingerprint"] = serde_json::json!(
+                crate::core::production_map::wip_route::production_map_fingerprint(order_map)
+            );
         }
         if let Some(batch_id) = &closing_output_batch_id {
             let session = active_session.as_ref().ok_or(ProductionMapError::QueueActionNotAllowed)?;

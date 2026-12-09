@@ -14,6 +14,7 @@ impl ProductionMapService {
                 canonical: &workflow,
                 is_laminatsiya: true,
                 is_bosma: false,
+                policy: ApparatusQueuePolicy::FreePick,
                 ..*station
             };
             &order_station

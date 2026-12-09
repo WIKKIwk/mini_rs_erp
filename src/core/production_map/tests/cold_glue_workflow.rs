@@ -218,6 +218,11 @@ async fn flexo_lak_claims_bosma_roll_and_sends_output_to_rezka() {
     });
     assert!(matches!(service.upsert_map(bypass).await, Err(ProductionMapError::InvalidFlexoLakRoute)));
     service.upsert_map(map).await.unwrap();
+    let print_order = "zakaz-ordinary-flexo";
+    service.upsert_map(canonical_apparatus_stage_map(print_order, flexo, "Flexo pechat"))
+        .await.unwrap();
+    service.set_apparatus_sequence(flexo, vec![print_order.into(), order.into()])
+        .await.unwrap();
     let actor = QueueActionActor {
         role: "aparatchi".into(),
         ref_: "flexo-worker".into(),
@@ -255,4 +260,38 @@ async fn flexo_lak_claims_bosma_roll_and_sends_output_to_rezka() {
     assert_eq!(output.parent_batch_id, print.batch_id);
     assert_eq!(output.next_apparatus, REZKA_ID);
     assert_eq!(output.lamination_film_leftover_rolls, None);
+}
+
+#[tokio::test]
+async fn flexo_lak_edit_preserves_printed_qr_and_rejects_started_rezka() {
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let (service, apparatus) =
+        service_with_apparatus_store(store.clone(), &[(FLOW_PECHAT_ID, "Bosma")]).await;
+    let order = "zakaz-enable-flexo-lak";
+    let mut previous = two_stage_map(order, FLOW_PECHAT_ID, REZKA_ID);
+    previous.width_mm = Some(650.0);
+    service.upsert_map(previous.clone()).await.unwrap();
+    let actor = QueueActionActor {
+        role: "aparatchi".into(), ref_: "printer".into(), display_name: "Printer".into(),
+    };
+    let printed = pause_first_stage_batch(&service, order, FLOW_PECHAT_ID, &actor, 20.0)
+        .await.unwrap();
+    let mut facts = store.map_edit_facts(order).await.unwrap();
+    let catalog = apparatus.list_runtime_configurations().await.unwrap();
+    let (map, rerouted) = crate::core::production_map::flexo_lak::plan_enable(
+        &previous, &facts, &catalog,
+    ).unwrap();
+    let lak = map.nodes.iter().find(|node| node.flexo_lak).unwrap();
+    assert_eq!(rerouted.len(), 1);
+    assert_eq!(rerouted[0].batch_id, printed.batch_id);
+    assert_eq!(rerouted[0].qr_payload, printed.qr_payload);
+    assert_eq!(rerouted[0].apparatus, printed.apparatus);
+    assert_eq!(rerouted[0].revision, printed.revision);
+    assert_eq!(rerouted[0].next_apparatus, FLEXO_ID);
+    assert!(map.edges.iter().any(|edge| edge.from == lak.id && edge.to == "second"));
+
+    facts.queue_states.insert(REZKA_ID.into(), "in_progress".into());
+    let err = crate::core::production_map::flexo_lak::plan_enable(&previous, &facts, &catalog)
+        .unwrap_err();
+    assert!(err.to_string().contains("keyingi jarayon allaqachon boshlangan"));
 }
