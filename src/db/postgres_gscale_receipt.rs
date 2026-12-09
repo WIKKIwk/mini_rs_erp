@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 use sqlx::{PgPool, Postgres, Transaction};
 
+use crate::core::auth::models::Principal;
 use crate::core::gscale::models::{
-    CreateMaterialReceiptDraftInput, MaterialReceiptDraft, RawMaterialStockDeleteInput,
+    CreateMaterialReceiptDraftInput, MaterialReceiptDraft, MaterialReceiptPrintRequest, RawMaterialStockDeleteInput,
     RawMaterialStockEntry, RawMaterialStockUpdateInput,
 };
 use crate::core::gscale::ports::{GscalePortError, MaterialReceiptStorePort};
@@ -134,6 +135,91 @@ async fn upsert_raw_material_stock_tx(
         ));
     }
     Ok(())
+}
+
+pub(crate) async fn post_cutting_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    input: CreateMaterialReceiptDraftInput,
+    job_id: i64,
+    worker: &Principal,
+) -> Result<(), GscalePortError> {
+    let payload = serde_json::json!({
+        "item_name": input.item_name,
+        "actor_role": "tayyorlov_masteri",
+        "actor_ref": input.actor_ref,
+        "cutting_job_id": job_id,
+        "produced_by_ref": worker.ref_,
+        "produced_by_name": worker.display_name,
+        "order_assignment": input.order_assignment,
+    });
+    let row = sqlx::query_as::<_, MaterialReceiptRow>(
+        "INSERT INTO mini_gscale_receipts (
+            name,status,item_code,warehouse,qty,width_mm,micron,length_m,uom,barcode,payload_json,submitted_at
+         ) VALUES ($1,'submitted',$2,$3,($4::float8)::numeric,($5::float8)::numeric,
+                   ($6::float8)::numeric,($7::float8)::numeric,'kg',$8,$9,clock_timestamp())
+         RETURNING name,item_code,warehouse,qty::float8 AS qty,width_mm::float8 AS width_mm,
+                   micron::float8 AS micron,length_m::float8 AS length_m,uom,barcode,payload_json",
+    )
+    .bind(receipt_name(&input.barcode))
+    .bind(&input.item_code)
+    .bind(&input.warehouse)
+    .bind(input.qty)
+    .bind(input.width_mm)
+    .bind(input.micron)
+    .bind(input.length_m)
+    .bind(&input.barcode)
+    .bind(payload)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
+    upsert_raw_material_stock_tx(tx, &row).await?;
+    let mut event = receipt_event_draft(&row, None);
+    event.owner_role = event.actor_role;
+    event.owner_ref = event.actor_ref;
+    event.actor_role = "tayyorlov_ishchisi".into();
+    event.actor_ref = worker.ref_.clone();
+    event.actor_display_name = worker.display_name.clone();
+    event.payload_json["cutting_job_id"] = serde_json::json!(job_id);
+    insert_raw_material_event_tx(tx, event)
+        .await
+        .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
+    Ok(())
+}
+
+pub(crate) async fn cutting_receipt_label(
+    pool: &PgPool,
+    job_id: i64,
+    worker: &str,
+    barcode: &str,
+) -> Result<Option<MaterialReceiptPrintRequest>, sqlx::Error> {
+    let row: Option<MaterialReceiptRow> = sqlx::query_as(
+        "SELECT r.name,r.item_code,r.warehouse,r.qty::float8 AS qty,r.width_mm::float8 AS width_mm,
+                r.micron::float8 AS micron,r.length_m::float8 AS length_m,r.uom,r.barcode,r.payload_json
+         FROM mini_gscale_receipts r
+         JOIN mini_preparation_cutting_jobs j ON j.id=$1 AND j.worker_id=$2
+         JOIN mini_workers w ON w.id=j.worker_id AND w.active AND w.preparation_only
+         JOIN mini_preparation_worker_credentials c ON c.worker_id=w.id AND c.credential_hash IS NOT NULL
+         WHERE r.barcode=$3 AND r.status='submitted' AND r.payload_json->>'cutting_job_id'=j.id::text
+           AND r.payload_json->>'produced_by_ref'=$2",
+    )
+    .bind(job_id)
+    .bind(worker)
+    .bind(barcode)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| MaterialReceiptPrintRequest {
+        item_name: row_item_name(&row).to_owned(),
+        item_code: row.item_code,
+        warehouse: row.warehouse,
+        gross_qty: row.qty,
+        width_mm: row.width_mm,
+        micron: row.micron,
+        length_m: row.length_m,
+        unit: row.uom,
+        label_kind: "material_product".into(),
+        print_count: 1,
+        ..Default::default()
+    }))
 }
 
 fn receipt_event_draft(

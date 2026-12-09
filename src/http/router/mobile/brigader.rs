@@ -58,7 +58,7 @@ fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
     }
     method == Method::POST && path
         .strip_prefix("/v1/mobile/preparation/cutting/queue/")
-        .and_then(|value| value.strip_suffix("/action"))
+        .and_then(|value| value.strip_suffix("/action").or_else(|| value.strip_suffix("/label")))
         .is_some_and(|id| id.parse::<i64>().is_ok_and(|id| id > 0))
 }
 

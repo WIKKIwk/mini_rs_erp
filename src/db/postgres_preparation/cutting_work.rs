@@ -1,8 +1,16 @@
-use super::PostgresPreparationStore;
+use super::{PostgresPreparationStore, RULON_GROUPS_SQL};
+use crate::core::auth::models::Principal;
+use crate::core::gscale::{
+    epc::GscaleEpcGenerator,
+    models::{CreateMaterialReceiptDraftInput, MaterialReceiptPrintRequest},
+    ports::EpcSource,
+};
+use crate::core::quantity::positive_erp_quantity;
+use crate::db::postgres_gscale_receipt::{cutting_receipt_label, post_cutting_receipt};
 use crate::core::preparation::{
     PreparationError,
     cutting_work::{
-        CuttingAction, CuttingActualRoll, CuttingCandidate, CuttingCommand, CuttingPlan,
+        CuttingAction, CuttingCandidate, CuttingCommand, CuttingPlan,
         CuttingPlanRequest,
     },
 };
@@ -26,8 +34,8 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
         WHERE e.job_id=j.id AND e.action IN ('start', 'pause', 'resume')
         ORDER BY e.revision DESC LIMIT 1
     ), false)) AS roll_detached,
-    (SELECT e.command || jsonb_build_object(
-        'rolls', outputs.detached_rolls || (e.command->'rolls'))
+    (SELECT (e.command || jsonb_build_object(
+        'rolls', outputs.detached_rolls || COALESCE(e.command->'recorded_rolls', e.command->'rolls'))) - 'recorded_rolls'
         FROM mini_preparation_cutting_events e
         WHERE e.job_id=j.id AND e.action='complete') AS completion";
 
@@ -36,7 +44,7 @@ const JOB_TABLE: &str = "mini_preparation_cutting_jobs j
         SELECT COALESCE(jsonb_agg(roll.value ORDER BY e.revision, roll.ordinality), '[]'::jsonb)
             AS detached_rolls
         FROM mini_preparation_cutting_events e
-        CROSS JOIN LATERAL jsonb_array_elements(e.command->'rolls')
+        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(e.command->'recorded_rolls', e.command->'rolls'))
             WITH ORDINALITY AS roll(value, ordinality)
         WHERE e.job_id=j.id AND e.action='pause' AND e.command->>'action'='detach_roll'
     ) outputs";
@@ -55,9 +63,9 @@ pub(crate) struct CuttingJob {
     started_at: Option<i64>,
     completed_at: Option<i64>,
     reported_remainder_m: f64,
-    detached_rolls: Json<Vec<CuttingActualRoll>>,
+    detached_rolls: Json<Vec<Value>>,
     roll_detached: bool,
-    completion: Option<Json<CuttingCommand>>,
+    completion: Option<Json<Value>>,
 }
 
 #[derive(Serialize)]
@@ -186,7 +194,129 @@ async fn resolve_cutting_plan(
     .bind(master)
     .fetch_one(&mut **tx)
     .await?;
-    request.resolve(material_name, &candidates, &settings)
+    let mut plan = request.resolve(material_name, &candidates, &settings)?;
+    if let Some(warehouse) = request.warehouse.as_deref() {
+        plan.warehouse = Some(cutting_warehouse(tx, master, Some(warehouse)).await?);
+        cutting_receipt_item(tx, &plan).await?;
+    }
+    Ok(plan)
+}
+
+async fn cutting_warehouse(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+    selected: Option<&str>,
+) -> Result<String, PreparationError> {
+    let warehouses: Vec<String> = sqlx::query_scalar(
+        "SELECT w.name FROM mini_warehouses w
+         WHERE NOT w.is_group AND NOT w.is_waste
+           AND ($2::text IS NULL OR lower(w.name)=lower($2))
+           AND EXISTS (
+               SELECT 1 FROM mini_warehouse_assignments a
+               WHERE a.assignment_kind='warehouse' AND a.principal_role='tayyorlov_masteri'
+                 AND a.principal_ref=$1 AND lower(a.warehouse_name)=lower(w.name)
+           )
+         ORDER BY w.name LIMIT 2 FOR SHARE OF w",
+    )
+    .bind(master)
+    .bind(selected.map(str::trim))
+    .fetch_all(&mut **tx)
+    .await?;
+    match warehouses.as_slice() {
+        [warehouse] => Ok(warehouse.clone()),
+        _ if selected.is_some() => Err(PreparationError::Invalid(
+            "Tanlangan ombor tayyorlov masteriga biriktirilmagan",
+        )),
+        _ => Err(PreparationError::Invalid(
+            "Bichim uchun tayyor rulon omborini tanlang",
+        )),
+    }
+}
+
+async fn cutting_receipt_item(
+    tx: &mut Transaction<'_, Postgres>,
+    plan: &CuttingPlan,
+) -> Result<(String, String), PreparationError> {
+    let items: Vec<(String, String)> = sqlx::query_as(&format!(
+        "WITH RECURSIVE {RULON_GROUPS_SQL}
+         SELECT i.code, i.name FROM mini_items i
+         WHERE lower(btrim(i.item_group)) IN (SELECT lower(btrim(name)) FROM rulon_groups)
+           AND (lower(btrim(i.code)) IN (lower(btrim($1)), lower(btrim($2)))
+                OR lower(btrim(i.name)) IN (lower(btrim($1)), lower(btrim($2))))
+         ORDER BY (lower(btrim(i.code)) = lower(btrim($1))) DESC, i.code
+         LIMIT 2 FOR SHARE OF i",
+    ))
+    .bind(&plan.material_id)
+    .bind(&plan.material_name)
+    .fetch_all(&mut **tx)
+    .await?;
+    match items.as_slice() {
+        [(code, name)] => Ok((code.clone(), name.clone())),
+        [(code, name), _] if code.trim().eq_ignore_ascii_case(plan.material_id.trim()) => {
+            Ok((code.clone(), name.clone()))
+        }
+        [] => Err(PreparationError::Invalid("Bichim xomashyosi Rulon katalogida topilmadi")),
+        _ => Err(PreparationError::Invalid("Bichim xomashyosiga bir nechta Rulon kodi mos keldi")),
+    }
+}
+
+async fn post_cutting_rolls(
+    tx: &mut Transaction<'_, Postgres>,
+    job: &CuttingJob,
+    command: &CuttingCommand,
+    worker: &Principal,
+    team: i64,
+) -> Result<(String, String, Vec<Value>), PreparationError> {
+    let master: String = sqlx::query_scalar(
+        "SELECT master_ref FROM mini_preparation_teams WHERE id=$1 FOR SHARE",
+    )
+    .bind(team)
+    .fetch_one(&mut **tx)
+    .await?;
+    let plan = &job.plan.0;
+    let warehouse = cutting_warehouse(tx, &master, plan.warehouse.as_deref()).await?;
+    let (item_code, item_name) = cutting_receipt_item(tx, plan).await?;
+    let epcs = GscaleEpcGenerator::new();
+    let mut recorded = Vec::with_capacity(command.rolls.len());
+    for roll in &command.rolls {
+        let (width, order_id) = if let Some(index) = roll.variant_index {
+            let variant = &plan.variants[index];
+            (variant.width_mm, variant.order_id.as_deref())
+        } else {
+            let order = plan.orders.iter().find(|order| Some(order.order_id.as_str()) == roll.order_id.as_deref())
+                .ok_or(PreparationError::Invalid("Rulon buyurtmasi topilmadi"))?;
+            (order.dimensions.width_mm, Some(order.order_id.as_str()))
+        };
+        let kg = roll.kg.and_then(positive_erp_quantity).ok_or(PreparationError::Invalid("Sof kg noto‘g‘ri"))?;
+        let metres = positive_erp_quantity(roll.metres).ok_or(PreparationError::Invalid("Metraj noto‘g‘ri"))?;
+        let barcode = epcs.next_epc();
+        let input = CreateMaterialReceiptDraftInput {
+            order_assignment: Some(json!({
+                "order_id": order_id,
+                "preparation_formula": plan.preparation_formula,
+            })),
+            item_code: item_code.clone(),
+            item_name: item_name.clone(),
+            warehouse: warehouse.clone(),
+            qty: kg,
+            barcode: barcode.clone(),
+            width_mm: Some(width),
+            micron: Some(f64::from(plan.micron)),
+            length_m: Some(metres),
+            actor_role: "tayyorlov_masteri".into(),
+            actor_ref: master.clone(),
+            actor_display_name: String::new(),
+        };
+        post_cutting_receipt(tx, input, job.id, worker).await.map_err(|error| {
+            tracing::error!(%error, job_id=job.id, "could not post preparation cutting receipt");
+            PreparationError::StoreFailed
+        })?;
+        recorded.push(json!({
+            "order_id": roll.order_id, "variant_index": roll.variant_index,
+            "metres": metres, "kg": kg, "barcode": barcode,
+        }));
+    }
+    Ok((master, warehouse, recorded))
 }
 
 fn require_pending_edit(job: &CuttingJob) -> Result<(), PreparationError> {
@@ -322,6 +452,9 @@ impl PostgresPreparationStore {
         if plan.preparation_formula.is_none() {
             return Err(PreparationError::Invalid("Shnek formulasini tanlang"));
         }
+        if plan.warehouse.is_none() {
+            plan.warehouse.clone_from(&job.plan.warehouse);
+        }
         let previous_plan = serde_json::to_value(&job.plan.0).expect("saved cutting plan");
         let next_plan = serde_json::to_value(&plan).expect("validated cutting plan");
         if previous_plan == next_plan {
@@ -340,6 +473,48 @@ impl PostgresPreparationStore {
         .bind(id).bind(revision).bind(master).bind(&edit.plan.request_id)
         .bind(request).bind(previous_plan).bind(next_plan)
         .execute(&mut *tx).await?;
+        let job = read_job(&mut tx, team, id).await?;
+        tx.commit().await?;
+        Ok(job)
+    }
+
+    pub(crate) async fn set_legacy_cutting_warehouse(
+        &self,
+        master: &str,
+        id: i64,
+        revision: i64,
+        selected: &str,
+    ) -> Result<CuttingJob, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        lock_team_queue(&mut tx, team).await?;
+        let job = read_job(&mut tx, team, id).await?;
+        let warehouse = cutting_warehouse(&mut tx, master, Some(selected)).await?;
+        if job.plan.warehouse.as_deref() == Some(&warehouse) {
+            return Ok(job);
+        }
+        if job.revision != revision || job.status == "completed" || job.plan.warehouse.is_some() {
+            return Err(changed());
+        }
+        cutting_receipt_item(&mut tx, &job.plan).await?;
+        let mut plan = job.plan.0.clone();
+        plan.warehouse = Some(warehouse);
+        let next_revision = revision + 1;
+        sqlx::query("UPDATE mini_preparation_cutting_jobs SET plan=$2,revision=$3 WHERE id=$1")
+            .bind(id).bind(Json(&plan)).bind(next_revision).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO mini_preparation_cutting_plan_edits
+                (job_id,revision,master_ref,request_id,request_json,before_plan,after_plan)
+             VALUES ($1,$2,$3,'legacy-warehouse',$4,$5,$6)",
+        )
+        .bind(id)
+        .bind(next_revision)
+        .bind(master)
+        .bind(json!({"revision":revision,"warehouse":plan.warehouse}))
+        .bind(&job.plan)
+        .bind(Json(&plan))
+        .execute(&mut *tx)
+        .await?;
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
         Ok(job)
@@ -498,32 +673,33 @@ impl PostgresPreparationStore {
 
     pub(crate) async fn apply_cutting_command(
         &self,
-        worker: &str,
+        worker: &Principal,
         id: i64,
         command: CuttingCommand,
-    ) -> Result<CuttingJob, PreparationError> {
+    ) -> Result<(CuttingJob, Option<(String, String)>), PreparationError> {
         let mut tx = self.pool.begin().await?;
-        let team = worker_team(&mut tx, worker).await?;
+        let worker_ref = worker.ref_.as_str();
+        let team = worker_team(&mut tx, worker_ref).await?;
         lock_team_queue(&mut tx, team).await?;
         let job = read_job(&mut tx, team, id).await?;
         if job
             .worker_id
             .as_deref()
-            .is_some_and(|owner| owner != worker)
+            .is_some_and(|owner| owner != worker_ref)
         {
             return Err(PreparationError::Forbidden);
         }
-        command.validate(&job.plan, !job.detached_rolls.is_empty())?;
-        let payload = serde_json::to_value(&command).expect("validated cutting command");
+        let mut payload = serde_json::to_value(&command).expect("decoded cutting command");
         if let Some((last_worker, previous)) = sqlx::query_as::<_, (String, Value)>(
-            "SELECT worker_id, command FROM mini_preparation_cutting_events WHERE job_id=$1 AND request_id=$2",
+            "SELECT worker_id, command - 'recorded_rolls' FROM mini_preparation_cutting_events WHERE job_id=$1 AND request_id=$2",
         ).bind(id).bind(&command.request_id).fetch_optional(&mut *tx).await? {
-            if last_worker != worker || previous != payload {
+            if last_worker != worker_ref || previous != payload {
                 return Err(changed());
             }
             tx.commit().await?;
-            return Ok(job);
+            return Ok((job, None));
         }
+        command.validate(&job.plan, !job.detached_rolls.is_empty())?;
         if job.revision != command.revision {
             return Err(changed());
         }
@@ -554,13 +730,21 @@ impl PostgresPreparationStore {
                 ));
             }
         }
+        let receipt_scope = if command.rolls.is_empty() {
+            None
+        } else {
+            let (master, warehouse, recorded) =
+                post_cutting_rolls(&mut tx, &job, &command, worker, team).await?;
+            payload["recorded_rolls"] = json!(recorded);
+            Some((master, warehouse))
+        };
         let revision = job.revision + 1;
         sqlx::query(
             "UPDATE mini_preparation_cutting_jobs SET status=$2, revision=$3,
                 worker_id=COALESCE(worker_id, $4), started_at=COALESCE(started_at, clock_timestamp()),
                 completed_at=CASE WHEN $2='completed' THEN clock_timestamp() ELSE NULL END
              WHERE id=$1",
-        ).bind(id).bind(next).bind(revision).bind(worker).execute(&mut *tx).await?;
+        ).bind(id).bind(next).bind(revision).bind(worker_ref).execute(&mut *tx).await?;
         // Detaching pauses the job. Keep the existing event category and record
         // the exact operation and rolls in its command.
         let event_action = match command.action {
@@ -570,11 +754,22 @@ impl PostgresPreparationStore {
         sqlx::query(
             "INSERT INTO mini_preparation_cutting_events (job_id, revision, request_id, worker_id, action, command)
              VALUES ($1, $2, $3, $4, $5, $6)",
-        ).bind(id).bind(revision).bind(&command.request_id).bind(worker).bind(event_action.as_str())
+        ).bind(id).bind(revision).bind(&command.request_id).bind(worker_ref).bind(event_action.as_str())
             .bind(payload).execute(&mut *tx).await?;
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
-        Ok(job)
+        Ok((job, receipt_scope))
+    }
+
+    pub(crate) async fn cutting_roll_label(
+        &self,
+        job: i64,
+        worker: &str,
+        barcode: &str,
+    ) -> Result<MaterialReceiptPrintRequest, PreparationError> {
+        cutting_receipt_label(&self.pool, job, worker, barcode)
+            .await?
+            .ok_or(PreparationError::Forbidden)
     }
 }
 

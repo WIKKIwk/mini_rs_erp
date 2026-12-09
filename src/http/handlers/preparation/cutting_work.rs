@@ -3,6 +3,7 @@ use crate::{
     app::AppState,
     core::{
         auth::models::{Principal, PrincipalRole},
+        gscale::{GscaleServiceError, models::MaterialReceiptPrintResponse},
         preparation::{
             PreparationError,
             cutting_work::{CuttingCommand, CuttingPlanRequest},
@@ -95,6 +96,26 @@ pub(crate) async fn edit_cutting_plan(
     Ok(Json(json!({"job": job})))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LegacyCuttingWarehouse {
+    revision: i64,
+    warehouse: String,
+}
+
+pub(crate) async fn set_legacy_cutting_warehouse(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(input): Json<LegacyCuttingWarehouse>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    let job = store(&state)?
+        .set_legacy_cutting_warehouse(&master.ref_, id, input.revision, &input.warehouse)
+        .await.map_err(error)?;
+    Ok(Json(json!({"job": job})))
+}
+
 pub(crate) async fn move_cutting_sequence(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -174,9 +195,48 @@ pub(crate) async fn apply_cutting_action(
     Json(command): Json<CuttingCommand>,
 ) -> Result<Json<Value>, ApiError> {
     let worker = cutting_worker(&state, &headers).await?;
-    let job = store(&state)?
-        .apply_cutting_command(&worker.ref_, id, command)
+    let (job, receipt_scope) = store(&state)?
+        .apply_cutting_command(&worker, id, command)
         .await
         .map_err(error)?;
+    if let Some((master, warehouse)) = receipt_scope {
+        state.warehouse_events.notify_updated(&warehouse, "raw_material_stock");
+        state.warehouse_events.invalidate_preparation_journal(&master);
+    }
     Ok(Json(json!({"job": job})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingRollLabel {
+    barcode: String,
+    printer: String,
+    print_mode: String,
+    driver_url: Option<String>,
+}
+
+pub(crate) async fn cutting_roll_label(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(input): Json<CuttingRollLabel>,
+) -> Result<Json<MaterialReceiptPrintResponse>, ApiError> {
+    let worker = cutting_worker(&state, &headers).await?;
+    let mut label = store(&state)?.cutting_roll_label(id, &worker.ref_, &input.barcode)
+        .await.map_err(error)?;
+    let local = input.driver_url.is_none();
+    label.driver_url = input.driver_url.unwrap_or_default();
+    label.printer = input.printer;
+    label.print_mode = input.print_mode;
+    state.gscale.label_saved_material_receipt(&label, &input.barcode, local)
+        .await
+        .map(Json)
+        .map_err(|failure| {
+            let status = match failure {
+                GscaleServiceError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+                GscaleServiceError::NotConfigured(_) => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_GATEWAY,
+            };
+            (status, Json(json!({"code": failure.code(), "error": failure.to_string()})))
+        })
 }

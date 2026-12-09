@@ -14,6 +14,8 @@ pub(crate) struct CuttingPlanRequest {
     pub width_mm: f64,
     pub parent_metres: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warehouse: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_variant_id: Option<String>,
     pub orders: Vec<CuttingOrderInput>,
     #[serde(default)]
@@ -46,6 +48,8 @@ pub(crate) struct CuttingPlan {
     pub width_mm: f64,
     pub parent_metres: f64,
     pub extra_width_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warehouse: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preparation_formula: Option<Value>,
     pub orders: Vec<CuttingPlanOrder>,
@@ -203,6 +207,7 @@ impl CuttingPlanRequest {
             micron: self.micron,
             width_mm: self.width_mm,
             parent_metres: self.parent_metres,
+            warehouse: None,
             extra_width_mm: extra,
             preparation_formula: None,
             orders,
@@ -291,6 +296,8 @@ pub(crate) struct CuttingActualRoll {
     pub order_id: Option<String>,
     pub variant_index: Option<usize>,
     pub metres: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kg: Option<f64>,
 }
 
 impl CuttingCommand {
@@ -335,7 +342,13 @@ impl CuttingCommand {
             _ => {}
         }
         if self.rolls.iter().any(|roll| {
-            !positive(roll.metres)
+            roll.kg.and_then(crate::core::quantity::positive_erp_quantity)
+                .is_none_or(|kg| kg < crate::core::gscale::MIN_BATCH_QTY_KG)
+        }) {
+            return Err(PreparationError::Invalid("Har bir rulonning sof kg qiymatini kiriting"));
+        }
+        if self.rolls.iter().any(|roll| {
+            crate::core::quantity::positive_erp_quantity(roll.metres).is_none()
                 || !match (&roll.order_id, roll.variant_index) {
                     (Some(id), None) => plan.orders.iter().any(|order| &order.order_id == id),
                     (None, Some(index)) => index < plan.variants.len(),

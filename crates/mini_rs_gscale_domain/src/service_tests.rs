@@ -64,6 +64,29 @@ fn roll_receipt_keeps_canonical_code_and_formats_dimensions_for_the_label() {
     assert_eq!(response.length_m, Some(125.5));
 }
 
+#[tokio::test]
+async fn saved_roll_uses_the_material_receipt_label_and_keeps_its_barcode() {
+    let barcode = "303132333435363738394142";
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let service = GscaleService::new()
+        .with_epc_source(Arc::new(QueueEpc::new([barcode])))
+        .with_driver(Arc::new(FakeDriver::done(events.clone())));
+    let mut input = request();
+    input.label_kind = "material_product".into();
+    input.width_mm = Some(615.0);
+    input.micron = Some(13.0);
+    input.length_m = Some(125.5);
+    let expected = service.prepare_material_receipt_client_print(input.clone()).unwrap();
+    let saved = service.label_saved_material_receipt(&input, barcode, true).await.unwrap();
+    assert_eq!(saved, expected);
+    let printed = service.label_saved_material_receipt(&input, barcode, false).await.unwrap();
+    assert_eq!(printed.epc, barcode);
+    assert_eq!(printed.item_name, expected.item_name);
+    assert_eq!(printed.net_qty, expected.net_qty);
+    assert_eq!(printed.length_m, expected.length_m);
+    assert!(events.lock().unwrap().iter().any(|event| event == "progress_unit:125.500 m"));
+}
+
 #[test]
 fn receipt_rejects_non_positive_length() {
     let mut input = request();

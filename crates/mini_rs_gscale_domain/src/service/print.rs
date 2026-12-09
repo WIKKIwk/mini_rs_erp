@@ -85,6 +85,27 @@ impl GscaleService {
         ))
     }
 
+    /// Use the material receipt label for an existing barcode without posting stock.
+    pub async fn label_saved_material_receipt(
+        &self,
+        request: &MaterialReceiptPrintRequest,
+        epc: &str,
+        local: bool,
+    ) -> Result<MaterialReceiptPrintResponse, GscaleServiceError> {
+        let epc = normalize_client_epc(epc)?;
+        let job = NormalizedMaterialReceiptJob::from_request(request)?;
+        require_single_material_receipt(&job)?;
+        let (status, printer, mode, printer_status) = if local {
+            ("prepared", client_printer(&job.printer), client_print_mode(&job.print_mode),
+                "client_usb_pending".to_string())
+        } else {
+            let driver = self.driver()?;
+            let result = completed_print(driver.print_material_receipt(job.driver_request(&epc)).await)?;
+            ("printed", result.printer, result.mode, result.printer_status)
+        };
+        Ok(material_receipt_response(epc, String::new(), status, printer, mode, printer_status, job))
+    }
+
     pub async fn print_material_receipt_driver_first(
         &self,
         request: MaterialReceiptPrintRequest,

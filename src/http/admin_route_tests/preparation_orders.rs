@@ -303,6 +303,16 @@ async fn material_recipe_is_saved_without_a_product_order() {
 async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls() {
     let _serial = DATABASE_GATE.lock().await;
     let fixture = Fixture::create().await;
+    sqlx::raw_sql(
+        "INSERT INTO mini_item_groups(name,is_group) VALUES ('Rulon',true) ON CONFLICT DO NOTHING;
+         INSERT INTO mini_items(code,name,uom,item_group) VALUES ('list-film','List film','Kg','Rulon');
+         INSERT INTO mini_warehouses(id,name) VALUES ('cut-ready','Tayyor rulon ombori');
+         INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
+         VALUES ('warehouse','Tayyor rulon ombori','Tayyor rulon ombori','tayyorlov_masteri','preparation-list-master');",
+    )
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
     let first = fixture.seed_order("8970", "list-film", false).await;
     let second = fixture.seed_order("8971", "list-film", false).await;
     sqlx::query("UPDATE mini_order_products SET layers_json=$1 WHERE order_id=ANY($2)")
@@ -367,7 +377,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     };
     let plan = json!({
         "request_id":"test-cut-first", "material_id":"list-film", "micron":30,
-        "width_mm":2100.0, "parent_metres":10000.0,
+        "width_mm":2100.0, "parent_metres":10000.0, "warehouse":"Tayyor rulon ombori",
         "orders":[
             {"order_id":first, "lanes":2, "width_mm":700.0, "metres":20000.0},
             {"order_id":second, "lanes":1, "width_mm":700.0, "metres":10000.0}
@@ -529,20 +539,48 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(code, StatusCode::OK, "{paused}");
     assert_eq!(paused["job"]["roll_detached"], false);
     let rolls = json!([
-        {"order_id":first,"variant_index":null,"metres":750.0},
-        {"order_id":second,"variant_index":null,"metres":750.0}
+        {"order_id":first,"variant_index":null,"metres":750.0,"kg":23.4},
+        {"order_id":second,"variant_index":null,"metres":750.0,"kg":24.1}
     ]);
     let detach = json!({"request_id":"test-detach-1","revision":2,"action":"detach_roll","rolls":rolls});
     assert_eq!(call("POST", &action, &workers[1-winner].0, detach.clone()).await.0, StatusCode::FORBIDDEN);
     let mut invalid = detach.clone();
+    invalid["rolls"][0]["kg"] = Value::Null;
+    assert_eq!(call("POST", &action, token, invalid.clone()).await.0, StatusCode::BAD_REQUEST);
+    invalid["rolls"][0]["kg"] = json!(23.4);
     invalid["rolls"][0]["order_id"] = json!("zakaz-other");
     assert_eq!(call("POST", &action, token, invalid).await.0, StatusCode::BAD_REQUEST);
     let (code, detached) = call("POST", &action, token, detach.clone()).await;
     assert_eq!(code, StatusCode::OK, "{detached}");
     assert_eq!(detached["job"]["status"], "paused");
     assert_eq!(detached["job"]["roll_detached"], true);
-    assert_eq!(detached["job"]["detached_rolls"], rolls);
-    assert_eq!(call("POST", &action, token, detach.clone()).await, (code, detached));
+    let saved_rolls = detached["job"]["detached_rolls"].clone();
+    let barcode = saved_rolls[0]["barcode"].as_str().unwrap();
+    assert_eq!(saved_rolls[0]["metres"], 750.0);
+    assert_eq!(saved_rolls[0]["kg"], 23.4);
+    assert_ne!(saved_rolls[1]["barcode"], barcode);
+    assert_eq!(call("POST", &action, token, detach.clone()).await.1, detached);
+
+    let (status, assets) = call("GET",
+        "/v1/mobile/admin/inventory/assets?warehouse_id=cut-ready&asset_kind=raw_material&stock_use=prepared_roll",
+        &fixture.master, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{assets}");
+    assert_eq!(assets.as_array().unwrap().len(), 2);
+    assert!(assets.as_array().unwrap().iter().any(|row| row["identifier"] == barcode));
+    let label_path = format!("{CUT}/queue/{first_id}/label");
+    let label_request = json!({"barcode":barcode,"printer":"godex","print_mode":"label"});
+    assert_eq!(call("POST", &label_path, &workers[1-winner].0, label_request.clone()).await.0,
+        StatusCode::FORBIDDEN);
+    let foreign = format!("{CUT}/queue/{second_id}/label");
+    assert_eq!(call("POST", &foreign, token, label_request.clone()).await.0, StatusCode::FORBIDDEN);
+    let (status, label) = call("POST", &label_path, token, label_request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{label}");
+    assert_eq!(label["epc"], barcode);
+    assert_eq!(label["item_code"], "list-film");
+    assert_eq!(label["item_name"], "List film 700/30");
+    assert_eq!(label["length_m"], 750.0);
+    assert_eq!(label["net_qty"], 23.4);
+    assert_eq!(call("POST", &label_path, token, label_request).await.1, label);
     assert_eq!(call("POST", &next_action, token,
         json!({"request_id":"test-start-next","revision":1,"action":"start"})).await.0, StatusCode::CONFLICT);
     let (code, remainder) = call("POST", &action, token,
@@ -554,7 +592,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     again["revision"] = json!(4);
     assert_eq!(call("POST", &action, token, again).await.0, StatusCode::CONFLICT);
     let mut complete = json!({"request_id":"test-complete-1","revision":4,"action":"complete",
-        "rolls":[{"order_id":first,"metres":9650.0}]});
+        "rolls":[{"order_id":first,"metres":9650.0,"kg":120.5}]});
     assert_eq!(call("POST", &action, token, complete.clone()).await.0, StatusCode::BAD_REQUEST);
     complete["remainder_m"] = json!(0.0);
     assert_eq!(call("POST", &action, token, complete.clone()).await.0, StatusCode::CONFLICT);
@@ -563,16 +601,21 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(code, StatusCode::OK, "{resumed}");
     assert_eq!(resumed["job"]["status"], "in_progress");
     assert_eq!(resumed["job"]["roll_detached"], false);
-    assert_eq!(resumed["job"]["detached_rolls"], rolls);
+    assert_eq!(resumed["job"]["detached_rolls"], saved_rolls);
     complete["revision"] = json!(5);
     complete["remainder_m"] = json!(20.5);
     let (status, finished) = call("POST", &action, token, complete).await;
     assert_eq!(status, StatusCode::OK, "{finished}");
     assert_eq!(finished["job"]["reported_remainder_m"], json!(125.0));
-    let all_rolls = json!([
-        rolls[0].clone(), rolls[1].clone(),
-        {"order_id":first,"variant_index":null,"metres":9650.0}
-    ]);
+    let all_rolls = finished["job"]["completion"]["rolls"].clone();
+    assert_eq!(all_rolls.as_array().unwrap().len(), 3);
+    assert_eq!(all_rolls[0], saved_rolls[0]);
+    assert_eq!(all_rolls[1], saved_rolls[1]);
+    assert_eq!(all_rolls[2]["metres"], 9650.0);
+    assert_eq!(all_rolls[2]["kg"], 120.5);
+    let stock_count: i64 = sqlx::query_scalar("SELECT count(*) FROM mini_raw_material_stock")
+        .fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(stock_count, 3);
     let (status, daily) = call("GET", &format!("{CUT}/daily"), token, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{daily}");
     assert_eq!(daily["jobs"][0]["completion"]["rolls"], all_rolls);
@@ -617,29 +660,38 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         let (status, job) = call("POST", &next_action, token, command).await;
         assert_eq!(status, StatusCode::OK, "{job}");
         if job["job"]["status"] == "completed" {
-            assert_eq!(job["job"]["completion"]["rolls"], rolls);
+            let completed_rolls = job["job"]["completion"]["rolls"].as_array().unwrap();
+            assert_eq!(completed_rolls.len(), 2);
+            assert!(completed_rolls.iter().all(|roll| roll["barcode"].is_string()));
         }
     }
     // Simulate work that had already been paused by an older client.
     sqlx::query("UPDATE mini_preparation_cutting_jobs
-        SET status='paused', worker_id=$2, started_at=now(), plan=plan-'preparation_formula'
+        SET status='paused', worker_id=$2, started_at=now(), plan=plan-'preparation_formula'-'warehouse'
         WHERE id=$1")
         .bind(legacy_id)
         .bind(&workers[winner].1)
         .execute(&fixture.pool)
         .await
         .unwrap();
+    let legacy_edit = format!("{work_map}/{legacy_id}/edit");
+    let warehouse = json!({"revision":1,"warehouse":"Tayyor rulon ombori"});
+    assert_eq!(call("PATCH", &legacy_edit, token, warehouse.clone()).await.0, StatusCode::FORBIDDEN);
+    let (status, updated) = call("PATCH", &legacy_edit, &fixture.master, warehouse.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["job"]["plan"]["warehouse"], "Tayyor rulon ombori");
+    assert_eq!(call("PATCH", &legacy_edit, &fixture.master, warehouse).await.1, updated);
     for command in [
-        json!({"request_id":"legacy-resume","revision":1,"action":"resume"}),
-        json!({"request_id":"legacy-complete","revision":1,"action":"complete",
-            "remainder_m":0,"rolls":[{"order_id":first,"metres":1000}]}),
+        json!({"request_id":"legacy-resume","revision":2,"action":"resume"}),
+        json!({"request_id":"legacy-complete","revision":2,"action":"complete",
+            "remainder_m":0,"rolls":[{"order_id":first,"metres":1000,"kg":24}]}),
     ] {
         let (status, response) = call("POST", &legacy_action, token, command).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(response["error"], "Shnek formulasi biriktirilmagan.");
     }
     let (status, closed) = call("POST", &legacy_action, token,
-        json!({"request_id":"legacy-close","revision":1,"action":"complete",
+        json!({"request_id":"legacy-close","revision":2,"action":"complete",
             "remainder_m":0,"note":"Formula biriktirilmagan"})).await;
     assert_eq!(status, StatusCode::OK, "{closed}");
     assert_eq!(closed["job"]["completion"]["rolls"], json!([]));
