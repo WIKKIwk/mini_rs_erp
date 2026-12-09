@@ -92,7 +92,11 @@ impl AutomaticOrders {
                     ref_: pending.telegram_user_id.clone(),
                     display_name: pending.manager_name.clone(),
                 },
-                PendingOrderCompletion { saved, template },
+                PendingOrderCompletion {
+                    saved,
+                    template,
+                    document_order_number: None,
+                },
                 source,
             )
             .await

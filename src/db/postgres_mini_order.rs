@@ -3,13 +3,15 @@ use sqlx::PgPool;
 
 use crate::core::calculate_orders::CalculateOrderTemplate;
 use crate::core::mini_orders::{
-    MiniOrderError, MiniOrderSink, NewProductionOrder, OrderCreationMetadata, OrderMaterial,
-    OrderMaterialTask,
+    MiniOrderError, MiniOrderSink, NewProductionOrder, OrderCreationMetadata, OrderDocumentNumber,
+    OrderMaterial, OrderMaterialTask,
 };
+use crate::core::order_edit::OrderEditError;
 use crate::core::production_map::{ProductionMapDefinition, ProductionMapError, QueueActionActor};
 use crate::core::quantity::positive_erp_quantity;
 use crate::core::werka::models::SupplierItem;
 
+pub(crate) mod document_number;
 mod order_edit;
 
 #[derive(Clone)]
@@ -402,6 +404,11 @@ impl MiniOrderSink for PostgresMiniOrderSink {
         save_order_tx(&mut tx, &order.map, &order.template)
             .await
             .map_err(|_| ProductionMapError::StoreFailed)?;
+        if let Some(number) = &order.document_order_number {
+            document_number::save_tx(&mut tx, &order.map.id, number, &order.created_by)
+                .await
+                .map_err(|_| ProductionMapError::StoreFailed)?;
+        }
         if let Some(creation) = &order.creation {
             let program = crate::core::production_map::compile_map(&order.map)?;
             let response = serde_json::json!({"ok":true,"saved":{"map":order.map,"program":program},"template":quick_template});
@@ -441,6 +448,20 @@ impl MiniOrderSink for PostgresMiniOrderSink {
             }
         }
         Ok(synced)
+    }
+
+    async fn order_document_number(&self, order_id: &str) -> Result<OrderDocumentNumber, OrderEditError> {
+        document_number::read(&self.pool, order_id).await
+    }
+
+    async fn update_order_document_number(
+        &self,
+        order_id: &str,
+        number: &str,
+        expected_revision: i64,
+        actor: &QueueActionActor,
+    ) -> Result<OrderDocumentNumber, OrderEditError> {
+        document_number::update(&self.pool, order_id, number, expected_revision, actor).await
     }
 
     async fn order_calculation(

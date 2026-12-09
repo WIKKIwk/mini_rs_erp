@@ -4,6 +4,49 @@ pub struct OpenedOrderEditQuery {
 }
 
 #[derive(Deserialize)]
+struct UpdateOrderDocumentNumber {
+    number: String,
+    expected_revision: i64,
+}
+
+pub async fn production_map_order_document_number(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Query(query): Query<OpenedOrderEditQuery>,
+    body: Bytes,
+) -> Result<Response, AdminError> {
+    let principal = authorize_any_capability(
+        &state,
+        &headers,
+        &[
+            Capability::AdminAccess,
+            Capability::ProductionMapManage,
+            Capability::ProductionOrderEdit,
+        ],
+    )
+    .await?;
+    let id = query.id.trim();
+    let result = match method {
+        Method::GET => state.production_orders.order_document_number(id).await,
+        Method::PUT => {
+            let input: UpdateOrderDocumentNumber = parse_json(&body)?;
+            let number = crate::core::mini_orders::normalize_order_document_number(&input.number)
+                .map_err(opened_order_edit_error)?;
+            if number.is_empty() || input.expected_revision < 0 {
+                return Err(bad_request("order_document_number_invalid"));
+            }
+            state
+                .production_orders
+                .update_order_document_number(id, number, input.expected_revision, &queue_action_actor(&principal))
+                .await
+        }
+        _ => return Err(method_not_allowed()),
+    };
+    result.map(json_response).map_err(opened_order_edit_error)
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OpenedOrderEditRequest {
     original: crate::core::order_edit::OrderEditSource,

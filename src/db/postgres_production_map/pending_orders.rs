@@ -151,6 +151,13 @@ impl PendingOrderStore for PostgresPendingOrderStore {
         crate::db::postgres_mini_order::save_order_tx(&mut tx, &completion.saved.map, &order_snapshot)
             .await
             .map_err(store_error)?;
+        if let Some(number) = &completion.document_order_number {
+            crate::db::postgres_mini_order::document_number::save_tx(
+                &mut tx, id, number, created_by,
+            )
+            .await
+            .map_err(store_error)?;
+        }
         sqlx::query(
             "UPDATE mini_pending_orders SET completion_json=$2,completed_at=now() WHERE id=$1",
         )

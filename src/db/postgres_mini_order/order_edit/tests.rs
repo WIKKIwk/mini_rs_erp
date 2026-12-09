@@ -500,6 +500,28 @@ async fn order_edit_postgres_atomic_save_history_and_races() {
             .await
             .unwrap();
     assert_eq!(revision, 1, "rejected save must not mutate the order");
+    let actor = QueueActionActor::default();
+    let document = sink
+        .update_order_document_number("zakaz-1002", "DOC-001/26", 0, &actor)
+        .await
+        .expect("document metadata can be added to an order with activity");
+    assert_eq!(document.revision, 1);
+    assert!(matches!(
+        sink.update_order_document_number("zakaz-1002", "stale", 0, &actor).await,
+        Err(Error::Conflict)
+    ));
+    let document = sink
+        .update_order_document_number("zakaz-1002", "DOC-002/26", 1, &actor)
+        .await
+        .unwrap();
+    assert_eq!(document, sink.order_document_number("zakaz-1002").await.unwrap());
+    assert_eq!(document.number, "DOC-002/26");
+    let order_identity: (String, i64) =
+        sqlx::query_as("SELECT order_number, calculation_revision FROM mini_orders WHERE id='zakaz-1002'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(order_identity, ("1002".into(), 1));
 
     // New ordinary and quick-clone orders must persist their private input in
     // the same transaction as their map. Rejected writes must leave no order.
@@ -528,6 +550,7 @@ async fn order_edit_postgres_atomic_save_history_and_races() {
             quick_template: save_quick.then_some(template.clone()),
             template,
             owner_key: "admin".into(),
+            document_order_number: None,
             created_by: QueueActionActor {
                 role: "admin".into(),
                 ref_: "admin".into(),
@@ -535,8 +558,13 @@ async fn order_edit_postgres_atomic_save_history_and_races() {
             },
         }
     };
-    let create = make_order("2001", true);
+    let mut create = make_order("2001", true);
+    create.document_order_number = Some("0007-AB/26".into());
     let quick = sink.create_order_atomic(&create).await.unwrap().unwrap();
+    assert_eq!(
+        sink.order_document_number("zakaz-2001").await.unwrap().number,
+        "0007-AB/26"
+    );
     assert_eq!(quick.source_map_id, "template-zakaz-2001");
     let original_creation = sink.order_creation_metadata("zakaz-2001").await.unwrap();
     assert!(original_creation.created_at_unix.is_some());

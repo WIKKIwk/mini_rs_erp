@@ -19,6 +19,8 @@ pub struct PendingOrder {
 pub struct PendingOrderCompletion {
     pub saved: ProductionMapSaved,
     pub template: CalculateOrderTemplate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_order_number: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

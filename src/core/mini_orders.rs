@@ -3,6 +3,7 @@ use thiserror::Error;
 use sha2::{Digest, Sha256};
 
 use crate::core::calculate_orders::CalculateOrderTemplate;
+use crate::core::order_edit::OrderEditError;
 use crate::core::production_map::{ProductionMapDefinition, ProductionMapError, QueueActionActor};
 use crate::core::werka::models::SupplierItem;
 
@@ -33,6 +34,21 @@ pub struct NewProductionOrder {
     pub quick_template: Option<CalculateOrderTemplate>,
     pub owner_key: String,
     pub created_by: QueueActionActor,
+    pub document_order_number: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct OrderDocumentNumber {
+    pub number: String,
+    pub revision: i64,
+}
+
+pub(crate) fn normalize_order_document_number(value: &str) -> Result<&str, OrderEditError> {
+    let value = value.trim();
+    if value.chars().count() > 120 || value.chars().any(char::is_control) {
+        return Err(OrderEditError::Invalid("order_document_number_invalid".into()));
+    }
+    Ok(value)
 }
 
 /// Original creation metadata, independent of reusable templates and later edits.
@@ -125,6 +141,20 @@ pub trait MiniOrderSink: Send + Sync {
         _order_id: &str,
     ) -> Result<OrderCreationMetadata, MiniOrderError> {
         Ok(OrderCreationMetadata::default())
+    }
+
+    async fn order_document_number(&self, _order_id: &str) -> Result<OrderDocumentNumber, OrderEditError> {
+        Err(OrderEditError::Store)
+    }
+
+    async fn update_order_document_number(
+        &self,
+        _order_id: &str,
+        _number: &str,
+        _expected_revision: i64,
+        _actor: &QueueActionActor,
+    ) -> Result<OrderDocumentNumber, OrderEditError> {
+        Err(OrderEditError::Store)
     }
 
     async fn create_order_atomic(

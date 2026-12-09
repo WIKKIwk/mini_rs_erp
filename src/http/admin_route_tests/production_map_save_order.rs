@@ -15,6 +15,7 @@ impl MiniOrderSink for OrderCreatorSink {
     ) -> Result<Option<CalculateOrderTemplate>, crate::core::production_map::ProductionMapError>
     {
         assert_eq!(order.map.standard_print_side, None);
+        assert_eq!(order.document_order_number.as_deref(), Some("0007-AB/26"));
         self.0.lock().await.push(order.created_by.clone());
         Ok(None)
     }
@@ -49,6 +50,7 @@ async fn order_creator_comes_from_the_authenticated_principal_for_all_creator_ro
         map["standard_print_side"] = false.into();
         let body = serde_json::json!({
             "map": map,
+            "document_order_number": " 0007-AB/26 ",
             "created_by": {"role":"admin", "ref":"imposter", "display_name":"Imposter"},
             "template": {
                 "name":"Creator order", "product":"Creator order",

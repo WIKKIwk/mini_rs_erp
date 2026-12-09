@@ -342,6 +342,8 @@ struct ProductionMapSaveWithOrderRequest {
     /// `use` opens an independent order; `fork` also creates a reusable variant.
     #[serde(default)]
     template_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document_order_number: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -448,6 +450,7 @@ pub async fn production_map_auto_open(
             map,
             template: Some(template),
             template_action: String::new(),
+            document_order_number: None,
         },
     )
     .await

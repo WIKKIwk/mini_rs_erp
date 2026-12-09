@@ -3,6 +3,14 @@ async fn save_production_map_with_order(
     principal: &Principal,
     mut input: ProductionMapSaveWithOrderRequest,
 ) -> Result<Response, AdminError> {
+    input.document_order_number = input
+        .document_order_number
+        .as_deref()
+        .map(crate::core::mini_orders::normalize_order_document_number)
+        .transpose()
+        .map_err(opened_order_edit_error)?
+        .filter(|number| !number.is_empty())
+        .map(str::to_owned);
     if input.map.combo.is_some() && input.template.is_none() {
         return Err(bad_request("combo_template_required"));
     }
@@ -37,6 +45,12 @@ async fn save_production_map_with_order(
         "" | "use" | "update" | "fork" | "recover"
     ) {
         return Err(bad_request("template_action_invalid"));
+    }
+    if input.document_order_number.is_some()
+        && (!state.production_orders.enabled()
+            || !(is_sheet_order_map(&input.map) || input.map.id.starts_with("zakaz-draft-")))
+    {
+        return Err(bad_request("order_document_number_requires_new_order"));
     }
     if input.template_action == "use"
         && !is_sheet_order_map(&input.map)
@@ -106,6 +120,11 @@ async fn save_production_map_with_order(
         .raw_map(&map_id)
         .await
         .map_err(production_map_error)?;
+    if input.document_order_number.is_some()
+        && (previous.is_some() || !is_sheet_order_map(&input.map))
+    {
+        return Err(bad_request("order_document_number_requires_new_order"));
+    }
     if previous.as_ref().is_some_and(|map| map.combo.is_some()) && input.map.combo.is_none() {
         return Err(conflict("combo_reference_required"));
     }
@@ -195,6 +214,7 @@ async fn save_production_map_with_order(
                 quick_template,
                 owner_key: owner_key.clone(),
                 created_by: queue_action_actor(principal),
+                document_order_number: input.document_order_number,
             })
             .await;
         let saved_template = match created {

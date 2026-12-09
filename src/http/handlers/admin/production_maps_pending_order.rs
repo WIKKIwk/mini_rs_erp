@@ -77,7 +77,11 @@ async fn complete_pending_order(
             &pending.id,
             &principal_owner_key(principal),
             &queue_action_actor(principal),
-            PendingOrderCompletion { saved, template },
+            PendingOrderCompletion {
+                saved,
+                template,
+                document_order_number: input.document_order_number,
+            },
             source,
         )
         .await
