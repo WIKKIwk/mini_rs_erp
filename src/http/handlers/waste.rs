@@ -24,6 +24,7 @@ type ApiResponse = ([(header::HeaderName, &'static str); 1], Json<Value>);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/v1/mobile/waste/daily", get(daily))
         .route("/v1/mobile/waste/bins", get(list))
         .route("/v1/mobile/waste/bins/active", get(active))
         .route("/v1/mobile/waste/bins/detail", get(detail))
@@ -241,6 +242,62 @@ fn operator_capability(role: PrincipalRole, write: bool) -> Option<Capability> {
         PrincipalRole::HomashyoRezkachi => Capability::RawMaterialSplitAccess,
         _ => return None,
     })
+}
+
+#[derive(Deserialize)]
+struct DailyQuery {
+    date: String,
+}
+
+async fn daily(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<DailyQuery>,
+) -> Result<ApiResponse, ApiError> {
+    let principal = principal(&state, &headers).await?;
+    let day = chrono::NaiveDate::parse_from_str(&query.date, "%Y-%m-%d")
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_date", "Sanani tekshiring"))?;
+    let (unit, entries) = match principal.role {
+        PrincipalRole::Aparatchi
+            if state
+                .admin
+                .principal_has_capability(&principal, Capability::ApparatusQueueRead)
+                .await =>
+        {
+            let entries = store(&state)?
+                .daily_entries(&actor(&principal), day)
+                .await
+                .map_err(domain_error)?;
+            ("kg", entries)
+        }
+        PrincipalRole::TayyorlovIshchisi => {
+            if !state
+                .admin
+                .principal_is_active(&principal)
+                .await
+                .map_err(|_| domain_error(WasteBinError::StoreFailed))?
+            {
+                return Err(forbidden());
+            }
+            let preparation = state.preparation.as_ref().ok_or_else(|| {
+                error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "waste_unavailable",
+                    "Astatka qaydlari hozir mavjud emas",
+                )
+            })?;
+            let entries = preparation
+                .daily_cutting_remainders(&principal.ref_, day)
+                .await
+                .map_err(|err| {
+                    tracing::warn!(%err, "could not read daily preparation remainders");
+                    domain_error(WasteBinError::StoreFailed)
+                })?;
+            ("m", entries)
+        }
+        _ => return Err(forbidden()),
+    };
+    result(Ok(json!({"date": day.to_string(), "unit": unit, "entries": entries})))
 }
 
 #[derive(Deserialize)]

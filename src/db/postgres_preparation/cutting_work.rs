@@ -468,6 +468,34 @@ impl PostgresPreparationStore {
         Ok(jobs)
     }
 
+    pub(crate) async fn daily_cutting_remainders(
+        &self,
+        worker: &str,
+        day: chrono::NaiveDate,
+    ) -> Result<Vec<Value>, PreparationError> {
+        Ok(sqlx::query_scalar(
+            "SELECT jsonb_build_object(
+                'reference', 'Rulon #' || e.job_id,
+                'detail', j.plan->>'material_name',
+                'reason', CASE e.action
+                    WHEN 'complete' THEN 'Yakuniy astatka'
+                    ELSE 'Astatka topshirish' END,
+                'quantity', (e.command->>'remainder_m')::numeric,
+                'recorded_at', floor(EXTRACT(EPOCH FROM e.created_at))::bigint)
+             FROM mini_preparation_cutting_events e
+             JOIN mini_preparation_cutting_jobs j ON j.id=e.job_id
+             WHERE e.worker_id=$1 AND e.action IN ('remainder', 'complete')
+               AND (e.command->>'remainder_m')::numeric > 0
+               AND e.created_at >= ($2::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
+               AND e.created_at < (($2::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
+             ORDER BY e.created_at DESC, e.job_id DESC, e.revision DESC",
+        )
+        .bind(worker)
+        .bind(day.to_string())
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     pub(crate) async fn apply_cutting_command(
         &self,
         worker: &str,

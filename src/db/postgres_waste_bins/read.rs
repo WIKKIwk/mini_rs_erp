@@ -283,6 +283,32 @@ async fn bin_snapshot_with_scope(
 }
 
 impl PostgresWasteBinStore {
+    pub(crate) async fn daily_entries(
+        &self,
+        actor: &QueueActionActor,
+        day: chrono::NaiveDate,
+    ) -> Result<Vec<Value>, WasteBinError> {
+        Ok(sqlx::query_scalar(
+            "SELECT jsonb_build_object(
+                'reference', e.order_id,
+                'detail', COALESCE(a.name, e.apparatus_id),
+                'reason', e.reason,
+                'quantity', e.units::numeric / 1000000,
+                'recorded_at', floor(EXTRACT(EPOCH FROM e.created_at))::bigint)
+             FROM mini_waste_bin_entries e
+             LEFT JOIN mini_apparatus a ON a.id=e.apparatus_id
+             WHERE e.actor_role=$1 AND e.actor_ref=$2 AND e.units>0
+               AND e.created_at >= ($3::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
+               AND e.created_at < (($3::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
+             ORDER BY e.created_at DESC, e.id DESC",
+        )
+        .bind(&actor.role)
+        .bind(&actor.ref_)
+        .bind(day.to_string())
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     pub(crate) async fn cycle_matches_apparatus(
         &self,
         raw_code: &str,

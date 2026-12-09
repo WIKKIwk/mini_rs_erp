@@ -565,6 +565,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(resumed["job"]["roll_detached"], false);
     assert_eq!(resumed["job"]["detached_rolls"], rolls);
     complete["revision"] = json!(5);
+    complete["remainder_m"] = json!(20.5);
     let (status, finished) = call("POST", &action, token, complete).await;
     assert_eq!(status, StatusCode::OK, "{finished}");
     assert_eq!(finished["job"]["reported_remainder_m"], json!(125.0));
@@ -575,6 +576,29 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let (status, daily) = call("GET", &format!("{CUT}/daily"), token, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{daily}");
     assert_eq!(daily["jobs"][0]["completion"]["rolls"], all_rolls);
+    sqlx::query(
+        "UPDATE mini_preparation_cutting_events SET created_at=CASE action
+            WHEN 'remainder' THEN '2026-12-08 18:59:59+00'::timestamptz
+            ELSE '2026-12-08 19:00:00+00'::timestamptz END
+         WHERE job_id=$1 AND action IN ('remainder', 'complete')",
+    )
+    .bind(first_id)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let first_day = "/v1/mobile/waste/daily?date=2026-12-08";
+    let next_day = "/v1/mobile/waste/daily?date=2026-12-09";
+    for (path, expected) in [(first_day, 125.0), (next_day, 20.5)] {
+        let (status, report) = call("GET", path, token, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{report}");
+        assert_eq!(report["unit"], "m");
+        assert_eq!(report["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(report["entries"][0]["quantity"].as_f64(), Some(expected));
+    }
+    let (status, other_report) = call("GET", first_day, &workers[1-winner].0, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{other_report}");
+    assert_eq!(other_report["entries"], json!([]));
+    assert_eq!(call("GET", first_day, &fixture.master, Value::Null).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call("GET", &format!("{CUT}/daily"), &workers[1-winner].0, Value::Null)
         .await.1["jobs"], json!([]));
     let (_, next) = call("GET", &queue, token, Value::Null).await;
