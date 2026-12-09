@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use sqlx::PgPool;
 
@@ -452,6 +454,23 @@ impl MiniOrderSink for PostgresMiniOrderSink {
 
     async fn order_document_number(&self, order_id: &str) -> Result<OrderDocumentNumber, OrderEditError> {
         document_number::read(&self.pool, order_id).await
+    }
+
+    async fn order_document_numbers(
+        &self,
+        order_ids: &[String],
+    ) -> Result<BTreeMap<String, String>, MiniOrderError> {
+        if order_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows = sqlx::query_as::<_, (String, String)>(
+            "SELECT order_id, number FROM mini_order_document_numbers WHERE order_id = ANY($1)",
+        )
+        .bind(order_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| MiniOrderError::StoreFailed)?;
+        Ok(rows.into_iter().collect())
     }
 
     async fn update_order_document_number(

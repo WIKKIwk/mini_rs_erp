@@ -20,7 +20,8 @@ pub(super) async fn read_detail(
         if state.production_maps.snapshot_revision() != revision {
             continue;
         }
-        let projected = project(&snapshot, &[order_id.to_string()]);
+        let ids = [order_id.to_string()];
+        let projected = project(&snapshot, &ids);
         if projected.maps.len() != 1 {
             return Err(not_found("order_not_available"));
         }
@@ -31,6 +32,7 @@ pub(super) async fn read_detail(
             .order_creation_metadata(order_id)
             .await
             .map_err(|_| server_error("Buyurtma yaratilishi haqidagi ma’lumot yuklanmadi"))?;
+        let document_numbers = page_document_numbers(state, principal, &ids).await?;
         let map = &projected.maps[0].map;
         let qolip_in_rework = match state
             .qolip
@@ -53,6 +55,9 @@ pub(super) async fn read_detail(
             serde_json::json!({"role": actor.role, "ref": actor.ref_, "display_name": actor.display_name})
         }));
         payload["maps"][0]["qolip_in_rework"] = serde_json::json!(qolip_in_rework);
+        if let Some(number) = document_numbers.get(order_id) {
+            payload["maps"][0]["document_order_number"] = serde_json::json!(number);
+        }
         payload["ok"] = true.into();
         payload["projection"] = "order_detail_v1".into();
         payload["order_id"] = order_id.into();
@@ -73,6 +78,27 @@ pub(super) async fn read_detail(
         return Ok(json_response(payload));
     }
     Err(conflict("order_page_changed"))
+}
+
+async fn page_document_numbers(
+    state: &AppState,
+    principal: &Principal,
+    ids: &[String],
+) -> Result<BTreeMap<String, String>, AdminError> {
+    for &capability in ORDER_DOCUMENT_NUMBER_CAPABILITIES {
+        if state
+            .admin
+            .principal_has_capability_for_admin_workspace(principal, capability)
+            .await
+        {
+            return state
+                .production_orders
+                .order_document_numbers(ids)
+                .await
+                .map_err(|_| production_map_error(ProductionMapError::StoreFailed));
+        }
+    }
+    Ok(BTreeMap::new())
 }
 
 pub async fn production_map_closed_order_detail(

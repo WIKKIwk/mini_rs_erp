@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use thiserror::Error;
 use sha2::{Digest, Sha256};
@@ -145,6 +147,13 @@ pub trait MiniOrderSink: Send + Sync {
 
     async fn order_document_number(&self, _order_id: &str) -> Result<OrderDocumentNumber, OrderEditError> {
         Err(OrderEditError::Store)
+    }
+
+    async fn order_document_numbers(
+        &self,
+        _order_ids: &[String],
+    ) -> Result<BTreeMap<String, String>, MiniOrderError> {
+        Ok(BTreeMap::new())
     }
 
     async fn update_order_document_number(

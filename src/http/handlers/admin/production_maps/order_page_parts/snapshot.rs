@@ -3,6 +3,7 @@ use crate::db::{
     order_page_snapshot::PageTransaction,
     postgres::canonical_apparatus_service,
     postgres_calculate_order::PostgresCalculateOrderStore,
+    postgres_mini_order::PostgresMiniOrderSink,
     postgres_production_map::{
         PostgresProductionMapStore, pending_orders::PostgresPendingOrderStore,
     },
@@ -57,6 +58,8 @@ impl OrderReadSnapshot {
         }
         scoped.calculate_orders =
             std::sync::Arc::new(PostgresCalculateOrderStore::new(tx.pool().clone()));
+        scoped.production_orders =
+            std::sync::Arc::new(PostgresMiniOrderSink::new(tx.pool().clone()));
         Ok(Some(Self {
             state: scoped,
             stamp,

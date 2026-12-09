@@ -59,6 +59,17 @@ impl MiniOrderSink for OrderCreationTimeSink {
         })
     }
 
+    async fn order_document_numbers(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, String>, MiniOrderError> {
+        Ok(ids
+            .iter()
+            .filter(|id| id.as_str() == "zakaz-created-at")
+            .map(|id| (id.clone(), "DOC-000101/26".into()))
+            .collect())
+    }
+
     async fn save_order(
         &self,
         _: &crate::core::production_map::ProductionMapDefinition,
@@ -99,6 +110,13 @@ async fn admin_order_detail_loads_creation_time_only_for_the_requested_order() {
         .await
         .unwrap();
     assert_eq!(list.status(), StatusCode::OK);
+    let list = json_body(list).await;
+    assert_eq!(list["rows"]["zakaz-created-at"]["code"], "0101");
+    assert_eq!(
+        list["rows"]["zakaz-created-at"]["document_order_number"],
+        "DOC-000101/26"
+    );
+    assert!(list["rows"]["zakaz-unrelated"].get("document_order_number").is_none());
     assert!(
         sink.reads.lock().await.is_empty(),
         "list reads must not load detail metadata"
@@ -115,6 +133,8 @@ async fn admin_order_detail_loads_creation_time_only_for_the_requested_order() {
     let detail = json_body(response).await;
     assert_eq!(detail["maps"].as_array().unwrap().len(), 1);
     assert_eq!(detail["maps"][0]["map"]["id"], "zakaz-created-at");
+    assert_eq!(detail["maps"][0]["map"]["order_number"], "0101");
+    assert_eq!(detail["maps"][0]["document_order_number"], "DOC-000101/26");
     assert_eq!(detail["maps"][0]["created_at_unix"], 1_793_083_020_i64);
     assert_eq!(
         detail["maps"][0]["created_by"],

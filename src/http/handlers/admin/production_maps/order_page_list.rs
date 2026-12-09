@@ -321,16 +321,21 @@ pub(super) fn project_orders(
     ids: &[String],
     pending: &[&crate::core::pending_orders::PendingOrder],
     customers: &BTreeMap<String, String>,
+    document_numbers: &BTreeMap<String, String>,
 ) -> serde_json::Value {
     let rows = snapshot.maps.iter().filter(|saved| ids.contains(&saved.map.id)).map(|saved| {
         let id = &saved.map.id;
         let state = order_display_state(snapshot, id);
-        (id.clone(), serde_json::json!({
+        let mut row = serde_json::json!({
             "id":id, "code":display_code(&saved.map), "title":display_title(&saved.map),
             "customer_name":display_subtitle(&saved.map, customers.get(id).map(String::as_str)),
             "image_id":saved.map.image_id, "display_state":state,
             "watermarks":order_watermarks(snapshot, &saved.map, state),
-        }))
+        });
+        if let Some(number) = document_numbers.get(id) {
+            row["document_order_number"] = serde_json::json!(number);
+        }
+        (id.clone(), row)
     }).collect::<BTreeMap<_, _>>();
     let pending_rows = pending
         .iter()

@@ -408,8 +408,15 @@ async fn read_page_at(
         if query.search.is_empty() {
             customers = production_map_order_customers(state, &snapshot.maps).await;
         }
+        let document_numbers = page_document_numbers(state, principal, &selected).await?;
         finish_page_reads(end_reads).await?;
-        list::project_orders(&snapshot, &selected, &selected_pending, &customers)
+        list::project_orders(
+            &snapshot,
+            &selected,
+            &selected_pending,
+            &customers,
+            &document_numbers,
+        )
     } else {
         let projected = project(&snapshot, &selected);
         let calculation_templates = page_calculation_templates(&state, &projected.maps).await;

@@ -510,12 +510,26 @@ async fn order_edit_postgres_atomic_save_history_and_races() {
         sink.update_order_document_number("zakaz-1002", "stale", 0, &actor).await,
         Err(Error::Conflict)
     ));
+    let read_revision = || async {
+        sqlx::query_scalar::<_, i64>("SELECT SUM(ticks)::bigint FROM mini_order_page_revision")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let page_revision = read_revision().await;
     let document = sink
         .update_order_document_number("zakaz-1002", "DOC-002/26", 1, &actor)
         .await
         .unwrap();
     assert_eq!(document, sink.order_document_number("zakaz-1002").await.unwrap());
     assert_eq!(document.number, "DOC-002/26");
+    assert_eq!(read_revision().await, page_revision + 1);
+    assert_eq!(
+        sink.order_document_numbers(&["zakaz-1002".into(), "zakaz-unknown".into()])
+            .await
+            .unwrap(),
+        [("zakaz-1002".into(), "DOC-002/26".into())].into()
+    );
     let order_identity: (String, i64) =
         sqlx::query_as("SELECT order_number, calculation_revision FROM mini_orders WHERE id='zakaz-1002'")
             .fetch_one(&pool)

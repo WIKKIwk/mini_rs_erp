@@ -9,6 +9,12 @@ struct UpdateOrderDocumentNumber {
     expected_revision: i64,
 }
 
+const ORDER_DOCUMENT_NUMBER_CAPABILITIES: &[Capability] = &[
+    Capability::AdminAccess,
+    Capability::ProductionMapManage,
+    Capability::ProductionOrderEdit,
+];
+
 pub async fn production_map_order_document_number(
     State(state): State<AppState>,
     method: Method,
@@ -19,11 +25,7 @@ pub async fn production_map_order_document_number(
     let principal = authorize_any_capability(
         &state,
         &headers,
-        &[
-            Capability::AdminAccess,
-            Capability::ProductionMapManage,
-            Capability::ProductionOrderEdit,
-        ],
+        ORDER_DOCUMENT_NUMBER_CAPABILITIES,
     )
     .await?;
     let id = query.id.trim();
