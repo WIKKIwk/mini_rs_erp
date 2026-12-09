@@ -402,7 +402,17 @@ async fn send_production_map_live_snapshot(
             Ok(completion_request_decisions),
         ) => {
             let order_customers = production_map_order_customers(state, &snapshot.maps).await;
-            let payload = serde_json::json!({
+            let ids = snapshot.maps.iter().map(|saved| saved.map.id.clone()).collect::<Vec<_>>();
+            let numbers = if principal.role.is_apparatus_operator() {
+                // Scoped worker delta/HTTP already carries authorized numbers.
+                std::collections::BTreeMap::new()
+            } else {
+                match super::order_page::page_document_numbers(state, &ids).await {
+                    Ok(numbers) => numbers,
+                    Err(_) => return true,
+                }
+            };
+            let mut payload = serde_json::json!({
                 "ok": true,
                 "type": "snapshot",
                 // Monotonic snapshot revision. Clients ignore unknown fields
@@ -429,6 +439,9 @@ async fn send_production_map_live_snapshot(
                 "completion_requests": completion_requests,
                 "completion_request_decisions": completion_request_decisions,
             });
+            super::order_page::attach_document_numbers(
+                &mut payload["maps"], &numbers, &["map", "id"],
+            );
             match json_research::to_string(&payload) {
                 Ok(json) => {
                     let fingerprint = live_payload_fingerprint(&json);

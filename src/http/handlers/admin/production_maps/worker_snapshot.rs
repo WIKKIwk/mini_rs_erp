@@ -303,10 +303,15 @@ pub(super) async fn read_detail(
         let projected = super::order_page::project(&snapshot,&[order_id.to_string()]);
         if projected.maps.len() != 1 { return Err(not_found("worker_order_not_available")); }
         let customers = production_map_order_customers(state,&projected.maps).await;
+        let document_numbers =
+            super::order_page::page_document_numbers(state, &[order_id.to_owned()]).await?;
         let templates = super::order_page::page_calculation_templates(state,&projected.maps).await;
         let (_, latest_scope) = scope_token(state,principal).await?;
         if latest_scope != assignment_scope || state.production_maps.snapshot_revision() != revision { continue; }
         let mut payload = serde_json::to_value(projected).expect("serializable worker detail");
+        super::order_page::attach_document_numbers(
+            &mut payload["maps"], &document_numbers, &["map", "id"],
+        );
         payload["ok"] = true.into(); payload["projection"] = "worker_detail_v1".into();
         payload["apparatus"] = apparatus.into(); payload["order_id"] = order_id.into();
         payload["epoch"] = state.production_maps.snapshot_epoch().into(); payload["rev"] = revision.into();

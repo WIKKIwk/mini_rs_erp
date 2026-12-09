@@ -310,6 +310,8 @@ struct OrderRow {
     image_id: String,
     position: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    document_order_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cutting: Option<CuttingDimensions>,
 }
 
@@ -382,6 +384,7 @@ fn row(map: &ProductionMapDefinition, position: usize) -> OrderRow {
         customer_name: map.customer_name.trim().to_string(),
         image_id: map.image_id.clone(),
         position,
+        document_order_number: None,
         cutting: None,
     }
 }

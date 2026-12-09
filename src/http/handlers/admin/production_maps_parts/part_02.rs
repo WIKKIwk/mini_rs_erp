@@ -143,7 +143,7 @@ pub async fn production_map_sequence(
             // Canonical initial snapshot: same authority as the live stream
             // (`ProductionMapLiveSnapshot` + monotonic revision + maps).
             // Additive only: old mobiles ignore `rev`/`maps`.
-            let (snapshot, revision, scope, completed, requests, decisions, customers) =
+            let (snapshot, revision, scope, completed, requests, decisions, customers, document_numbers) =
                 if query.worker_scope || apparatus.is_empty() {
                     // HTTP bootstrap and state_delta_v1 use exactly the same
                     // actor-scoped extras and revision-consistent read. This
@@ -172,6 +172,7 @@ pub async fn production_map_sequence(
                         view.requests,
                         view.decisions,
                         Some(view.customers),
+                        view.document_numbers,
                     )
                 } else {
                     let (snapshot, revision) = state
@@ -195,6 +196,7 @@ pub async fn production_map_sequence(
                         Vec::new(),
                         Vec::new(),
                         None,
+                        std::collections::BTreeMap::new(),
                     )
                 };
             if !apparatus.is_empty() {
@@ -250,6 +252,9 @@ pub async fn production_map_sequence(
                 payload["sequence_positions_by_apparatus"] =
                     serde_json::json!(&snapshot.sequence_positions_by_apparatus);
             }
+            order_page::attach_document_numbers(
+                &mut payload["maps"], &document_numbers, &["map", "id"],
+            );
             payload["completed_orders"] = serde_json::json!(completed);
             payload["completion_requests"] = serde_json::json!(requests);
             payload["completion_request_decisions"] = serde_json::json!(decisions);

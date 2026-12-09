@@ -60,6 +60,8 @@ struct TaskRow {
     id: String,
     code: String,
     order_number: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document_order_number: Option<String>,
     title: String,
     product_code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -360,6 +362,12 @@ async fn read_window(
                     .collect::<Vec<_>>();
                 (rows, selected.len(), missing.len(), revision)
             };
+            let mut rows = rows;
+            let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+            let mut numbers = super::order_page::page_document_numbers(state, &ids).await?;
+            for row in &mut rows {
+                row.document_order_number = numbers.remove(&row.id);
+            }
             // Database NOTIFY is commit-bound. Never stamp an earlier predicate
             // read with a later revision, or reuse changed assignment scopes.
             if revision != started_revision
@@ -427,6 +435,7 @@ fn row(
         id: map.id.clone(),
         code: code.to_string(),
         order_number: map.order_number.clone(),
+        document_order_number: None,
         title: if map.title.trim().is_empty() {
             product_title(map).to_string()
         } else {

@@ -162,6 +162,13 @@ async fn read_page_at(
             return Err(conflict("order_page_changed"));
         }
         let end = start + violations.len();
+        let ids = violations.iter().map(|item| item.order_id.clone()).collect::<Vec<_>>();
+        let numbers = page_document_numbers(state, &ids).await?;
+        if state.production_maps.snapshot_revision() != revision {
+            return Err(conflict("order_page_changed"));
+        }
+        let mut violations = serde_json::json!(violations);
+        attach_document_numbers(&mut violations, &numbers, &["order_id"]);
         let report = serde_json::json!({
             "ok": report.ok, "checked_order_count": report.checked_order_count,
             "checked_batch_count": report.checked_batch_count,
@@ -196,7 +203,14 @@ async fn read_page_at(
             return Err(conflict("order_page_changed"));
         }
         let end = start.saturating_add(limit).min(orders.len());
-        let mut items = serde_json::to_value(&orders[start..end]).unwrap();
+        let orders_page = &orders[start..end];
+        let ids = orders_page.iter().map(|order| order.order_id.clone()).collect::<Vec<_>>();
+        let numbers = page_document_numbers(state, &ids).await?;
+        if state.production_maps.snapshot_revision() != revision {
+            return Err(conflict("order_page_changed"));
+        }
+        let mut items = serde_json::to_value(orders_page).unwrap();
+        attach_document_numbers(&mut items, &numbers, &["order_id"]);
         for item in items.as_array_mut().unwrap() {
             // Log details are fetched only when the history row is expanded.
             item["history_version"] = format!(
@@ -382,6 +396,7 @@ async fn read_page_at(
     if state.production_maps.snapshot_revision() != revision {
         return Err(conflict("order_page_changed"));
     }
+    let document_numbers = page_document_numbers(state, &selected).await?;
     let mut payload = if query.projection == SEQUENCE_LIST_PROJECTION {
         if !snapshot.sequence_versions.contains_key(apparatus)
             || !snapshot
@@ -403,12 +418,17 @@ async fn read_page_at(
             )
             .await;
         }
-        list::project(&snapshot, &selected, apparatus, &query.search, &customers)
+        let mut payload = list::project(&snapshot, &selected, apparatus, &query.search, &customers);
+        for (id, number) in &document_numbers {
+            if let Some(row) = payload["rows"].get_mut(id) {
+                row["document_order_number"] = serde_json::json!(number);
+            }
+        }
+        payload
     } else if query.projection == ORDERS_LIST_PROJECTION {
         if query.search.is_empty() {
             customers = production_map_order_customers(state, &snapshot.maps).await;
         }
-        let document_numbers = page_document_numbers(state, principal, &selected).await?;
         finish_page_reads(end_reads).await?;
         list::project_orders(
             &snapshot,
@@ -422,6 +442,7 @@ async fn read_page_at(
         let calculation_templates = page_calculation_templates(&state, &projected.maps).await;
         finish_page_reads(end_reads).await?;
         let mut payload = serde_json::to_value(projected).unwrap();
+        attach_document_numbers(&mut payload["maps"], &document_numbers, &["map", "id"]);
         payload["pending_orders"] = serde_json::json!(selected_pending);
         payload["calculation_templates"] = serde_json::json!(calculation_templates);
         payload["order_customers"] = serde_json::json!(

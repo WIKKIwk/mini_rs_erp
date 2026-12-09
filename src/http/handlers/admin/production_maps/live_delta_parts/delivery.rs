@@ -87,7 +87,17 @@ async fn refresh_feed(
             json_research::to_string(&worker_list::patch(before, &next)).expect("worker list patch serialization").into()
         } else {
             let common = state.production_state_live.snapshot_patch_for_protocol(&before.snapshot, &next.snapshot, data.compact);
-            super::live_hub::join_patch(&common, &personal_patch(before, &next))
+            let personal = personal_patch(before, &next);
+            if before.document_numbers != next.document_numbers
+                || (!next.document_numbers.is_empty() && common.contains(r#""maps":"#))
+            {
+                let mut patch = serde_json::from_str(&common).expect("canonical map patch");
+                attach_document_numbers_to_map_patch(&mut patch, before, &next);
+                patch.extend(personal);
+                json_research::to_string(&patch).expect("map patch serialization").into()
+            } else {
+                super::live_hub::join_patch(&common, &personal)
+            }
         };
         (patch.len() <= MAX_STATE_DELTA_BYTES.saturating_sub(512)).then_some(patch)
     });

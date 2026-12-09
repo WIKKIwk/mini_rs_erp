@@ -121,6 +121,22 @@ async fn admin_order_detail_loads_creation_time_only_for_the_requested_order() {
         sink.reads.lock().await.is_empty(),
         "list reads must not load detail metadata"
     );
+    let sequence = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/mobile/admin/production-maps/order-page?view=sequence&apparatus={PAGE_APPARATUS}&projection=sequence_list_v1"),
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(sequence.status(), StatusCode::OK);
+    let sequence = json_body(sequence).await;
+    assert_eq!(sequence["rows"]["zakaz-created-at"]["code"], "0101");
+    assert_eq!(
+        sequence["rows"]["zakaz-created-at"]["document_order_number"],
+        "DOC-000101/26"
+    );
     let response = app
         .oneshot(request(
             "GET",

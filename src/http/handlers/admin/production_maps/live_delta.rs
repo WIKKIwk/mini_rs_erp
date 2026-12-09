@@ -28,6 +28,7 @@ pub(super) struct LiveView {
     pub epoch: String,
     pub scope: String,
     pub customers: BTreeMap<String, String>,
+    pub document_numbers: BTreeMap<String, String>,
     pub completed: Vec<CompletedQueueOrder>,
     pub requests: Vec<CompletionRequestNotification>,
     pub decisions: Vec<CompletionRequestDecisionNotification>,
@@ -138,6 +139,8 @@ async fn read_view_consistent(
             continue;
         }
         let customers = production_map_order_customers(state, &snapshot.maps).await;
+        let ids = snapshot.maps.iter().map(|saved| saved.map.id.clone()).collect::<Vec<_>>();
+        let document_numbers = super::order_page::page_document_numbers(state, &ids).await?;
         if service.snapshot_revision() != revision {
             continue;
         }
@@ -152,6 +155,7 @@ async fn read_view_consistent(
             epoch: service.snapshot_epoch().to_string(),
             scope,
             customers,
+            document_numbers,
             completed,
             requests,
             decisions,
@@ -357,9 +361,35 @@ fn personal_patch(before: &LiveView, after: &LiveView) -> Map<String, Value> {
     patch
 }
 
+fn attach_document_numbers_to_map_patch(
+    patch: &mut Map<String, Value>,
+    before: &LiveView,
+    after: &LiveView,
+) {
+    if before.document_numbers != after.document_numbers {
+        for saved in &after.snapshot.maps {
+            let id = &saved.map.id;
+            if before.document_numbers.get(id) != after.document_numbers.get(id) {
+                let maps = patch
+                    .entry("maps")
+                    .or_insert_with(|| json!({"upsert": {}, "remove": []}));
+                maps["upsert"][id] = json!(saved);
+            }
+        }
+    }
+    if let Some(rows) = patch.get_mut("maps").and_then(|maps| maps["upsert"].as_object_mut()) {
+        for (id, row) in rows {
+            if let Some(number) = after.document_numbers.get(id) {
+                row["document_order_number"] = json!(number);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 fn view_patch(before: &LiveView, after: &LiveView) -> Map<String, Value> {
     let mut patch = snapshot_patch(&before.snapshot, &after.snapshot);
+    attach_document_numbers_to_map_patch(&mut patch, before, after);
     patch.extend(personal_patch(before, after));
     patch
 }

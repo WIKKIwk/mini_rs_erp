@@ -212,8 +212,12 @@ pub async fn production_map_closed_orders(
         .fully_completed_orders(200)
         .await
         .map_err(production_map_error)?;
+    let ids = closed_orders.iter().map(|order| order.order_id.clone()).collect::<Vec<_>>();
+    let numbers = super::order_page::page_document_numbers(&state, &ids).await?;
+    let mut rows = serde_json::json!(closed_orders);
+    super::order_page::attach_document_numbers(&mut rows, &numbers, &["order_id"]);
     Ok(json_response(serde_json::json!({
         "ok": true,
-        "closed_orders": closed_orders,
+        "closed_orders": rows,
     })))
 }

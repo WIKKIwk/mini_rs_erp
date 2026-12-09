@@ -21,7 +21,11 @@ pub async fn production_map_audit(
         .audit_production_workflow()
         .await
         .map_err(production_map_error)?;
-    Ok(json_response(report))
+    let ids = report.violations.iter().map(|item| item.order_id.clone()).collect::<Vec<_>>();
+    let numbers = order_page::page_document_numbers(&state, &ids).await?;
+    let mut payload = serde_json::json!(report);
+    order_page::attach_document_numbers(&mut payload["violations"], &numbers, &["order_id"]);
+    Ok(json_response(payload))
 }
 
 /// Capacity calendars and schedule reservations are shared planning state. Read

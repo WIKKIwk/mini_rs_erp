@@ -169,7 +169,7 @@ async fn read_list(
                 .map(|c| (c.map.id.as_str(), c))
                 .collect::<BTreeMap<_, _>>();
             let mut micron_counts = BTreeMap::new();
-            let rows = ids
+            let mut rows = ids
                 .iter()
                 .enumerate()
                 .filter_map(|(index, id)| {
@@ -211,6 +211,12 @@ async fn read_list(
                     .then_some(row)
                 })
                 .collect::<Vec<_>>();
+            let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+            let mut numbers = state.production_orders.order_document_numbers(&ids).await
+                .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "preparation_orders_read"))?;
+            for row in &mut rows {
+                row.document_order_number = numbers.remove(&row.id);
+            }
             // A display list only changes when its actual content changes.
             // Unrelated global writes advance rev but can keep a checkpoint.
             let version = list_version(&scope.key, epoch, &rows, &micron_counts);
@@ -401,6 +407,8 @@ pub async fn order_detail(
                 .order_detail_material_layers(&principal.ref_, &id, layers)
                 .await
                 .map_err(error)?;
+            let numbers = state.production_orders.order_document_numbers(std::slice::from_ref(&id)).await
+                .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "preparation_order_read"))?;
             if state.production_maps.snapshot_revision() != revision {
                 continue;
             }
@@ -412,6 +420,9 @@ pub async fn order_detail(
                 ..Default::default()
             })
             .expect("preparation order detail");
+            if let Some(number) = numbers.get(&id) {
+                payload["maps"][0]["document_order_number"] = json!(number);
+            }
             payload["ok"] = true.into();
             payload["projection"] = "order_detail_v1".into();
             payload["order_id"] = id.clone().into();

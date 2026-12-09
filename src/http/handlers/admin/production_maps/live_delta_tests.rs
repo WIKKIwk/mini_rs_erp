@@ -8,6 +8,7 @@ fn replay_view(revision: u64, scope: &str) -> LiveView {
         epoch: "epoch".into(),
         scope: scope.into(),
         customers: BTreeMap::new(),
+        document_numbers: BTreeMap::new(),
         completed: Vec::new(),
         requests: Vec::new(),
         decisions: Vec::new(),
@@ -314,6 +315,7 @@ fn colour_state_patch_does_not_repeat_285_unchanged_maps() {
         epoch: "epoch".into(),
         scope: "scope".into(),
         customers: BTreeMap::new(),
+        document_numbers: BTreeMap::new(),
         completed: vec![],
         requests: vec![],
         decisions: vec![],
@@ -337,6 +339,21 @@ fn colour_state_patch_does_not_repeat_285_unchanged_maps() {
     assert!(full_bytes > delta_bytes * 100);
     eprintln!(
         "synthetic 285-map snapshot: {full_bytes} bytes; colour state patch: {delta_bytes} bytes"
+    );
+
+    let number = "DOC-002/26";
+    let mut after = after;
+    after.document_numbers.insert("order-0".into(), number.into());
+    // A document change produces a scoped row update without a map payload.
+    let patch = view_patch(&before, &after);
+    assert_eq!(patch["maps"]["upsert"]["order-0"]["document_order_number"], number);
+    let worker_patch = worker_list::patch(&before, &after);
+    let row = &worker_patch["worker_list_rows"]["upsert"]["order-0"];
+    assert_eq!(row["document_order_number"], number);
+    assert!(!worker_patch.contains_key("maps"));
+    assert_eq!(
+        worker_list::payload(&after, false)["worker_list_rows"]["order-0"]["document_order_number"],
+        number
     );
 }
 

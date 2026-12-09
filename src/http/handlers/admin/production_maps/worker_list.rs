@@ -5,6 +5,11 @@ use super::*;
 fn fields(view: &LiveView) -> Value {
     let snapshot = &view.snapshot;
     let mut value = super::super::order_page::worker_list_fields(snapshot, &view.customers);
+    for (id, number) in &view.document_numbers {
+        if let Some(row) = value["worker_list_rows"].get_mut(id) {
+            row["document_order_number"] = json!(number);
+        }
+    }
     value["worker_pending_report_ids"] = json!(
         super::super::order_page::worker_pending_report_ids(snapshot, &view.completed)
     );

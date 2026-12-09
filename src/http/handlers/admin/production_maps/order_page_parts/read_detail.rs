@@ -32,7 +32,7 @@ pub(super) async fn read_detail(
             .order_creation_metadata(order_id)
             .await
             .map_err(|_| server_error("Buyurtma yaratilishi haqidagi ma’lumot yuklanmadi"))?;
-        let document_numbers = page_document_numbers(state, principal, &ids).await?;
+        let document_numbers = page_document_numbers(state, &ids).await?;
         let map = &projected.maps[0].map;
         let qolip_in_rework = match state
             .qolip
@@ -80,25 +80,28 @@ pub(super) async fn read_detail(
     Err(conflict("order_page_changed"))
 }
 
-async fn page_document_numbers(
+pub(super) async fn page_document_numbers(
     state: &AppState,
-    principal: &Principal,
     ids: &[String],
 ) -> Result<BTreeMap<String, String>, AdminError> {
-    for &capability in ORDER_DOCUMENT_NUMBER_CAPABILITIES {
-        if state
-            .admin
-            .principal_has_capability_for_admin_workspace(principal, capability)
-            .await
-        {
-            return state
-                .production_orders
-                .order_document_numbers(ids)
-                .await
-                .map_err(|_| production_map_error(ProductionMapError::StoreFailed));
+    state
+        .production_orders
+        .order_document_numbers(ids)
+        .await
+        .map_err(|_| production_map_error(ProductionMapError::StoreFailed))
+}
+
+pub(super) fn attach_document_numbers(
+    rows: &mut serde_json::Value,
+    numbers: &BTreeMap<String, String>,
+    id_path: &[&str],
+) {
+    for row in rows.as_array_mut().into_iter().flatten() {
+        let id = id_path.iter().fold(&*row, |value, key| &value[*key]);
+        if let Some(number) = id.as_str().and_then(|id| numbers.get(id)) {
+            row["document_order_number"] = serde_json::json!(number);
         }
     }
-    Ok(BTreeMap::new())
 }
 
 pub async fn production_map_closed_order_detail(
@@ -122,7 +125,12 @@ pub async fn production_map_closed_order_detail(
         .await
         .map_err(production_map_error)?
         .ok_or_else(|| not_found("closed_order_not_found"))?;
-    Ok(json_response(serde_json::json!(order)))
+    let numbers = page_document_numbers(&state, &[order.order_id.clone()]).await?;
+    let mut payload = serde_json::json!(order);
+    if let Some(number) = numbers.get(&order.order_id) {
+        payload["document_order_number"] = serde_json::json!(number);
+    }
+    Ok(json_response(payload))
 }
 
 fn valid_move_apparatus(id: &str) -> bool {
