@@ -19,6 +19,43 @@ pub(crate) fn wants_thumbnail(uri: &axum::http::Uri) -> bool {
     uri.query().is_some_and(|query| query.split('&').any(|value| value == "variant=thumb-v1"))
 }
 
+/// Call only after checking the caller can read this item's current cover.
+pub(crate) async fn load_item_cover(
+    state: &crate::app::AppState,
+    image_id: &str,
+    thumbnail: bool,
+) -> Result<
+    Option<crate::core::order_image_cache::CachedOrderImage>,
+    crate::core::calculate_orders::CalculateOrderError,
+> {
+    use crate::core::admin::models::MANUAL_ITEM_COVER_PREFIX;
+    use crate::core::calculate_orders::{CalculateOrderError, CalculateOrderImage};
+
+    if !image_id.starts_with(MANUAL_ITEM_COVER_PREFIX) {
+        return state
+            .order_image_cache
+            .get(state.calculate_orders.as_ref(), None, image_id, thumbnail)
+            .await;
+    }
+    state
+        .order_image_cache
+        .get_with_source(Some("manual-item-cover"), image_id, thumbnail, async {
+            let body = state
+                .admin
+                .manual_item_cover_bytes(image_id)
+                .await
+                .map_err(|_| CalculateOrderError::StoreFailed)?;
+            Ok(body.map(|body| CalculateOrderImage {
+                image_id: image_id.to_owned(),
+                image_name: "item-cover.webp".into(),
+                image_mime: "image/webp".into(),
+                image_size_bytes: body.len() as u64,
+                body,
+            }))
+        })
+        .await
+}
+
 pub(crate) fn image_response(
     image: crate::core::order_image_cache::CachedOrderImage,
     headers: &axum::http::HeaderMap,
@@ -53,11 +90,23 @@ pub(crate) fn optimize_order_image_for_store(
     body: &[u8],
     file_name: &str,
 ) -> Result<OptimizedOrderImage, &'static str> {
-    let image = image::load_from_memory(body).map_err(|_| "rasm o'qilmadi")?;
-    let (width, height) = (image.width(), image.height());
+    use image::{ImageFormat, ImageReader};
+    use std::io::Cursor;
+
+    let reader = ImageReader::new(Cursor::new(body))
+        .with_guessed_format()
+        .map_err(|_| "rasm o'qilmadi")?;
+    let format = reader
+        .format()
+        .filter(|format| matches!(format, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP))
+        .ok_or("rasm formati noto'g'ri")?;
+    let (width, height) = reader.into_dimensions().map_err(|_| "rasm o'qilmadi")?;
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > ORDER_IMAGE_MAX_PIXELS {
         return Err("rasm juda katta");
     }
+    let image = ImageReader::with_format(Cursor::new(body), format)
+        .decode()
+        .map_err(|_| "rasm o'qilmadi")?;
     let image = if width.max(height) > ORDER_IMAGE_MAX_EDGE_PX {
         image.thumbnail(ORDER_IMAGE_MAX_EDGE_PX, ORDER_IMAGE_MAX_EDGE_PX)
     } else {

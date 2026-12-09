@@ -1,6 +1,31 @@
 use super::*;
 
 #[tokio::test]
+async fn item_cover_upload_checks_permissions_and_payload() {
+    let state = test_state();
+    let admin = session(&state, PrincipalRole::Admin).await;
+    let sales = session(&state, PrincipalRole::SalesManager).await;
+    let app = build_router(state);
+    let uri = "/v1/mobile/admin/items/image?code=ITEM-001&expected_image_id=";
+    for (token, status) in [
+        (&sales, StatusCode::FORBIDDEN),
+        (&admin, StatusCode::BAD_REQUEST),
+    ] {
+        let mut req = request("PUT", uri, token);
+        *req.body_mut() = Body::from("not an image");
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), status);
+        if status == StatusCode::BAD_REQUEST {
+            assert_eq!(json_body(response).await["error"], "item_cover_invalid_image");
+        }
+    }
+    let mut large = request("PUT", uri, &admin);
+    *large.body_mut() = Body::from(vec![0; 6 * 1024 * 1024 + 1]);
+    let response = app.oneshot(large).await.unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
 async fn admin_suppliers_page_filters_removed_and_counts_blocked_like_go() {
     let state = test_state();
     let token = session(&state, PrincipalRole::Admin).await;

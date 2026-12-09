@@ -1,4 +1,47 @@
 use super::*;
+use crate::core::admin::models::{ITEM_COVER_CHANGED, ITEM_COVER_UNSUPPORTED};
+
+pub const MAX_ITEM_COVER_BYTES: usize = 6 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+pub struct ReplaceItemCoverQuery {
+    code: String,
+    expected_image_id: String,
+}
+
+pub async fn replace_item_cover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ReplaceItemCoverQuery>,
+    body: Bytes,
+) -> Result<Response, AdminError> {
+    let principal = authorize_capability(&state, &headers, Capability::AdminAccess).await?;
+    if query.code.trim().is_empty() {
+        return Err(bad_request("item code is required"));
+    }
+    if body.is_empty() || body.len() > MAX_ITEM_COVER_BYTES {
+        return Err(bad_request("item_cover_invalid_size"));
+    }
+    let optimized = tokio::task::spawn_blocking(move || {
+        super::super::calculate_image::optimize_order_image_for_store(&body, "item-cover.webp")
+    })
+    .await
+    .map_err(|_| server_error("item image processing failed"))?
+    .map_err(|_| bad_request("item_cover_invalid_image"))?;
+    let actor = format!("{}:{}", profile_role_key(&principal.role), principal.ref_);
+    let updated = state
+        .admin
+        .replace_item_cover(&query.code, &query.expected_image_id, &actor, &optimized.body)
+        .await
+        .map_err(|error| match error {
+            AdminPortError::NotFound => not_found("item not found"),
+            AdminPortError::InvalidInput(message) if message == ITEM_COVER_CHANGED => conflict(message),
+            AdminPortError::InvalidInput(message) if message == ITEM_COVER_UNSUPPORTED => bad_request(message),
+            _ => server_error("item image save failed"),
+        })?;
+    state.qolip.notify_storage_changed();
+    Ok(json_response(updated))
+}
 
 #[derive(Debug, Deserialize)]
 pub struct AdminItemDetailQuery {
@@ -44,9 +87,8 @@ pub async fn item_cover_image(
     {
         return Err(not_found("rasm topilmadi"));
     }
-    let image = state.order_image_cache.get(
-        state.calculate_orders.as_ref(),
-        None,
+    let image = super::super::calculate_image::load_item_cover(
+        &state,
         image_id,
         crate::http::handlers::calculate_image::wants_thumbnail(&uri),
     ).await

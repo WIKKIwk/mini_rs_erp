@@ -324,6 +324,16 @@ pub struct AdminItemDetail {
     pub customers: Vec<CustomerDirectoryEntry>,
 }
 
+pub(crate) const MANUAL_ITEM_COVER_PREFIX: &str = "item-cover-";
+pub(crate) const ITEM_COVER_CHANGED: &str = "item_cover_changed";
+pub(crate) const ITEM_COVER_UNSUPPORTED: &str = "item_cover_unsupported";
+
+#[derive(Debug, Serialize)]
+pub struct AdminItemCoverUpdate {
+    pub cover_image_id: String,
+    pub updated_at_unix: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminCreateItemGroupRequest {
     pub name: String,

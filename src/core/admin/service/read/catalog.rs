@@ -66,6 +66,13 @@ impl AdminService {
         catalog.item_cover_image_ids(&codes).await
     }
 
+    pub(crate) async fn manual_item_cover_bytes(
+        &self,
+        image_id: &str,
+    ) -> Result<Option<Vec<u8>>, AdminPortError> {
+        self.read_port()?.manual_item_cover_bytes(image_id).await
+    }
+
     pub async fn items_page_by_group(
         &self,
         group: &str,

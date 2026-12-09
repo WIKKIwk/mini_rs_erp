@@ -92,6 +92,17 @@ impl AdminWritePort for PostgresAdminCatalogStore {
         self.update_item_identity(original_code, code, name).await
     }
 
+    async fn replace_item_cover(
+        &self,
+        code: &str,
+        expected_image_id: &str,
+        updated_by: &str,
+        body: &[u8],
+    ) -> Result<crate::core::admin::models::AdminItemCoverUpdate, AdminPortError> {
+        self.save_manual_item_cover(code, expected_image_id, updated_by, body)
+            .await
+    }
+
     async fn delete_item(&self, code: &str) -> Result<(), AdminPortError> {
         self.delete_item_safely(code).await
     }

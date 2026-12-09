@@ -372,18 +372,69 @@ async fn postgres_admin_item_update_preserves_details_and_live_references() {
     let qolip_store = crate::db::postgres_qolip::PostgresQolipStore::new(pool.clone());
     let images = qolip_store.catalog_image_refs(&["ITEM-NEW".into(), "ITEM-OLD".into()]).await.unwrap();
     assert_eq!(images, [("item-new".into(), "PHOTO-ORDER".into(), "PHOTO-001".into())]);
-    sqlx::query("DELETE FROM mini_production_maps WHERE id = 'PHOTO-ORDER'")
+    let manual = store
+        .replace_item_cover("ITEM-NEW", "PHOTO-001", "admin:ADMIN-001", b"manual")
+        .await
+        .expect("save a separate manual cover");
+    let cover_id = manual.cover_image_id;
+    assert_eq!(
+        store.manual_item_cover_bytes(&cover_id).await.unwrap(),
+        Some(b"manual".to_vec()),
+    );
+    assert_eq!(
+        store.item_cover_image_ids(&["ITEM-NEW".into()]).await.unwrap(),
+        vec![("ITEM-NEW".into(), cover_id.clone())],
+    );
+    assert_eq!(
+        qolip_store.catalog_image_refs(&["ITEM-NEW".into()]).await.unwrap(),
+        vec![("item-new".into(), String::new(), cover_id.clone())],
+    );
+    assert!(matches!(
+        store.replace_item_cover("ITEM-NEW", "PHOTO-001", "admin:ADMIN-002", b"stale").await,
+        Err(AdminPortError::InvalidInput(message)) if message == "item_cover_changed"
+    ));
+    let original: (String, Vec<u8>) = sqlx::query_as(
+        "SELECT m.map_json->>'image_id', images.body
+         FROM mini_production_maps m JOIN mini_quick_order_images images
+           ON images.image_id = m.map_json->>'image_id'
+         WHERE m.id = 'PHOTO-ORDER'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("original order image remains intact");
+    assert_eq!(original, ("PHOTO-001".into(), b"x".to_vec()));
+    sqlx::raw_sql(
+        "INSERT INTO mini_quick_order_images
+             (owner_key, image_id, image_name, image_mime, image_size_bytes, body)
+         VALUES ('admin:ADMIN-001', 'PHOTO-002', 'photo.webp', 'image/webp', 1, 'y');
+         INSERT INTO mini_production_maps (id, product_code, title, map_json)
+         VALUES ('PHOTO-ORDER-NEW', 'ITEM-NEW', 'New photographed order',
+                 '{\"image_id\":\"PHOTO-002\"}');",
+    )
+    .execute(&pool)
+    .await
+    .expect("a new order still updates the automatic candidate");
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT cover_image_id FROM mini_items WHERE code = 'ITEM-NEW'")
+            .fetch_one(&pool).await.unwrap(),
+        "PHOTO-002",
+    );
+    sqlx::query("DELETE FROM mini_production_maps WHERE id IN ('PHOTO-ORDER', 'PHOTO-ORDER-NEW')")
         .execute(&pool)
         .await
         .expect("remove source order");
     let cover = store.item_detail("ITEM-NEW").await.unwrap();
-    assert_eq!(cover.cover_image_id, "PHOTO-001");
+    assert_eq!(cover.cover_image_id, cover_id);
     assert!(cover.order_image_order_id.is_empty());
 
     store
         .create_item("ORDINARY-001", "Ordinary", "Kg", "All Item Groups")
         .await
         .expect("ordinary item");
+    assert!(matches!(
+        store.replace_item_cover("ORDINARY-001", "", "admin:ADMIN-001", b"invalid").await,
+        Err(AdminPortError::InvalidInput(message)) if message == "item_cover_unsupported"
+    ));
     let bulk_error = store
         .update_item_groups_bulk(&["ORDINARY-001".to_string()], "Tayyor mahsulot / Paket")
         .await

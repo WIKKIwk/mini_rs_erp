@@ -88,14 +88,27 @@ impl AdminReadPort for PostgresAdminCatalogStore {
         item_codes: &[String],
     ) -> Result<Vec<(String, String)>, AdminPortError> {
         sqlx::query_as(
-            "SELECT code, cover_image_id
-             FROM mini_items
-             WHERE code = ANY($1::text[]) AND cover_image_id <> ''",
+            "SELECT items.code, COALESCE(manual.image_id, items.cover_image_id)
+             FROM mini_items items
+             LEFT JOIN mini_item_manual_covers manual ON manual.item_code = items.code
+             WHERE items.code = ANY($1::text[])
+               AND COALESCE(manual.image_id, items.cover_image_id) <> ''",
         )
         .bind(item_codes)
         .fetch_all(&self.pool)
         .await
         .map_err(|_| AdminPortError::LookupFailed)
+    }
+
+    async fn manual_item_cover_bytes(
+        &self,
+        image_id: &str,
+    ) -> Result<Option<Vec<u8>>, AdminPortError> {
+        sqlx::query_scalar("SELECT body FROM mini_item_manual_covers WHERE image_id = $1")
+            .bind(image_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| AdminPortError::LookupFailed)
     }
 
     async fn item_uoms(&self) -> Result<Vec<String>, AdminPortError> {

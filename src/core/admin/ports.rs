@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 
 use crate::core::admin::models::{
-    AdminDirectoryEntry, AdminItemDetail, AdminItemGroup, AdminState, AdminWarehouse,
+    AdminDirectoryEntry, AdminItemCoverUpdate, AdminItemDetail, AdminItemGroup, AdminState,
+    AdminWarehouse,
 };
 use crate::core::auth::ports::AuthConfigSink;
 use crate::core::werka::models::SupplierItem;
@@ -152,6 +153,13 @@ pub trait AdminReadPort: Send + Sync {
         _item_codes: &[String],
     ) -> Result<Vec<(String, String)>, AdminPortError> {
         Ok(Vec::new())
+    }
+
+    async fn manual_item_cover_bytes(
+        &self,
+        _image_id: &str,
+    ) -> Result<Option<Vec<u8>>, AdminPortError> {
+        Ok(None)
     }
 
     async fn item_groups(&self, query: &str, limit: usize) -> Result<Vec<String>, AdminPortError>;
@@ -343,6 +351,16 @@ pub trait AdminWritePort: Send + Sync {
     }
 
     async fn delete_item(&self, _code: &str) -> Result<(), AdminPortError> {
+        Err(AdminPortError::LookupFailed)
+    }
+
+    async fn replace_item_cover(
+        &self,
+        _code: &str,
+        _expected_image_id: &str,
+        _updated_by: &str,
+        _body: &[u8],
+    ) -> Result<AdminItemCoverUpdate, AdminPortError> {
         Err(AdminPortError::LookupFailed)
     }
 

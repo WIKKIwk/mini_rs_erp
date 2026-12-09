@@ -94,6 +94,18 @@ impl AdminService {
             .await
     }
 
+    pub(crate) async fn replace_item_cover(
+        &self,
+        code: &str,
+        expected_image_id: &str,
+        updated_by: &str,
+        body: &[u8],
+    ) -> Result<crate::core::admin::models::AdminItemCoverUpdate, AdminPortError> {
+        self.write_port()?
+            .replace_item_cover(code.trim(), expected_image_id.trim(), updated_by, body)
+            .await
+    }
+
     pub async fn delete_item(&self, code: &str) -> Result<(), AdminPortError> {
         let code = code.trim();
         if code.is_empty() {

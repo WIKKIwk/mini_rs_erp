@@ -1,7 +1,10 @@
 use sqlx::{Postgres, Transaction};
 
 use crate::core::admin::item_customer_policy::item_group_requires_customer;
-use crate::core::admin::models::AdminItemDetail;
+use crate::core::admin::models::{
+    AdminItemCoverUpdate, AdminItemDetail, ITEM_COVER_CHANGED, ITEM_COVER_UNSUPPORTED,
+    MANUAL_ITEM_COVER_PREFIX,
+};
 use crate::core::admin::ports::{AdminPortError, AdminReadPort};
 use crate::db::postgres_admin_catalog::PostgresAdminCatalogStore;
 
@@ -22,12 +25,14 @@ impl PostgresAdminCatalogStore {
         let row = sqlx::query_as::<_, ItemDetailRow>(
             r#"
             SELECT items.code, items.name, items.uom, items.item_group,
-                   items.cover_image_id,
-                   mini_legacy_cover_order_id(items.cover_image_order_id, items.cover_image_id)
-                       AS cover_image_order_id,
+                   COALESCE(manual.image_id, items.cover_image_id) AS cover_image_id,
+                   CASE WHEN manual.image_id IS NULL
+                        THEN mini_legacy_cover_order_id(items.cover_image_order_id, items.cover_image_id)
+                        ELSE '' END AS cover_image_order_id,
                    EXTRACT(EPOCH FROM items.created_at)::bigint AS created_at_unix,
-                   EXTRACT(EPOCH FROM items.updated_at)::bigint AS updated_at_unix
+                   EXTRACT(EPOCH FROM GREATEST(items.updated_at, manual.updated_at))::bigint AS updated_at_unix
             FROM mini_items items
+            LEFT JOIN mini_item_manual_covers manual ON manual.item_code = items.code
             WHERE items.code = $1
             "#,
         )
@@ -53,6 +58,64 @@ impl PostgresAdminCatalogStore {
         .map(ItemCustomerRow::into_customer)
         .collect();
         Ok(row.into_detail(customers, is_finished_goods))
+    }
+
+    pub(super) async fn save_manual_item_cover(
+        &self,
+        code: &str,
+        expected_image_id: &str,
+        updated_by: &str,
+        body: &[u8],
+    ) -> Result<AdminItemCoverUpdate, AdminPortError> {
+        let mut tx = self.pool.begin().await.map_err(|_| AdminPortError::LookupFailed)?;
+        super::customer_policy::lock_item_customer_policy(&mut tx).await?;
+        let (group, automatic_id) = sqlx::query_as::<_, (String, String)>(
+            "SELECT item_group, cover_image_id FROM mini_items WHERE code = $1 FOR UPDATE",
+        )
+        .bind(code)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| AdminPortError::LookupFailed)?
+        .ok_or(AdminPortError::NotFound)?;
+        if group.trim().eq_ignore_ascii_case(crate::core::combo::COMBO_ITEM_GROUP)
+            || !super::customer_policy::group_requires_customer(&mut tx, &group).await?
+        {
+            return Err(AdminPortError::InvalidInput(ITEM_COVER_UNSUPPORTED.into()));
+        }
+
+        // Read the override after the item lock so simultaneous edits see the
+        // last committed cover. The order's cover and image are never written.
+        let current_id = sqlx::query_scalar::<_, String>(
+            "SELECT image_id FROM mini_item_manual_covers WHERE item_code = $1",
+        )
+        .bind(code)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| AdminPortError::LookupFailed)?
+        .unwrap_or(automatic_id);
+        if current_id != expected_image_id {
+            return Err(AdminPortError::InvalidInput(ITEM_COVER_CHANGED.into()));
+        }
+        let cover_image_id = format!("{MANUAL_ITEM_COVER_PREFIX}{:032x}", rand::random::<u128>());
+        let updated_at_unix = sqlx::query_scalar(
+            "INSERT INTO mini_item_manual_covers (item_code, image_id, body, updated_by)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (item_code) DO UPDATE SET image_id = EXCLUDED.image_id,
+                 body = EXCLUDED.body, updated_by = EXCLUDED.updated_by, updated_at = now()
+             RETURNING EXTRACT(EPOCH FROM updated_at)::bigint",
+        )
+        .bind(code)
+        .bind(&cover_image_id)
+        .bind(body)
+        .bind(updated_by)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| AdminPortError::LookupFailed)?;
+        tx.commit().await.map_err(|_| AdminPortError::LookupFailed)?;
+        Ok(AdminItemCoverUpdate {
+            cover_image_id,
+            updated_at_unix,
+        })
     }
 
     pub(super) async fn update_item_identity(

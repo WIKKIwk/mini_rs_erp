@@ -294,9 +294,12 @@ pub(super) async fn load_catalog_image_refs(
             SELECT unnest($1::text[]) AS code
         ),
         catalog AS (
-            SELECT DISTINCT ON (r.code) r.code, i.cover_image_order_id, i.cover_image_id
+            SELECT DISTINCT ON (r.code) r.code,
+                CASE WHEN manual.image_id IS NULL THEN i.cover_image_order_id ELSE '' END AS cover_image_order_id,
+                COALESCE(manual.image_id, i.cover_image_id) AS cover_image_id
             FROM requested r
             JOIN mini_items i ON lower(btrim(i.code)) = r.code
+            LEFT JOIN mini_item_manual_covers manual ON manual.item_code = i.code
             ORDER BY r.code, i.code
         )
         SELECT code, mini_legacy_cover_order_id(cover_image_order_id, cover_image_id), cover_image_id

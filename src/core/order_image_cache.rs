@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, OnceCell, Semaphore};
 
-use super::calculate_orders::{CalculateOrderError, CalculateOrderStorePort};
+use super::calculate_orders::{CalculateOrderError, CalculateOrderImage, CalculateOrderStorePort};
 
 pub const THUMBNAIL_EDGE: u32 = 256;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -60,6 +60,21 @@ impl OrderImageCache {
         image_id: &str,
         thumbnail: bool,
     ) -> Result<Option<CachedOrderImage>, CalculateOrderError> {
+        self.get_with_source(owner, image_id, thumbnail, async {
+            match owner {
+                Some(owner) => store.get_image(owner, image_id).await,
+                None => store.get_image_global(image_id).await,
+            }
+        }).await
+    }
+
+    pub(crate) async fn get_with_source(
+        &self,
+        owner: Option<&str>,
+        image_id: &str,
+        thumbnail: bool,
+        source: impl Future<Output = Result<Option<CalculateOrderImage>, CalculateOrderError>>,
+    ) -> Result<Option<CachedOrderImage>, CalculateOrderError> {
         // Owner-scoped calculate images must not reuse a global operator hit.
         let key = (owner.map(str::to_owned), image_id.to_string(), thumbnail);
         let cell = {
@@ -76,11 +91,7 @@ impl OrderImageCache {
             // Reserve capacity for zoom even when many workers scroll lists.
             let loads = if thumbnail { &self.thumbnail_loads } else { &self.full_loads };
             let _load = loads.acquire().await.map_err(|_| CalculateOrderError::StoreFailed)?;
-            let source = match owner {
-                Some(owner) => store.get_image(owner, image_id).await?,
-                None => store.get_image_global(image_id).await?,
-            };
-            let Some(source) = source else { return Ok::<_, CalculateOrderError>(None); };
+            let Some(source) = source.await? else { return Ok::<_, CalculateOrderError>(None); };
             let (body, mime) = if thumbnail {
                 let permit = self.decoders.clone().acquire_owned().await.map_err(|_| CalculateOrderError::StoreFailed)?;
                 let body = tokio::task::spawn_blocking(move || {

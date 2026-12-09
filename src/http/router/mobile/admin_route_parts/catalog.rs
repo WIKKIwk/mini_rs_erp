@@ -111,6 +111,11 @@ fn catalog_routes() -> Router<AppState> {
         .route("/v1/mobile/admin/items/detail", any(admin::item_detail))
         .route("/v1/mobile/admin/items/image/view", any(admin::item_cover_image))
         .route(
+            "/v1/mobile/admin/items/image",
+            axum::routing::put(admin::replace_item_cover)
+                .layer(DefaultBodyLimit::max(admin::MAX_ITEM_COVER_BYTES)),
+        )
+        .route(
             "/v1/mobile/admin/apparatus/options",
             any(admin::apparatus_options),
         )

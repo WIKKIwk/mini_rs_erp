@@ -70,8 +70,8 @@ pub async fn catalog_cover_image(
     {
         return Err(not_found());
     }
-    let image = state.order_image_cache.get(
-        state.calculate_orders.as_ref(), None, &query.image_id,
+    let image = super::super::calculate_image::load_item_cover(
+        &state, &query.image_id,
         super::super::calculate_image::wants_thumbnail(&uri),
     ).await.map_err(|_| qolip_error(QolipError::StoreFailed))?.ok_or_else(not_found)?;
     super::super::calculate_image::image_response(image, &headers)
