@@ -243,6 +243,7 @@ pub(crate) enum CuttingAction {
     Pause,
     Resume,
     Remainder,
+    DetachRoll,
     Complete,
 }
 
@@ -253,6 +254,7 @@ impl CuttingAction {
             Self::Pause => "pause",
             Self::Resume => "resume",
             Self::Remainder => "remainder",
+            Self::DetachRoll => "detach_roll",
             Self::Complete => "complete",
         }
     }
@@ -263,6 +265,7 @@ impl CuttingAction {
             (Self::Pause, "in_progress") => Some("paused"),
             (Self::Remainder, "in_progress") => Some("in_progress"),
             (Self::Remainder, "paused") => Some("paused"),
+            (Self::DetachRoll, "in_progress" | "paused") => Some("paused"),
             (Self::Complete, "in_progress" | "paused") => Some("completed"),
             _ => None,
         }
@@ -291,7 +294,11 @@ pub(crate) struct CuttingActualRoll {
 }
 
 impl CuttingCommand {
-    pub(crate) fn validate(&self, plan: &CuttingPlan) -> Result<(), PreparationError> {
+    pub(crate) fn validate(
+        &self,
+        plan: &CuttingPlan,
+        has_detached_rolls: bool,
+    ) -> Result<(), PreparationError> {
         let invalid = PreparationError::Invalid("Bichim hisoboti noto‘g‘ri");
         if !valid_request_id(&self.request_id)
             || self.revision < 0
@@ -310,21 +317,15 @@ impl CuttingCommand {
                     || (self.action == CuttingAction::Remainder
                         && (remainder == 0.0 || !self.rolls.is_empty()))
                     || (self.action == CuttingAction::Complete
+                        && !has_detached_rolls
                         && self.rolls.is_empty()
                         && self.note.trim().is_empty())
                 {
                     return Err(invalid);
                 }
-                if self.rolls.iter().any(|roll| {
-                    !positive(roll.metres)
-                        || !match (&roll.order_id, roll.variant_index) {
-                            (Some(id), None) => {
-                                plan.orders.iter().any(|order| &order.order_id == id)
-                            }
-                            (None, Some(index)) => index < plan.variants.len(),
-                            _ => false,
-                        }
-                }) {
+            }
+            CuttingAction::DetachRoll => {
+                if self.remainder_m.is_some() || self.rolls.is_empty() {
                     return Err(invalid);
                 }
             }
@@ -332,6 +333,16 @@ impl CuttingCommand {
                 return Err(invalid);
             }
             _ => {}
+        }
+        if self.rolls.iter().any(|roll| {
+            !positive(roll.metres)
+                || !match (&roll.order_id, roll.variant_index) {
+                    (Some(id), None) => plan.orders.iter().any(|order| &order.order_id == id),
+                    (None, Some(index)) => index < plan.variants.len(),
+                    _ => false,
+                }
+        }) {
+            return Err(invalid);
         }
         Ok(())
     }

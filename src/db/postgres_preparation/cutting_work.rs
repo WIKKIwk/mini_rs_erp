@@ -2,7 +2,8 @@ use super::PostgresPreparationStore;
 use crate::core::preparation::{
     PreparationError,
     cutting_work::{
-        CuttingAction, CuttingCandidate, CuttingCommand, CuttingPlan, CuttingPlanRequest,
+        CuttingAction, CuttingActualRoll, CuttingCandidate, CuttingCommand, CuttingPlan,
+        CuttingPlanRequest,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,27 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
     COALESCE((SELECT sum((e.command->>'remainder_m')::double precision)
         FROM mini_preparation_cutting_events e WHERE e.job_id=j.id AND e.action='remainder'), 0)
         AS reported_remainder_m,
-    (SELECT e.command FROM mini_preparation_cutting_events e
+    outputs.detached_rolls,
+    (j.status = 'paused' AND COALESCE((
+        SELECT e.action = 'pause' AND e.command->>'action' = 'detach_roll'
+        FROM mini_preparation_cutting_events e
+        WHERE e.job_id=j.id AND e.action IN ('start', 'pause', 'resume')
+        ORDER BY e.revision DESC LIMIT 1
+    ), false)) AS roll_detached,
+    (SELECT e.command || jsonb_build_object(
+        'rolls', outputs.detached_rolls || (e.command->'rolls'))
+        FROM mini_preparation_cutting_events e
         WHERE e.job_id=j.id AND e.action='complete') AS completion";
+
+const JOB_TABLE: &str = "mini_preparation_cutting_jobs j
+    CROSS JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(roll.value ORDER BY e.revision, roll.ordinality), '[]'::jsonb)
+            AS detached_rolls
+        FROM mini_preparation_cutting_events e
+        CROSS JOIN LATERAL jsonb_array_elements(e.command->'rolls')
+            WITH ORDINALITY AS roll(value, ordinality)
+        WHERE e.job_id=j.id AND e.action='pause' AND e.command->>'action'='detach_roll'
+    ) outputs";
 
 const QUEUE_ORDER: &str = "(j.status = 'pending' AND j.plan->>'preparation_formula' IS NULL),
     (j.status = 'pending'), j.queue_position NULLS LAST, j.id";
@@ -35,6 +55,8 @@ pub(crate) struct CuttingJob {
     started_at: Option<i64>,
     completed_at: Option<i64>,
     reported_remainder_m: f64,
+    detached_rolls: Json<Vec<CuttingActualRoll>>,
+    roll_detached: bool,
     completion: Option<Json<CuttingCommand>>,
 }
 
@@ -398,7 +420,7 @@ impl PostgresPreparationStore {
         let mut tx = self.pool.begin().await?;
         let team = super::workers::lock_master_team(&mut tx, master).await?;
         let mut jobs: Vec<CuttingJob> = sqlx::query_as(&format!(
-            "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j
+            "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
              WHERE j.team_id = $1 AND j.status = 'completed'
                AND ($2::bigint IS NULL OR (j.completed_at, j.id) < (
                    SELECT completed_at, id FROM mini_preparation_cutting_jobs
@@ -433,7 +455,7 @@ impl PostgresPreparationStore {
         day: chrono::NaiveDate,
     ) -> Result<Vec<CuttingJob>, PreparationError> {
         let jobs = sqlx::query_as(&format!(
-            "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j
+            "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
              WHERE j.worker_id=$1 AND j.status='completed'
                AND j.completed_at >= ($2::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
                AND j.completed_at < (($2::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
@@ -463,7 +485,7 @@ impl PostgresPreparationStore {
         {
             return Err(PreparationError::Forbidden);
         }
-        command.validate(&job.plan)?;
+        command.validate(&job.plan, !job.detached_rolls.is_empty())?;
         let payload = serde_json::to_value(&command).expect("validated cutting command");
         if let Some((last_worker, previous)) = sqlx::query_as::<_, (String, Value)>(
             "SELECT worker_id, command FROM mini_preparation_cutting_events WHERE job_id=$1 AND request_id=$2",
@@ -477,9 +499,14 @@ impl PostgresPreparationStore {
         if job.revision != command.revision {
             return Err(changed());
         }
+        if job.roll_detached && (command.action == CuttingAction::DetachRoll || !command.rolls.is_empty()) {
+            return Err(PreparationError::Conflict(
+                "Rulonlar yechilgan. Yangi rulonlarni yozish uchun ishni davom ettiring.",
+            ));
+        }
         let next = command.action.next(&job.status).ok_or_else(changed)?;
         let produces_rolls = matches!(command.action, CuttingAction::Start | CuttingAction::Resume)
-            || (command.action == CuttingAction::Complete && !command.rolls.is_empty());
+            || !command.rolls.is_empty();
         if job.plan.preparation_formula.is_none() && produces_rolls {
             return Err(PreparationError::Conflict(
                 "Shnek formulasi biriktirilmagan.",
@@ -506,10 +533,16 @@ impl PostgresPreparationStore {
                 completed_at=CASE WHEN $2='completed' THEN clock_timestamp() ELSE NULL END
              WHERE id=$1",
         ).bind(id).bind(next).bind(revision).bind(worker).execute(&mut *tx).await?;
+        // Detaching pauses the job. Keep the existing event category and record
+        // the exact operation and rolls in its command.
+        let event_action = match command.action {
+            CuttingAction::DetachRoll => CuttingAction::Pause,
+            action => action,
+        };
         sqlx::query(
             "INSERT INTO mini_preparation_cutting_events (job_id, revision, request_id, worker_id, action, command)
              VALUES ($1, $2, $3, $4, $5, $6)",
-        ).bind(id).bind(revision).bind(&command.request_id).bind(worker).bind(command.action.as_str())
+        ).bind(id).bind(revision).bind(&command.request_id).bind(worker).bind(event_action.as_str())
             .bind(payload).execute(&mut *tx).await?;
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
@@ -559,7 +592,7 @@ async fn read_queue(
     team: i64,
 ) -> Result<Vec<CuttingJob>, PreparationError> {
     let jobs = sqlx::query_as(&format!(
-        "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j
+        "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
          WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER}"
     ))
     .bind(team)
@@ -574,7 +607,7 @@ async fn read_job(
     id: i64,
 ) -> Result<CuttingJob, PreparationError> {
     sqlx::query_as(&format!(
-        "SELECT {JOB_FIELDS} FROM mini_preparation_cutting_jobs j WHERE j.team_id=$1 AND j.id=$2"
+        "SELECT {JOB_FIELDS} FROM {JOB_TABLE} WHERE j.team_id=$1 AND j.id=$2"
     ))
     .bind(team)
     .bind(id)

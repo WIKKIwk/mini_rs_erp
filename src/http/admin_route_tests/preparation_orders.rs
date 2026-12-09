@@ -524,24 +524,57 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let (_, worker_view) = call("GET", &queue, token, Value::Null).await;
     assert_eq!(worker_view["jobs"][1], edited["job"]);
 
-    for (revision, name, status) in [(1, "pause", "paused"), (2, "remainder", "paused"),
-        (3, "resume", "in_progress")] {
-        let mut command = json!({"request_id":format!("test-{name}-1"),"revision":revision,"action":name});
-        if name == "remainder" { command["remainder_m"] = json!(125.0); }
-        let (code, job) = call("POST", &action, token, command).await;
-        assert_eq!(code, StatusCode::OK, "{job}");
-        assert_eq!(job["job"]["status"], status);
-    }
+    let (code, paused) = call("POST", &action, token,
+        json!({"request_id":"test-pause-1","revision":1,"action":"pause"})).await;
+    assert_eq!(code, StatusCode::OK, "{paused}");
+    assert_eq!(paused["job"]["roll_detached"], false);
+    let rolls = json!([
+        {"order_id":first,"variant_index":null,"metres":750.0},
+        {"order_id":second,"variant_index":null,"metres":750.0}
+    ]);
+    let detach = json!({"request_id":"test-detach-1","revision":2,"action":"detach_roll","rolls":rolls});
+    assert_eq!(call("POST", &action, &workers[1-winner].0, detach.clone()).await.0, StatusCode::FORBIDDEN);
+    let mut invalid = detach.clone();
+    invalid["rolls"][0]["order_id"] = json!("zakaz-other");
+    assert_eq!(call("POST", &action, token, invalid).await.0, StatusCode::BAD_REQUEST);
+    let (code, detached) = call("POST", &action, token, detach.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{detached}");
+    assert_eq!(detached["job"]["status"], "paused");
+    assert_eq!(detached["job"]["roll_detached"], true);
+    assert_eq!(detached["job"]["detached_rolls"], rolls);
+    assert_eq!(call("POST", &action, token, detach.clone()).await, (code, detached));
+    assert_eq!(call("POST", &next_action, token,
+        json!({"request_id":"test-start-next","revision":1,"action":"start"})).await.0, StatusCode::CONFLICT);
+    let (code, remainder) = call("POST", &action, token,
+        json!({"request_id":"test-remainder-1","revision":3,"action":"remainder","remainder_m":125.0})).await;
+    assert_eq!(code, StatusCode::OK, "{remainder}");
+    assert_eq!(remainder["job"]["roll_detached"], true);
+    let mut again = detach;
+    again["request_id"] = json!("test-detach-again");
+    again["revision"] = json!(4);
+    assert_eq!(call("POST", &action, token, again).await.0, StatusCode::CONFLICT);
     let mut complete = json!({"request_id":"test-complete-1","revision":4,"action":"complete",
         "rolls":[{"order_id":first,"metres":9650.0}]});
     assert_eq!(call("POST", &action, token, complete.clone()).await.0, StatusCode::BAD_REQUEST);
     complete["remainder_m"] = json!(0.0);
+    assert_eq!(call("POST", &action, token, complete.clone()).await.0, StatusCode::CONFLICT);
+    let (code, resumed) = call("POST", &action, token,
+        json!({"request_id":"test-resume-1","revision":4,"action":"resume"})).await;
+    assert_eq!(code, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["job"]["status"], "in_progress");
+    assert_eq!(resumed["job"]["roll_detached"], false);
+    assert_eq!(resumed["job"]["detached_rolls"], rolls);
+    complete["revision"] = json!(5);
     let (status, finished) = call("POST", &action, token, complete).await;
     assert_eq!(status, StatusCode::OK, "{finished}");
     assert_eq!(finished["job"]["reported_remainder_m"], json!(125.0));
+    let all_rolls = json!([
+        rolls[0].clone(), rolls[1].clone(),
+        {"order_id":first,"variant_index":null,"metres":9650.0}
+    ]);
     let (status, daily) = call("GET", &format!("{CUT}/daily"), token, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{daily}");
-    assert_eq!(daily["jobs"][0]["completion"]["rolls"][0]["metres"], json!(9650.0));
+    assert_eq!(daily["jobs"][0]["completion"]["rolls"], all_rolls);
     assert_eq!(call("GET", &format!("{CUT}/daily"), &workers[1-winner].0, Value::Null)
         .await.1["jobs"], json!([]));
     let (_, next) = call("GET", &queue, token, Value::Null).await;
@@ -550,8 +583,19 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let (status, history) = call("GET", &completed, &fixture.master, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{history}");
     assert_eq!(history["jobs"][0]["id"], first_id);
-    assert_eq!(history["jobs"][0]["completion"]["rolls"][0]["metres"], json!(9650.0));
+    assert_eq!(history["jobs"][0]["completion"]["rolls"], all_rolls);
     assert_eq!(call("GET", &completed, &fixture.other, Value::Null).await.1["jobs"], json!([]));
+    for command in [
+        json!({"request_id":"test-next-start","revision":1,"action":"start"}),
+        json!({"request_id":"test-next-detach","revision":2,"action":"detach_roll","rolls":rolls}),
+        json!({"request_id":"test-next-complete","revision":3,"action":"complete","remainder_m":0}),
+    ] {
+        let (status, job) = call("POST", &next_action, token, command).await;
+        assert_eq!(status, StatusCode::OK, "{job}");
+        if job["job"]["status"] == "completed" {
+            assert_eq!(job["job"]["completion"]["rolls"], rolls);
+        }
+    }
     // Simulate work that had already been paused by an older client.
     sqlx::query("UPDATE mini_preparation_cutting_jobs
         SET status='paused', worker_id=$2, started_at=now(), plan=plan-'preparation_formula'
