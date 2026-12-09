@@ -279,20 +279,15 @@ async fn post_cutting_rolls(
     let epcs = GscaleEpcGenerator::new();
     let mut recorded = Vec::with_capacity(command.rolls.len());
     for roll in &command.rolls {
-        let (width, order_id) = if let Some(index) = roll.variant_index {
-            let variant = &plan.variants[index];
-            (variant.width_mm, variant.order_id.as_deref())
-        } else {
-            let order = plan.orders.iter().find(|order| Some(order.order_id.as_str()) == roll.order_id.as_deref())
-                .ok_or(PreparationError::Invalid("Rulon buyurtmasi topilmadi"))?;
-            (order.dimensions.width_mm, Some(order.order_id.as_str()))
-        };
+        let width = roll
+            .width_mm
+            .and_then(positive_erp_quantity)
+            .ok_or(PreparationError::Invalid("Keng rulon eni noto‘g‘ri"))?;
         let kg = roll.kg.and_then(positive_erp_quantity).ok_or(PreparationError::Invalid("Sof kg noto‘g‘ri"))?;
         let metres = positive_erp_quantity(roll.metres).ok_or(PreparationError::Invalid("Metraj noto‘g‘ri"))?;
         let barcode = epcs.next_epc();
         let input = CreateMaterialReceiptDraftInput {
             order_assignment: Some(json!({
-                "order_id": order_id,
                 "preparation_formula": plan.preparation_formula,
             })),
             item_code: item_code.clone(),
@@ -312,7 +307,7 @@ async fn post_cutting_rolls(
             PreparationError::StoreFailed
         })?;
         recorded.push(json!({
-            "order_id": roll.order_id, "variant_index": roll.variant_index,
+            "width_mm": width,
             "metres": metres, "kg": kg, "barcode": barcode,
         }));
     }
@@ -699,7 +694,7 @@ impl PostgresPreparationStore {
             tx.commit().await?;
             return Ok((job, None));
         }
-        command.validate(&job.plan, !job.detached_rolls.is_empty())?;
+        command.validate(!job.detached_rolls.is_empty())?;
         if job.revision != command.revision {
             return Err(changed());
         }

@@ -1,4 +1,5 @@
 use super::PreparationError;
+use crate::core::quantity::positive_erp_quantity;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -293,19 +294,18 @@ pub(crate) struct CuttingCommand {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CuttingActualRoll {
+    // Older saved commands retain these fields for idempotent retries.
     pub order_id: Option<String>,
     pub variant_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_mm: Option<f64>,
     pub metres: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kg: Option<f64>,
 }
 
 impl CuttingCommand {
-    pub(crate) fn validate(
-        &self,
-        plan: &CuttingPlan,
-        has_detached_rolls: bool,
-    ) -> Result<(), PreparationError> {
+    pub(crate) fn validate(&self, has_detached_rolls: bool) -> Result<(), PreparationError> {
         let invalid = PreparationError::Invalid("Bichim hisoboti noto‘g‘ri");
         if !valid_request_id(&self.request_id)
             || self.revision < 0
@@ -341,22 +341,64 @@ impl CuttingCommand {
             }
             _ => {}
         }
-        if self.rolls.iter().any(|roll| {
-            roll.kg.and_then(crate::core::quantity::positive_erp_quantity)
+        for roll in &self.rolls {
+            if roll.order_id.is_some() || roll.variant_index.is_some() {
+                return Err(PreparationError::Invalid(
+                    "Keng rulon uchun buyurtma yoki variant tanlanmaydi",
+                ));
+            }
+            if roll.width_mm.and_then(positive_erp_quantity).is_none() {
+                return Err(PreparationError::Invalid(
+                    "Har bir keng rulonning enini mm da kiriting",
+                ));
+            }
+            if positive_erp_quantity(roll.metres).is_none() {
+                return Err(invalid);
+            }
+            if roll.kg.and_then(positive_erp_quantity)
                 .is_none_or(|kg| kg < crate::core::gscale::MIN_BATCH_QTY_KG)
-        }) {
-            return Err(PreparationError::Invalid("Har bir rulonning sof kg qiymatini kiriting"));
-        }
-        if self.rolls.iter().any(|roll| {
-            crate::core::quantity::positive_erp_quantity(roll.metres).is_none()
-                || !match (&roll.order_id, roll.variant_index) {
-                    (Some(id), None) => plan.orders.iter().any(|order| &order.order_id == id),
-                    (None, Some(index)) => index < plan.variants.len(),
-                    _ => false,
-                }
-        }) {
-            return Err(invalid);
+            {
+                return Err(PreparationError::Invalid(
+                    "Har bir rulonning sof kg qiymatini kiriting",
+                ));
+            }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CuttingCommand;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn wide_roll_reports_require_width_and_no_order() {
+        for action in ["detach_roll", "complete"] {
+            let mut payload = json!({
+                "request_id": "wide-roll",
+                "revision": 1,
+                "action": action,
+                "rolls": [{"width_mm": 2510.0, "metres": 4750.0, "kg": 230.5}],
+            });
+            if action == "complete" {
+                payload["remainder_m"] = json!(0);
+            }
+            let validate = |value| {
+                serde_json::from_value::<CuttingCommand>(value).unwrap().validate(false)
+            };
+            assert!(validate(payload.clone()).is_ok());
+
+            let mut invalid = payload.clone();
+            for width in [Value::Null, json!(0), json!(-1)] {
+                invalid["rolls"][0]["width_mm"] = width;
+                assert!(validate(invalid.clone()).is_err());
+            }
+            for (field, value) in [("order_id", json!("order-1")), ("variant_index", json!(0))] {
+                let mut invalid = payload.clone();
+                invalid["rolls"][0][field] = value;
+                assert!(validate(invalid).is_err());
+            }
+        }
     }
 }
