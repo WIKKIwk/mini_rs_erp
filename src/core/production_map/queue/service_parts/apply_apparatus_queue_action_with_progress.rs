@@ -38,7 +38,7 @@ impl ProductionMapService {
         ) {
             return Ok(false);
         }
-        let canonical = self.resolve_canonical_apparatus_text(apparatus).await?;
+        let canonical = self.resolve_order_apparatus(apparatus, order_id).await?;
         if !apparatus::requires_qolip_scan(&canonical) {
             return Ok(false);
         }
@@ -69,7 +69,7 @@ impl ProductionMapService {
         {
             return Ok(());
         }
-        let canonical = self.resolve_canonical_apparatus_text(apparatus).await?;
+        let canonical = self.resolve_order_apparatus(apparatus, order_id).await?;
         if apparatus::requires_qolip_scan(&canonical)
             && !qolip_validation.is_some_and(|validation| {
                 validation.matches(&canonical.runtime.apparatus_id, order_id)

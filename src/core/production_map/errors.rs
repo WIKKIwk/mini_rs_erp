@@ -46,6 +46,8 @@ pub enum ProductionMapError {
     InvalidOrderQty,
     #[error("invalid print val size")]
     InvalidPrintValSize,
+    #[error("Flexo lak bosma apparatidan keyin majburiy ulanadi")]
+    InvalidFlexoLakRoute,
     #[error("node quantity must be positive: {0}")]
     InvalidNodeQty(String),
     #[error("invalid location: {0}")]

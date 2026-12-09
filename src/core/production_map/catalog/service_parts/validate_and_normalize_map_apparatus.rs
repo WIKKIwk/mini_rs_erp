@@ -7,7 +7,7 @@ impl ProductionMapService {
             .nodes
             .iter()
             .filter(|node| node.kind == ProductionMapNodeKind::Apparatus)
-            .filter_map(ProductionMapNode::canonical_apparatus_id)
+            .flat_map(|node| [node.canonical_apparatus_id(), node.base_apparatus_id()].into_iter().flatten())
             .collect::<BTreeSet<_>>();
         let mut configurations = std::collections::BTreeMap::new();
         let mut cut_ids = BTreeSet::new();
@@ -20,6 +20,7 @@ impl ProductionMapService {
             }
             configurations.insert(apparatus_id, canonical);
         }
+        super::flexo_lak::validate_route(map, &configurations)?;
         for node in map.nodes.iter().filter(|n| n.kind == ProductionMapNodeKind::Apparatus) {
             let Some(canonical) = node
                 .canonical_apparatus_id()
@@ -29,7 +30,7 @@ impl ProductionMapService {
             };
             let profile = &canonical.runtime.execution_profile;
             if profile.operation
-                == crate::core::apparatus_standard::ExecutionOperation::Print
+                == crate::core::apparatus_standard::ExecutionOperation::Print && !node.flexo_lak
             {
                 continue;
             }
@@ -118,7 +119,8 @@ impl ProductionMapService {
             let Some(map) = maps.iter().find(|item| item.id.trim() == map_id).cloned() else {
                 return Err(ProductionMapError::MapNotFound);
             };
-            if !move_allowed_by_id(&map, &from_id, &to_id)
+            if map.nodes.iter().any(|node| node.flexo_lak && node.apparatus_id == from)
+                || !move_allowed_by_id(&map, &from_id, &to_id)
                 || !crate::core::production_map::pechat::reroute_order_compatible(
                     &source,
                     &target,
@@ -135,6 +137,9 @@ impl ProductionMapService {
                 && !reassign_apparatus_nodes_by_id(&mut next, &from_id, &to_id)
             {
                 return Err(ProductionMapError::MoveNotAllowed);
+            }
+            if next.nodes.iter().any(|node| node.flexo_lak) {
+                self.validate_and_normalize_map_apparatus(&mut next).await?;
             }
             updated.push(next);
         }
@@ -184,7 +189,8 @@ impl ProductionMapService {
         let Some(map) = maps.iter().find(|map| map.id.trim() == map_id).cloned() else {
             return Err(ProductionMapError::MapNotFound);
         };
-        if !move_allowed_by_id(&map, &from_id, &to_id)
+        if map.nodes.iter().any(|node| node.flexo_lak && node.apparatus_id == from)
+            || !move_allowed_by_id(&map, &from_id, &to_id)
             || !crate::core::production_map::pechat::reroute_order_compatible(
                 &source,
                 &target,

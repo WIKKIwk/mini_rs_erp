@@ -112,7 +112,7 @@ impl ProductionMapService {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }
         let canonical = self
-            .resolve_canonical_apparatus_text(&selector.apparatus)
+            .resolve_order_apparatus(&selector.apparatus, &selector.order_id)
             .await?;
         let is_rezka = apparatus::is_rezka_apparatus(&canonical);
         let is_print = pechat::is_pechat_apparatus(&canonical);

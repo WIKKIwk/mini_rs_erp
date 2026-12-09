@@ -249,6 +249,11 @@ pub fn validate_template(template: &CalculateOrderTemplate) -> Result<(), Calcul
     if !template.variant_id.is_empty() && template.variant_id.trim() != template.id.trim() {
         return Err(CalculateOrderError::IdentityConflict);
     }
+    if template.production_options.as_ref().is_some_and(|o| {
+        o.flexo_lak && o.print_method != super::production_map::automatic::PrintMethod::Metal
+    }) {
+        return Err(CalculateOrderError::InvalidInput("Flexo lak uchun Temir bosmani tanlang".into()));
+    }
     if template
         .production_options
         .as_ref()

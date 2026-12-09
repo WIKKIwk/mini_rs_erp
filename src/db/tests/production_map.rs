@@ -830,6 +830,7 @@ fn test_map(id: &str, order_number: &str, product_code: &str) -> ProductionMapDe
 fn test_node(id: &str, kind: ProductionMapNodeKind, title: &str, y: f64) -> ProductionMapNode {
     let is_apparatus = kind == ProductionMapNodeKind::Apparatus;
     ProductionMapNode {
+        flexo_lak: false,
         id: id.to_string(),
         kind,
         title: title.to_string(),

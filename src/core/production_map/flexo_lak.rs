@@ -1,0 +1,139 @@
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+
+use crate::core::apparatus_standard::{
+    ApparatusId, EquipmentCapabilityCode, ExecutionOperation, MaterialExecutionPolicy,
+    ProcessTechnology, RuntimeApparatusConfiguration, ToolingExecutionPolicy,
+};
+use crate::core::calculate_orders::CalculateOrderTemplate;
+
+use super::{
+    ProductionMapDefinition, ProductionMapError, ProductionMapNodeKind, ProductionMapService,
+};
+
+const APPARATUS_ID: &str = "apparatus:default:asset-005";
+
+pub(super) fn supports(apparatus: &RuntimeApparatusConfiguration) -> bool {
+    apparatus.runtime.apparatus_id.as_str() == APPARATUS_ID
+        && apparatus.is_active()
+        && apparatus.has_coherent_source()
+        && super::pechat::is_flexo_apparatus(apparatus)
+}
+
+// Only the workflow changes. Queue, capacity and resource authorization keep
+// the physical machine's canonical apparatus ID.
+pub(super) fn for_order<'a>(
+    apparatus: &'a RuntimeApparatusConfiguration,
+    map: &ProductionMapDefinition,
+) -> Cow<'a, RuntimeApparatusConfiguration> {
+    if !supports(apparatus) || !map.nodes.iter().any(|node| node.flexo_lak) {
+        return Cow::Borrowed(apparatus);
+    }
+    let mut workflow = apparatus.clone();
+    let profile = &mut workflow.runtime.execution_profile;
+    profile.operation = ExecutionOperation::Laminate;
+    profile.color_station_count = None;
+    workflow
+        .runtime
+        .capabilities
+        .insert(EquipmentCapabilityCode::Laminate, 1);
+    workflow.material.policy = MaterialExecutionPolicy::NotRequired {
+        item_group_ids: Vec::new(),
+    };
+    workflow.material.tooling = ToolingExecutionPolicy::NotRequired;
+    Cow::Owned(workflow)
+}
+
+pub(super) fn is_lak_workflow(apparatus: &RuntimeApparatusConfiguration) -> bool {
+    let profile = &apparatus.runtime.execution_profile;
+    profile.operation == ExecutionOperation::Laminate
+        && profile.technology == ProcessTechnology::Flexographic
+}
+
+pub(crate) fn validate_template_route(
+    map: &ProductionMapDefinition,
+    template: &CalculateOrderTemplate,
+) -> Result<(), ProductionMapError> {
+    if map.nodes.iter().any(|node| node.flexo_lak)
+        != template
+            .production_options
+            .as_ref()
+            .is_some_and(|options| options.flexo_lak)
+    {
+        return Err(ProductionMapError::InvalidFlexoLakRoute);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_route(
+    map: &ProductionMapDefinition,
+    apparatus: &BTreeMap<ApparatusId, Arc<RuntimeApparatusConfiguration>>,
+) -> Result<(), ProductionMapError> {
+    let mut lacquer = map.nodes.iter().filter(|node| node.flexo_lak);
+    let Some(lak) = lacquer.next() else {
+        return Ok(());
+    };
+    let invalid = ProductionMapError::InvalidFlexoLakRoute;
+    if lacquer.next().is_some()
+        || lak.kind != ProductionMapNodeKind::Apparatus
+        || lak.apparatus_id != APPARATUS_ID
+        || !lak.alternative_group_id.is_empty()
+        || !lak.alternative_assigned_apparatus_id.is_empty()
+        || !lak
+            .canonical_apparatus_id()
+            .and_then(|id| apparatus.get(&id))
+            .is_some_and(|a| supports(a))
+        || map
+            .nodes
+            .iter()
+            .any(|node| node.id != lak.id && node.apparatus_id == APPARATUS_ID)
+    {
+        return Err(invalid);
+    }
+    let is_metal_print = |id: &str| {
+        map.nodes
+            .iter()
+            .find(|node| node.id == id && node.kind == ProductionMapNodeKind::Apparatus)
+            .and_then(|node| node.base_apparatus_id())
+            .and_then(|id| apparatus.get(&id))
+            .is_some_and(|a| {
+                super::pechat::is_pechat_apparatus(a)
+                    && a.runtime.execution_profile.technology == ProcessTechnology::Rotogravure
+            })
+    };
+    let mut incoming = map.edges.iter().filter(|edge| edge.to == lak.id).peekable();
+    if incoming.peek().is_none()
+        || incoming.any(|edge| !is_metal_print(&edge.from))
+        || map
+            .edges
+            .iter()
+            .any(|edge| is_metal_print(&edge.from) && edge.to != lak.id)
+        || map.nodes.iter().any(|node| {
+            node.kind == ProductionMapNodeKind::Apparatus
+                && !node.flexo_lak
+                && node
+                    .base_apparatus_id()
+                    .and_then(|id| apparatus.get(&id))
+                    .is_some_and(|a| super::pechat::is_flexo_apparatus(a))
+        })
+    {
+        return Err(invalid);
+    }
+    Ok(())
+}
+
+impl ProductionMapService {
+    pub(crate) async fn resolve_order_apparatus(
+        &self,
+        apparatus: &str,
+        order_id: &str,
+    ) -> Result<Arc<RuntimeApparatusConfiguration>, ProductionMapError> {
+        let canonical = self.resolve_canonical_apparatus_text(apparatus).await?;
+        if supports(&canonical)
+            && let Some(map) = self.raw_map(order_id).await?
+            && let Cow::Owned(workflow) = for_order(&canonical, &map)
+        {
+            return Ok(Arc::new(workflow));
+        }
+        Ok(canonical)
+    }
+}

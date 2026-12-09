@@ -134,7 +134,7 @@ impl ProductionMapService {
             return Err(ProductionMapError::PrintPreflightActive);
         }
 
-        let canonical = self.resolve_canonical_apparatus_text(apparatus).await?;
+        let canonical = self.resolve_order_apparatus(apparatus, order_id).await?;
         if !pechat::is_pechat_apparatus(&canonical) {
             return Err(ProductionMapError::PrintPreflightNotReady);
         }

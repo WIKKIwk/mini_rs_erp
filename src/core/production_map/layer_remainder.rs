@@ -367,7 +367,7 @@ impl ProductionMapService {
         }
         let id = crate::core::apparatus_standard::ApparatusId::new(apparatus.trim().to_string())
             .map_err(|_| ProductionMapError::ProgressInputInvalid)?;
-        let canonical = self.resolve_canonical_apparatus(&id).await?;
+        let canonical = self.resolve_order_apparatus(id.as_str(), order_id).await?;
         if canonical.runtime.execution_profile.operation
             != crate::core::apparatus_standard::ExecutionOperation::Laminate
             || !super::apparatus::uses_lamination_workflow(&canonical)

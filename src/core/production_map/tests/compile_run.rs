@@ -54,6 +54,7 @@ fn compile_map_accepts_location_markers_without_task_drafts() {
     map.nodes.insert(
         1,
         ProductionMapNode {
+            flexo_lak: false,
             id: "cpp_warehouse".to_string(),
             kind: ProductionMapNodeKind::Location,
             title: "CPP ombor".to_string(),

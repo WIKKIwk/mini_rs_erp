@@ -6,6 +6,20 @@ impl ProductionMapService {
     ) -> Result<Option<ApparatusQueueOrderActionControl>, ProductionMapError> {
         let order_id = input.order_id;
         let order_map = input.order_map;
+        let workflow = crate::core::production_map::flexo_lak::for_order(station.canonical, order_map);
+        let is_flexo_lak = crate::core::production_map::flexo_lak::is_lak_workflow(&workflow);
+        let order_station;
+        let station = if is_flexo_lak {
+            order_station = StationQueueSnapshot {
+                canonical: &workflow,
+                is_laminatsiya: true,
+                is_bosma: false,
+                ..*station
+            };
+            &order_station
+        } else {
+            station
+        };
         let projection = input.projection;
         let batches = input.batches;
         let active_session = input.active_session;
@@ -191,7 +205,7 @@ impl ProductionMapService {
                 } else {
                     ApparatusQueueInteractionMode::InProgress
                 };
-                interaction.material_intake_allowed = control == OrderControlState::Active;
+                interaction.material_intake_allowed = !is_flexo_lak && control == OrderControlState::Active;
                 interaction.assigned_materials_display_only =
                     control != OrderControlState::Active;
                 if control == OrderControlState::FreezeRequested {
@@ -247,7 +261,7 @@ impl ProductionMapService {
                 } else {
                     ApparatusQueueInteractionMode::Paused
                 };
-                interaction.material_intake_allowed = control == OrderControlState::Active;
+                interaction.material_intake_allowed = !is_flexo_lak && control == OrderControlState::Active;
                 interaction.assigned_materials_display_only =
                     control != OrderControlState::Active;
                 if station.is_laminatsiya && control == OrderControlState::Active {

@@ -116,7 +116,7 @@ impl ProductionMapService {
                 .is_some_and(|session| source.session_id == session.session_id)
         });
         let remainders = self.layer_remainder_history(apparatus, order_id).await?;
-        let canonical = self.resolve_canonical_apparatus_text(apparatus).await?;
+        let canonical = self.resolve_order_apparatus(apparatus, order_id).await?;
         let allow_empty_sources = !super::materials::live_material_rule(&canonical)
             .is_some_and(|rule| rule.requires_material)
             && session.as_ref().is_some_and(|session| {
@@ -176,9 +176,15 @@ impl ProductionMapService {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
         let canonical = self
-            .resolve_canonical_apparatus_text(&input.apparatus)
+            .resolve_order_apparatus(&input.apparatus, &input.order_id)
             .await?;
         if canonical.runtime.execution_profile.operation != ExecutionOperation::Laminate {
+            return Err(ProductionMapError::ProgressInputInvalid);
+        }
+        if crate::core::production_map::flexo_lak::is_lak_workflow(&canonical)
+            && (input.lamination_film_leftover_rolls != 0.0
+                || input.layer_remainders.iter().any(|layer| layer.source_kind.trim() == "raw_material"))
+        {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
         for value in [

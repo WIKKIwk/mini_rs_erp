@@ -329,6 +329,7 @@ fn unassigned_alternative_map(id: &str) -> ProductionMapDefinition {
     map.nodes.insert(
         2,
         ProductionMapNode {
+            flexo_lak: false,
             id: "apparatus-8".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: "8 ta rangli bosma aparat".to_string(),

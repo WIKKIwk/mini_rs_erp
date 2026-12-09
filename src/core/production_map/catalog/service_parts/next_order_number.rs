@@ -283,6 +283,12 @@ impl ProductionMapService {
         let Some(previous) = self.raw_map(&next.id).await? else {
             return Ok(());
         };
+        if !next.id.starts_with("template-")
+            && previous.nodes.iter().find(|node| node.flexo_lak).map(|node| &node.id)
+                != next.nodes.iter().find(|node| node.flexo_lak).map(|node| &node.id)
+        {
+            return Err(ProductionMapError::InvalidFlexoLakRoute);
+        }
         let facts = self.store.map_edit_facts(previous.id.trim()).await?;
         let locked = facts.locked_nodes(&previous, allow_preflight_edit);
         super::wip_route::validate_map_wip_routes(&previous, next, &facts.batches)?;

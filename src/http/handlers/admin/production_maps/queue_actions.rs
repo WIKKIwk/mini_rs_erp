@@ -43,12 +43,16 @@ pub(super) async fn resolve_queue_apparatus(
         .resolve_canonical_apparatus(&requested_id)
         .await
         .map_err(production_map_error)?;
-    Ok(QueueApparatusMetadata {
+    Ok(queue_apparatus_metadata(&canonical))
+}
+
+fn queue_apparatus_metadata(canonical: &crate::core::apparatus_standard::RuntimeApparatusConfiguration) -> QueueApparatusMetadata {
+    QueueApparatusMetadata {
         id: canonical.runtime.apparatus_id.clone(),
         display_name: canonical.runtime.display.display_name.clone(),
         operation: canonical.runtime.execution_profile.operation,
-        qolip_scan_required: pechat::requires_qolip_scan(canonical.as_ref()),
-    })
+        qolip_scan_required: pechat::requires_qolip_scan(canonical),
+    }
 }
 
 fn parse_canonical_queue_apparatus_id(requested: &str) -> Result<ApparatusId, AdminError> {
@@ -84,7 +88,10 @@ pub async fn production_map_queue_action(
     {
         return Err(conflict("rezka_output_cycle_conflict"));
     }
-    let apparatus = resolve_queue_apparatus(&state, &request.apparatus).await?;
+    let id = parse_canonical_queue_apparatus_id(&request.apparatus)?;
+    let configuration = state.production_maps.resolve_order_apparatus(id.as_str(), &request.order_id)
+        .await.map_err(production_map_error)?;
+    let apparatus = queue_apparatus_metadata(&configuration);
     if principal.role == PrincipalRole::RezkaMaster && (!apparatus.is_rezka()
         || !state.principal_assigned_apparatus(&principal).await.contains(&apparatus.id.to_string())
         || request.order_id.trim().starts_with("training-"))

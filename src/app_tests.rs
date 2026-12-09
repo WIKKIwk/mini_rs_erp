@@ -408,6 +408,7 @@ fn test_node(
     y: f64,
 ) -> ProductionMapNode {
     ProductionMapNode {
+        flexo_lak: false,
         id: id.to_string(),
         kind,
         title: title.to_string(),

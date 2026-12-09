@@ -24,6 +24,7 @@ use super::snapshot_tolerance::{
     warn_skipped_snapshot_order,
 };
 
+#[derive(Clone, Copy)]
 struct StationQueueSnapshot<'a> {
     apparatus: &'a str,
     storage_key: &'a str,

@@ -30,7 +30,7 @@ impl ProductionMapService {
     ) -> Result<BosmaAstatkaReport, ProductionMapError> {
         let apparatus_id = ApparatusId::new(report.apparatus.trim().to_string())
             .map_err(|_| ProductionMapError::ProgressInputInvalid)?;
-        let canonical = self.resolve_canonical_apparatus(&apparatus_id).await?;
+        let canonical = self.resolve_order_apparatus(apparatus_id.as_str(), &report.order_id).await?;
         if canonical.runtime.apparatus_id != apparatus_id
             || !pechat::is_pechat_apparatus(&canonical)
             || !report.total_waste.is_finite()

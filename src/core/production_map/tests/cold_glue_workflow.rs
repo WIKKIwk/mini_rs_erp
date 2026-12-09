@@ -200,3 +200,59 @@ async fn cold_glue_accepts_print_or_lamination_qr_and_keeps_its_own_output_ident
         );
     }
 }
+
+#[tokio::test]
+async fn flexo_lak_claims_bosma_roll_and_sends_output_to_rezka() {
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let (service, _) =
+        service_with_apparatus_store(store.clone(), &[(FLOW_PECHAT_ID, "Bosma")]).await;
+    let flexo = "apparatus:default:asset-005";
+    let order = "zakaz-flexo-lak";
+    let mut map = three_stage_map(order, FLOW_PECHAT_ID, flexo, REZKA_ID, 1);
+    map.nodes.iter_mut().find(|n| n.id == "second").unwrap().flexo_lak = true;
+    let mut bypass = map.clone();
+    bypass.edges.push(ProductionMapEdge {
+        from: "apparatus".into(),
+        to: "third".into(),
+        branch: String::new(),
+    });
+    assert!(matches!(service.upsert_map(bypass).await, Err(ProductionMapError::InvalidFlexoLakRoute)));
+    service.upsert_map(map).await.unwrap();
+    let actor = QueueActionActor {
+        role: "aparatchi".into(),
+        ref_: "flexo-worker".into(),
+        display_name: "Flexo worker".into(),
+    };
+    let print = pause_first_stage_batch(&service, order, FLOW_PECHAT_ID, &actor, 20.0)
+        .await.unwrap();
+    let control = &service.queue_action_controls().await.unwrap()[flexo][order];
+    assert_eq!(control.interaction.previous_wip_mode, ApparatusQueuePreviousWipMode::ScanRequired);
+    assert_eq!(control.interaction.start_materials_mode, ApparatusQueueStartMaterialsMode::Hidden);
+    assert!(!service.qolip_validation_required_for_action(flexo, order, A::Start).await.unwrap());
+    let assignments = [flexo.to_owned()];
+    assert!(matches!(service.apply_apparatus_queue_action_with_progress(
+        flexo, order, A::Start, &assignments, actor.clone(), QueueProgressInput::default(),
+    ).await, Err(ProductionMapError::ProgressQrRequired)));
+    service.apply_apparatus_queue_action_with_material_scan_and_progress(MaterialScanProgressAction {
+        apparatus: flexo, order_id: order, action: A::Start, assigned_apparatus: &assignments,
+        actor: actor.clone(), material_barcodes: &[], state_material_barcodes: &[],
+        qolip_validation: None,
+        progress: QueueProgressInput { qr_payload: print.qr_payload, ..Default::default() },
+    }).await.unwrap();
+    let output = service.apply_apparatus_queue_action_with_progress(
+        flexo, order, A::Complete, &assignments, actor,
+        QueueProgressInput {
+            produced_qty: Some(20.0),
+            finished_goods_kg: Some(20.0),
+            finished_goods_meter: Some(100.0),
+            lamination_print_leftover_rolls: Some(0.0),
+            total_waste: Some(0.0),
+            force_full_completion_metrics: true,
+            ..Default::default()
+        },
+    ).await.unwrap().progress_batch.unwrap();
+    assert_eq!(output.apparatus, flexo);
+    assert_eq!(output.parent_batch_id, print.batch_id);
+    assert_eq!(output.next_apparatus, REZKA_ID);
+    assert_eq!(output.lamination_film_leftover_rolls, None);
+}

@@ -375,6 +375,7 @@ fn training_node(
     apparatus_id: &str,
 ) -> ProductionMapNode {
     ProductionMapNode {
+        flexo_lak: false,
         id: id.to_string(),
         kind,
         title: title.to_string(),

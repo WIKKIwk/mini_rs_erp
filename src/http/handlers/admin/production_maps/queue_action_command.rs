@@ -58,7 +58,7 @@ impl QueueActionCommand {
             return Err(bad_request("qolip_confirmation_invalid"));
         }
         if !request.print_preflight_hold_id.trim().is_empty()
-            && action != queue_state::ApparatusQueueAction::Start
+            && (action != queue_state::ApparatusQueueAction::Start || !apparatus.is_pechat())
         {
             return Err(bad_request("print_preflight_hold_only_on_start"));
         }

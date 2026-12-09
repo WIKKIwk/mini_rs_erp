@@ -135,6 +135,7 @@ fn order_edit_route_accepts_kg_but_rejects_incompatible_dimensions_layers_and_sp
         status: "rulon".into(),
         layers: vec![LayerInput::new("pet", "12"), LayerInput::new("pet", "12")],
         production_options: Some(OrderProductionOptions {
+            flexo_lak: false,
             print_method: PrintMethod::Flexo,
             cold_glue: false,
             diameter_mm: None,

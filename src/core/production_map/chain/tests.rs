@@ -8,6 +8,7 @@ use crate::core::production_map::{
 fn node(id: &str, kind: ProductionMapNodeKind, title: &str) -> ProductionMapNode {
     let is_apparatus = matches!(kind, ProductionMapNodeKind::Apparatus);
     ProductionMapNode {
+        flexo_lak: false,
         id: id.to_string(),
         kind,
         title: title.to_string(),

@@ -107,6 +107,8 @@ impl ProductionMapDefinition {
 pub struct ProductionMapNode {
     pub id: String,
     pub kind: ProductionMapNodeKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flexo_lak: bool,
     pub title: String,
     /// Immutable canonical apparatus identity. It is required when `kind` is
     /// `Apparatus`; `title` is a display/history snapshot only.

@@ -716,6 +716,7 @@ fn cutover_live_map() -> ProductionMapDefinition {
         y: f64,
     ) -> ProductionMapNode {
         ProductionMapNode {
+            flexo_lak: false,
             id: id.to_string(),
             kind,
             title: id.to_string(),

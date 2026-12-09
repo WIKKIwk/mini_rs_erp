@@ -66,7 +66,10 @@ impl ProductionMapService {
         apparatus: &str,
     ) -> Result<bool, ProductionMapError> {
         let apparatus_id = parse_apparatus_id(apparatus)?;
-        self.validated_material_apparatus(&apparatus_id).await?;
+        let configuration = self.resolve_order_apparatus(apparatus_id.as_str(), order_id).await?;
+        if crate::core::production_map::flexo_lak::is_lak_workflow(&configuration) {
+            return Ok(false);
+        }
         let queue_states = self.store.apparatus_queue_states().await?;
         let intake_allowed = queue_states.iter().any(|(candidate, states)| {
             canonical_apparatuses_match(candidate, &apparatus_id)

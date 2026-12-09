@@ -66,6 +66,7 @@ fn template(method: PrintMethod, layers: usize, width: f64, frames: f64) -> Calc
             .map(|_| crate::core::formula::LayerInput::new("pet", "12"))
             .collect(),
         production_options: Some(OrderProductionOptions {
+            flexo_lak: false,
             print_method: method,
             cold_glue: false,
             diameter_mm: Some(45.5),
@@ -241,4 +242,27 @@ fn limits_missing_choices_and_missing_required_apparatus_do_not_create_empty_map
     let mut machines = catalog(1000);
     machines.retain(|a| a.runtime.execution_profile.operation != Operation::Cut);
     assert!(generate(&template(PrintMethod::Metal, 1, 300.0, 2.0), &machines, &[]).is_err());
+}
+
+#[test]
+fn flexo_lak_routes_every_metal_choice_through_the_existing_flexo() {
+    let mut order = template(PrintMethod::Metal, 2, 325.0, 2.0);
+    order.production_options.as_mut().unwrap().flexo_lak = true;
+    let mut apparatus = catalog(1000);
+    apparatus.push(runtime_configuration(TestApparatusSpec::print(
+        "apparatus:default:asset-005",
+        "Flexo pechat",
+        Technology::Flexographic,
+        Some(1),
+    )));
+    let map = generate(&order, &apparatus, &[]).unwrap();
+    let lak = map.nodes.iter().find(|node| node.flexo_lak).unwrap();
+    assert_eq!(lak.apparatus_id, "apparatus:default:asset-005");
+    let printers: Vec<_> = map.nodes.iter().filter(|n| n.id.starts_with("print_")).collect();
+    assert!(!printers.is_empty());
+    for print in printers {
+        assert_eq!(map.edges.iter().filter(|edge| edge.from == print.id)
+            .map(|edge| edge.to.as_str()).collect::<Vec<_>>(), [lak.id.as_str()]);
+    }
+    assert!(map.edges.iter().any(|edge| edge.from == lak.id && edge.to.starts_with("laminate_")));
 }

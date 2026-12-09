@@ -5954,6 +5954,7 @@ fn two_stage_map(id: &str, first: &str, second: &str) -> ProductionMapDefinition
     map.nodes.insert(
         2,
         ProductionMapNode {
+            flexo_lak: false,
             id: "second".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: second.to_string(),
@@ -6009,6 +6010,7 @@ fn three_stage_map(
     map.nodes.insert(
         3,
         ProductionMapNode {
+            flexo_lak: false,
             id: "third".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: third.to_string(),
@@ -6233,6 +6235,7 @@ fn unassigned_alternative_next_stage_map(
     map.nodes.insert(
         2,
         ProductionMapNode {
+            flexo_lak: false,
             id: "second".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: if second == LAMINATION_1_ID {
@@ -6261,6 +6264,7 @@ fn unassigned_alternative_next_stage_map(
     map.nodes.insert(
         3,
         ProductionMapNode {
+            flexo_lak: false,
             id: "third".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: if third == LAMINATION_2_ID {
@@ -6333,6 +6337,7 @@ fn repeated_rezka_reentry_map(
     map.nodes.insert(
         2,
         ProductionMapNode {
+            flexo_lak: false,
             id: "lamination".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: "Lamination".to_string(),
@@ -6357,6 +6362,7 @@ fn repeated_rezka_reentry_map(
     map.nodes.insert(
         3,
         ProductionMapNode {
+            flexo_lak: false,
             id: "rezka_final".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: "Rezka final".to_string(),

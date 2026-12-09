@@ -21,6 +21,8 @@ pub enum PrintMethod {
 pub struct OrderProductionOptions {
     pub print_method: PrintMethod,
     pub cold_glue: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flexo_lak: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diameter_mm: Option<f64>,
 }
@@ -113,6 +115,13 @@ pub fn generate(
         .collect::<Vec<_>>();
     let mut graph = Graph::new(template);
     graph.stage("print", printers, None, &[])?;
+    if options.flexo_lak {
+        let flexo = catalog.iter().copied()
+            .filter(|a| super::flexo_lak::supports(a)
+                && pechat::apparatus_profile_can_handle_order(a, None, Some(width)))
+            .collect();
+        graph.stage("flexo_lak", flexo, None, &[])?;
+    }
     let mut widths = vec![width];
     if template.effective_layers().len() > 1 {
         let laminators = candidates(Operation::Laminate, Capability::Laminate);
@@ -360,6 +369,7 @@ impl Graph {
     ) -> Result<(), String> {
         let label = match key {
             "print" => "Bosma",
+            "flexo_lak" => "Flexo lak",
             "pre_lamination_cut" => "Laminatsiyadan oldingi Rezka",
             "laminate" => "Laminatsiya",
             "cold_glue" => "Holodniy kley",
@@ -375,7 +385,9 @@ impl Graph {
         for (index, a) in candidates.iter().enumerate() {
             let id = format!("{key}_{index}");
             let node: ProductionMapNode = serde_json::from_value(serde_json::json!({
-                "id": id, "kind":"apparatus", "title":a.runtime.display.display_name,
+                "id": id, "kind":"apparatus",
+                "title": if key == "flexo_lak" { "Flexo lak" } else { &a.runtime.display.display_name },
+                "flexo_lak": key == "flexo_lak",
                 "apparatus_id":a.runtime.apparatus_id,
                 "alternative_group_id": if alternative {format!("auto_{key}")} else {String::new()},
                 "alternative_group_label":label,

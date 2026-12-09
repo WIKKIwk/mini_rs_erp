@@ -326,6 +326,7 @@ fn test_map() -> ProductionMapDefinition {
 
 fn test_node(id: &str, kind: ProductionMapNodeKind, title: &str, y: f64) -> ProductionMapNode {
     ProductionMapNode {
+        flexo_lak: false,
         id: id.to_string(),
         kind,
         title: title.to_string(),

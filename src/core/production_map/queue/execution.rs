@@ -90,6 +90,7 @@ impl ProductionMapService {
             .iter()
             .find(|map| map.id.trim() == order_id)
             .ok_or(ProductionMapError::MapNotFound)?;
+        let canonical = crate::core::production_map::flexo_lak::for_order(&canonical, order_map);
         if !apparatus::print_assignment_allows_order(order_map, &canonical) {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }

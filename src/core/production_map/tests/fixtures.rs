@@ -23,6 +23,7 @@ pub(super) fn sample_map() -> ProductionMapDefinition {
         standard_print_side: None,
         nodes: vec![
             ProductionMapNode {
+                flexo_lak: false,
                 id: "start".to_string(),
                 kind: ProductionMapNodeKind::Start,
                 title: "Start".to_string(),
@@ -44,6 +45,7 @@ pub(super) fn sample_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "formula".to_string(),
                 kind: ProductionMapNodeKind::Formula,
                 title: "CPP hisob".to_string(),
@@ -68,6 +70,7 @@ pub(super) fn sample_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "task".to_string(),
                 kind: ProductionMapNodeKind::Task,
                 title: "Rezkaga yuborish".to_string(),
@@ -89,6 +92,7 @@ pub(super) fn sample_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "end".to_string(),
                 kind: ProductionMapNodeKind::End,
                 title: "End".to_string(),
@@ -151,6 +155,7 @@ pub(super) fn apparatus_stage_map(id: &str, apparatus: &str) -> ProductionMapDef
         standard_print_side: None,
         nodes: vec![
             ProductionMapNode {
+                flexo_lak: false,
                 id: "start".to_string(),
                 kind: ProductionMapNodeKind::Start,
                 title: "Start".to_string(),
@@ -172,6 +177,7 @@ pub(super) fn apparatus_stage_map(id: &str, apparatus: &str) -> ProductionMapDef
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "apparatus".to_string(),
                 kind: ProductionMapNodeKind::Apparatus,
                 title: apparatus.to_string(),
@@ -193,6 +199,7 @@ pub(super) fn apparatus_stage_map(id: &str, apparatus: &str) -> ProductionMapDef
                 y: 132.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "end".to_string(),
                 kind: ProductionMapNodeKind::End,
                 title: "End".to_string(),
@@ -284,6 +291,7 @@ pub(super) fn canonical_two_stage_map(
     map.nodes.insert(
         2,
         ProductionMapNode {
+            flexo_lak: false,
             id: "second".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: second_display_name.to_string(),
@@ -351,6 +359,7 @@ pub(super) fn condition_map() -> ProductionMapDefinition {
         standard_print_side: None,
         nodes: vec![
             ProductionMapNode {
+                flexo_lak: false,
                 id: "start".to_string(),
                 kind: ProductionMapNodeKind::Start,
                 title: "Start".to_string(),
@@ -372,6 +381,7 @@ pub(super) fn condition_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "large_order".to_string(),
                 kind: ProductionMapNodeKind::Condition,
                 title: "Katta partiyami".to_string(),
@@ -396,6 +406,7 @@ pub(super) fn condition_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "large_task".to_string(),
                 kind: ProductionMapNodeKind::Task,
                 title: "Katta partiya".to_string(),
@@ -417,6 +428,7 @@ pub(super) fn condition_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "small_task".to_string(),
                 kind: ProductionMapNodeKind::Task,
                 title: "Oddiy partiya".to_string(),
@@ -438,6 +450,7 @@ pub(super) fn condition_map() -> ProductionMapDefinition {
                 y: 0.0,
             },
             ProductionMapNode {
+                flexo_lak: false,
                 id: "end".to_string(),
                 kind: ProductionMapNodeKind::End,
                 title: "End".to_string(),

@@ -28,12 +28,21 @@ impl ProductionMapService {
         }
         let apparatus_id = ApparatusId::new(apparatus.to_string())
             .map_err(|_| ProductionMapError::ProgressInputInvalid)?;
-        let canonical = self.resolve_canonical_apparatus(&apparatus_id).await?;
+        let canonical = self.resolve_order_apparatus(apparatus, order_id).await?;
         if canonical.runtime.apparatus_id != apparatus_id
             || !super::apparatus::uses_lamination_workflow(&canonical)
         {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
+        let lamination_film_leftover_rolls =
+            if crate::core::production_map::flexo_lak::is_lak_workflow(&canonical) {
+                if lamination_film_leftover_rolls.is_some_and(|value| value != 0.0) {
+                    return Err(ProductionMapError::ProgressInputInvalid);
+                }
+                Some(0.0)
+            } else {
+                lamination_film_leftover_rolls
+            };
         for metric in [
             lamination_print_leftover_rolls,
             lamination_film_leftover_rolls,

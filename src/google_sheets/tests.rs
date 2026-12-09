@@ -29,6 +29,7 @@ fn order_sheet_row_matches_legacy_excel_columns() {
         include_bobina_in_net: None,
         standard_print_side: None,
         nodes: vec![ProductionMapNode {
+            flexo_lak: false,
             id: "apparatus".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: "7 ta rangli pechat".to_string(),
@@ -184,6 +185,7 @@ fn test_map(
         include_bobina_in_net: None,
         standard_print_side: None,
         nodes: vec![ProductionMapNode {
+            flexo_lak: false,
             id: "apparatus".to_string(),
             kind: ProductionMapNodeKind::Apparatus,
             title: apparatus.to_string(),

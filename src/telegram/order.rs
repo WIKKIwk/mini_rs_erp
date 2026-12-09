@@ -117,6 +117,7 @@ impl TelegramOrderDraft {
         &self,
     ) -> Option<crate::core::production_map::automatic::OrderProductionOptions> {
         Some(crate::core::production_map::automatic::OrderProductionOptions {
+            flexo_lak: false,
             print_method: self.print_method?,
             cold_glue: self.cold_glue?,
             diameter_mm: self.diameter_mm,

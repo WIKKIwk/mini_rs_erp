@@ -263,6 +263,7 @@ fn training_worker_map(mut map: ProductionMapDefinition) -> ProductionMapDefinit
         suffix += 1;
     }
     let input_node = ProductionMapNode {
+        flexo_lak: false,
         id: input_id.clone(),
         kind: ProductionMapNodeKind::Apparatus,
         title: virtual_training_input_display(input_apparatus)

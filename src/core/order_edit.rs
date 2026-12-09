@@ -296,7 +296,7 @@ pub(crate) fn validate_route(
                 "Rezka kadr guruhlari jami bosqichdagi kadr soniga teng emas. Mas’ul administrator production mapdagi Rezka bo‘linishini tekshirishi kerak",
             ));
         }
-        if profile.operation == Operation::Print {
+        if profile.operation == Operation::Print && !node.flexo_lak {
             if let Some(options) = &template.production_options {
                 let technology = match options.print_method {
                     automatic::PrintMethod::Flexo => Technology::Flexographic,

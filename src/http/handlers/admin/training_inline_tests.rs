@@ -26,6 +26,7 @@ mod tests {
             _ => (String::new(), String::new()),
         };
         ProductionMapNode {
+            flexo_lak: false,
             id: id.to_string(),
             kind,
             title: title.to_string(),

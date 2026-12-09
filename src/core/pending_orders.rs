@@ -155,6 +155,7 @@ mod tests {
     fn pending_completion_preserves_identity_and_accepts_normal_editor_values() {
         let (mut order, _) = test_pending_order("9011");
         order.template.production_options = Some(crate::core::production_map::automatic::OrderProductionOptions {
+            flexo_lak: false,
             print_method: crate::core::production_map::automatic::PrintMethod::Flexo,
             cold_glue: true,
             diameter_mm: Some(45.5),

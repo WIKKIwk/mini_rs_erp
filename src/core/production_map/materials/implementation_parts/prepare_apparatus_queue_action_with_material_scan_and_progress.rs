@@ -132,7 +132,7 @@ impl ProductionMapService {
         if action != queue_state::ApparatusQueueAction::Resume {
             return Ok((false, false));
         }
-        let canonical = self.resolve_canonical_apparatus_text(apparatus).await?;
+        let canonical = self.resolve_order_apparatus(apparatus, order_id).await?;
         let Some(session) = self.store.active_order_run_session(
             canonical.runtime.apparatus_id.as_str(), order_id,
         ).await? else {
@@ -214,6 +214,9 @@ impl ProductionMapService {
             let Some(node) = map.nodes.iter().find(|node| node.id == stage.node_id) else {
                 continue;
             };
+            if node.flexo_lak {
+                continue;
+            }
             let group = node.alternative_group_id.trim();
             if !group.is_empty()
                 && map.nodes.iter().any(|candidate| {
@@ -258,7 +261,7 @@ impl ProductionMapService {
             return Ok(());
         }
         let apparatus_id = parse_apparatus_id(apparatus)?;
-        let canonical = self.validated_material_apparatus(&apparatus_id).await?;
+        let canonical = self.resolve_order_apparatus(apparatus_id.as_str(), order_id).await?;
         let rule = live_material_rule(&canonical);
         let scanned = normalized_barcodes_list(material_barcodes);
         if rule.is_none() {
@@ -333,7 +336,7 @@ impl ProductionMapService {
         order_id: &str,
         progress: &QueueProgressInput,
     ) -> Result<bool, ProductionMapError> {
-        let canonical = self.validated_material_apparatus(apparatus).await?;
+        let canonical = self.resolve_order_apparatus(apparatus.as_str(), order_id).await?;
         if !super::apparatus::uses_lamination_workflow(&canonical)
             || (progress.qr_payload.trim().is_empty()
                 && progress.progress_batch_id.trim().is_empty())

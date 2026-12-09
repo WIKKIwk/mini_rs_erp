@@ -80,6 +80,11 @@ impl ProductionMapService {
             ApparatusId::new(to_id.clone()).map_err(|_| ProductionMapError::MoveNotAllowed)?;
         let source = self.resolve_canonical_apparatus(&from_apparatus_id).await?;
         let target = self.resolve_canonical_apparatus(&to_apparatus_id).await?;
+        if map.nodes.iter().any(|node| node.flexo_lak)
+            && (super::pechat::is_flexo_apparatus(&source) || super::pechat::is_flexo_apparatus(&target))
+        {
+            return Err(ProductionMapError::MoveNotAllowed);
+        }
         if !crate::core::production_map::pechat::reroute_order_compatible(
             &source,
             &target,

@@ -2,6 +2,7 @@
 mod apparatus;
 mod apparatus_resolver;
 pub mod automatic;
+pub(crate) mod flexo_lak;
 mod capacity;
 pub mod chain;
 mod compiler;

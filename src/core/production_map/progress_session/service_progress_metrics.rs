@@ -86,6 +86,10 @@ pub(super) fn validated_progress_metrics(
     let is_rezka = apparatus::is_rezka_apparatus(canonical);
     let is_laminatsiya = apparatus::uses_lamination_workflow(canonical);
     let is_pechat = pechat::is_pechat_apparatus(canonical);
+    let is_flexo_lak = crate::core::production_map::flexo_lak::is_lak_workflow(canonical);
+    if is_flexo_lak && progress.lamination_film_leftover_rolls.is_some_and(|v| v != 0.0) {
+        return Err(ProductionMapError::ProgressInputInvalid);
+    }
     let allow_partial_station_completion =
         (is_laminatsiya || is_rezka) && is_complete && progress.allow_partial_station_completion;
     let metrics = ProgressMetrics {
@@ -95,7 +99,7 @@ pub(super) fn validated_progress_metrics(
             None
         },
         lamination_print_leftover_rolls: if is_complete && !allow_partial_station_completion {
-            if is_laminatsiya && progress.lamination_layer_dispositions_attached {
+            if is_flexo_lak || (is_laminatsiya && progress.lamination_layer_dispositions_attached) {
                 valid_non_negative_optional_progress_qty(progress.lamination_print_leftover_rolls)?
             } else {
                 valid_optional_progress_qty(progress.lamination_print_leftover_rolls)?
@@ -103,7 +107,7 @@ pub(super) fn validated_progress_metrics(
         } else {
             None
         },
-        lamination_film_leftover_rolls: if is_complete && !allow_partial_station_completion {
+        lamination_film_leftover_rolls: if is_complete && !allow_partial_station_completion && !is_flexo_lak {
             if is_laminatsiya && progress.lamination_layer_dispositions_attached {
                 valid_non_negative_optional_progress_qty(progress.lamination_film_leftover_rolls)?
             } else {
@@ -141,7 +145,7 @@ pub(super) fn validated_progress_metrics(
         {
             None
         } else {
-            if rezka_total_waste_only_completion
+            if is_flexo_lak || rezka_total_waste_only_completion
                 || (is_laminatsiya && progress.lamination_layer_dispositions_attached)
             {
                 valid_non_negative_optional_progress_qty(progress.total_waste)?
@@ -203,8 +207,12 @@ pub(super) fn validated_laminatsiya_worker_handoff_metrics(
         finished_goods_meter: None,
         diameter: None,
     };
+    let is_flexo_lak = crate::core::production_map::flexo_lak::is_lak_workflow(canonical);
+    if is_flexo_lak && metrics.lamination_film_leftover_rolls.is_some_and(|v| v != 0.0) {
+        return Err(ProductionMapError::ProgressInputInvalid);
+    }
     if metrics.lamination_print_leftover_rolls.is_none()
-        || metrics.lamination_film_leftover_rolls.is_none()
+        || (!is_flexo_lak && metrics.lamination_film_leftover_rolls.is_none())
         || metrics.total_waste.is_none()
     {
         return Err(ProductionMapError::LaminatsiyaCompletionMetricsRequired);
