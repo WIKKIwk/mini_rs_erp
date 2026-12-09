@@ -187,10 +187,16 @@ async fn admin_finished_product_search_includes_combos_before_pagination_when_re
     let app = build_router(state);
     let base = "/v1/mobile/admin/items?group=tayyor%20mahsulot&q=combo-picker-fixture&limit=1";
 
-    for (suffix, expected) in [
-        ("", "A-FINISHED"),
-        ("&include_combos=true", "A-FINISHED"),
-        ("&include_combos=true&offset=1", "B-COMBO"),
+    for (suffix, expected, cover) in [
+        ("", "A-FINISHED", None),
+        ("&include_combos=true", "A-FINISHED", None),
+        ("&include_combos=true&offset=1", "B-COMBO", None),
+        ("&include_images=true", "A-FINISHED", Some("cover-A-FINISHED")),
+        (
+            "&include_images=true&include_combos=true&offset=1",
+            "B-COMBO",
+            None,
+        ),
     ] {
         let response = app
             .clone()
@@ -201,6 +207,10 @@ async fn admin_finished_product_search_includes_combos_before_pagination_when_re
         let items = json_body(response).await;
         assert_eq!(items.as_array().unwrap().len(), 1);
         assert_eq!(items[0]["code"], expected);
+        assert_eq!(
+            items[0].get("cover_image_id").and_then(|id| id.as_str()),
+            cover
+        );
     }
 }
 

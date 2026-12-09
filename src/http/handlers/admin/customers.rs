@@ -270,6 +270,14 @@ async fn hydrate_material_taminotchi_detail(
     Ok(detail)
 }
 
+#[derive(Serialize)]
+struct CatalogItemWithCover {
+    #[serde(flatten)]
+    item: crate::core::werka::models::SupplierItem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cover_image_id: Option<String>,
+}
+
 pub async fn items(
     State(state): State<AppState>,
     method: Method,
@@ -357,8 +365,26 @@ pub async fn items(
                         .items_page_by_group(group, search, limit, offset)
                         .await
                 };
-                items.map(json_response)
-                    .map_err(|_| server_error("admin items failed"))
+                let items = items.map_err(|_| server_error("admin items failed"))?;
+                if query.include_images != Some(true) {
+                    return Ok(json_response(items));
+                }
+                let mut covers = state
+                    .admin
+                    .item_cover_image_ids(&items)
+                    .await
+                    .map_err(|_| server_error("admin item covers failed"))?
+                    .into_iter()
+                    .collect::<std::collections::HashMap<_, _>>();
+                Ok(json_response(
+                    items
+                        .into_iter()
+                        .map(|item| CatalogItemWithCover {
+                            cover_image_id: covers.remove(&item.code),
+                            item,
+                        })
+                        .collect::<Vec<_>>(),
+                ))
             }
         }
         Method::POST => {

@@ -299,6 +299,16 @@ impl AdminReadPort for FakeAdminReadPort {
         Ok(item_codes.iter().map(|code| item(code)).collect())
     }
 
+    async fn item_cover_image_ids(
+        &self,
+        item_codes: &[String],
+    ) -> Result<Vec<(String, String)>, AdminPortError> {
+        Ok(item_codes
+            .iter()
+            .map(|code| (code.clone(), format!("cover-{code}")))
+            .collect())
+    }
+
     async fn item_detail(&self, item_code: &str) -> Result<AdminItemDetail, AdminPortError> {
         if item_code.trim() == "MISSING" {
             return Err(AdminPortError::NotFound);

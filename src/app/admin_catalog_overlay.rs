@@ -182,6 +182,13 @@ impl AdminReadPort for AdminCatalogOverlay {
         self.catalog.item_detail(item_code).await
     }
 
+    async fn item_cover_image_ids(
+        &self,
+        item_codes: &[String],
+    ) -> Result<Vec<(String, String)>, AdminPortError> {
+        self.catalog.item_cover_image_ids(item_codes).await
+    }
+
     async fn item_groups(&self, query: &str, limit: usize) -> Result<Vec<String>, AdminPortError> {
         self.catalog.item_groups(query, limit).await
     }

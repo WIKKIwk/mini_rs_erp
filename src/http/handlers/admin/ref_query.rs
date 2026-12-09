@@ -28,6 +28,7 @@ pub struct ItemQuery {
     pub parent: Option<String>,
     pub group: Option<String>,
     pub include_combos: Option<bool>,
+    pub include_images: Option<bool>,
     pub limit: Option<String>,
     pub offset: Option<String>,
 }

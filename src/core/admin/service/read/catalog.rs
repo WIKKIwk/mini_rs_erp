@@ -37,6 +37,35 @@ impl AdminService {
         self.read_port()?.item_detail(item_code).await
     }
 
+    pub async fn item_cover_image_ids(
+        &self,
+        items: &[SupplierItem],
+    ) -> Result<Vec<(String, String)>, AdminPortError> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let catalog = self.read_port()?;
+        let groups = catalog.item_group_tree().await?;
+        let codes = items
+            .iter()
+            .filter(|item| {
+                !item
+                    .item_group
+                    .trim()
+                    .eq_ignore_ascii_case(crate::core::combo::COMBO_ITEM_GROUP)
+                    && crate::core::admin::item_customer_policy::item_group_requires_customer(
+                        &item.item_group,
+                        &groups,
+                    )
+            })
+            .map(|item| item.code.clone())
+            .collect::<Vec<_>>();
+        if codes.is_empty() {
+            return Ok(Vec::new());
+        }
+        catalog.item_cover_image_ids(&codes).await
+    }
+
     pub async fn items_page_by_group(
         &self,
         group: &str,

@@ -311,6 +311,13 @@ async fn postgres_admin_item_update_preserves_details_and_live_references() {
         store.item_detail("ITEM-NEW").await.unwrap().cover_image_id,
         "PHOTO-001",
     );
+    assert_eq!(
+        store
+            .item_cover_image_ids(&["ITEM-OLD".into(), "ITEM-NEW".into()])
+            .await
+            .unwrap(),
+        vec![("ITEM-NEW".to_owned(), "PHOTO-001".to_owned())],
+    );
     let quick_template: (String, String, String) = sqlx::query_as(
         "SELECT product_name, payload_json->>'product', payload_json->>'name'
          FROM mini_quick_order_templates WHERE id = 'TEMPLATE-001'",

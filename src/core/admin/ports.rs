@@ -147,6 +147,13 @@ pub trait AdminReadPort: Send + Sync {
         Err(AdminPortError::LookupFailed)
     }
 
+    async fn item_cover_image_ids(
+        &self,
+        _item_codes: &[String],
+    ) -> Result<Vec<(String, String)>, AdminPortError> {
+        Ok(Vec::new())
+    }
+
     async fn item_groups(&self, query: &str, limit: usize) -> Result<Vec<String>, AdminPortError>;
 
     async fn warehouses(
