@@ -191,15 +191,35 @@ pub(crate) async fn apply_cutting_action(
     Json(command): Json<CuttingCommand>,
 ) -> Result<Json<Value>, ApiError> {
     let worker = cutting_worker(&state, &headers).await?;
-    let (job, receipt_scope) = store(&state)?
+    let printer = command.bluetooth_printer.clone();
+    let preparation = store(&state)?;
+    let applied = preparation
         .apply_cutting_command(&worker, id, command)
         .await
         .map_err(error)?;
-    if let Some((master, warehouse)) = receipt_scope {
+    if let Some((master, warehouse)) = applied.receipt_scope {
         state.warehouse_events.notify_updated(&warehouse, "raw_material_stock");
         state.warehouse_events.invalidate_preparation_journal(&master);
     }
-    Ok(Json(json!({"job": job})))
+    let mut response = json!({"job": applied.job});
+    if let Some(printer) = printer {
+        let mut print = None;
+        if let Some(barcode) = applied.label_barcode {
+            match preparation.cutting_roll_label(id, &worker.ref_, &barcode).await {
+                Ok(mut label) => {
+                    label.printer = printer.printer;
+                    label.print_mode = printer.print_mode;
+                    match state.gscale.label_saved_material_receipt(&label, &barcode, true).await {
+                        Ok(label) => print = Some(label),
+                        Err(failure) => tracing::warn!(job_id = id, %failure, "Cutting label preparation failed"),
+                    }
+                }
+                Err(failure) => tracing::warn!(job_id = id, ?failure, "Cutting label receipt lookup failed"),
+            }
+        }
+        response["print"] = json!(print);
+    }
+    Ok(Json(response))
 }
 
 #[derive(Deserialize)]

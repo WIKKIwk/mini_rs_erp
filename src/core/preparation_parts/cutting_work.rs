@@ -287,10 +287,19 @@ pub(crate) struct CuttingCommand {
     pub remainder_m: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warehouse_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bluetooth_printer: Option<CuttingBluetoothPrinter>,
     #[serde(default)]
     pub rolls: Vec<CuttingActualRoll>,
     #[serde(default)]
     pub note: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingBluetoothPrinter {
+    pub printer: String,
+    pub print_mode: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -313,6 +322,9 @@ impl CuttingCommand {
             || self.revision < 0
             || self.note.chars().count() > 1000
             || self.rolls.len() > 500
+            || self.bluetooth_printer.as_ref().is_some_and(|device| {
+                self.rolls.len() != 1 || device.printer != "xp-p323b" || device.print_mode != "label"
+            })
             || self.warehouse_id.as_ref().is_some_and(|id| {
                 id.trim().is_empty() || self.rolls.is_empty()
             })
@@ -376,6 +388,34 @@ impl CuttingCommand {
 mod tests {
     use super::CuttingCommand;
     use serde_json::{Value, json};
+
+    #[test]
+    fn bluetooth_print_requires_one_roll_and_supported_printer() {
+        let roll = json!({"width_mm": 2520, "metres": 4750, "kg": 230.5});
+        let mut payload = json!({
+            "request_id": "print-roll",
+            "revision": 1,
+            "action": "detach_roll",
+            "rolls": [roll.clone()],
+        });
+        let command: CuttingCommand = serde_json::from_value(payload.clone()).unwrap();
+        assert!(command.validate(false).is_ok());
+        assert!(serde_json::to_value(command).unwrap().get("bluetooth_printer").is_none());
+
+        payload["bluetooth_printer"] = json!({"printer": "xp-p323b", "print_mode": "label"});
+        let validate = |value| {
+            serde_json::from_value::<CuttingCommand>(value).unwrap().validate(false)
+        };
+        assert!(validate(payload.clone()).is_ok());
+
+        let mut unsupported = payload.clone();
+        unsupported["bluetooth_printer"]["print_mode"] = json!("rfid");
+        assert!(validate(unsupported).is_err());
+        payload["rolls"] = json!([roll.clone(), roll]);
+        assert!(validate(payload.clone()).is_err());
+        payload["rolls"] = json!([]);
+        assert!(validate(payload).is_err());
+    }
 
     #[test]
     fn wide_roll_reports_require_width_and_no_order() {

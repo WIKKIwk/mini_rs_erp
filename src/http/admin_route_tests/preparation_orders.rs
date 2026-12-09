@@ -553,8 +553,9 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         {"width_mm":2096.0,"metres":750.0,"kg":23.4},
         {"width_mm":2100.0,"metres":750.0,"kg":24.1}
     ]);
+    let bluetooth_printer = json!({"printer":"xp-p323b","print_mode":"label"});
     let detach = json!({"request_id":"test-detach-1","revision":2,"action":"detach_roll",
-        "warehouse_id":"cut-selected","rolls":rolls});
+        "warehouse_id":"cut-selected","rolls":[rolls[0].clone()],"bluetooth_printer":bluetooth_printer});
     let mut foreign_warehouse = detach.clone();
     foreign_warehouse["warehouse_id"] = json!("cut-foreign");
     assert_eq!(call("POST", &action, token, foreign_warehouse).await.0, StatusCode::FORBIDDEN);
@@ -576,15 +577,17 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert!(saved_rolls[0].get("variant_index").is_none());
     assert_eq!(saved_rolls[0]["metres"], 750.0);
     assert_eq!(saved_rolls[0]["kg"], 23.4);
-    assert_ne!(saved_rolls[1]["barcode"], barcode);
+    assert_eq!(saved_rolls.as_array().unwrap().len(), 1);
+    assert_eq!(detached["print"]["epc"], barcode);
+    assert_eq!(detached["print"]["status"], "prepared");
     assert_eq!(call("POST", &action, token, detach.clone()).await.1, detached);
 
     let (status, assets) = call("GET",
         "/v1/mobile/admin/inventory/assets?warehouse_id=cut-selected&asset_kind=raw_material&stock_use=prepared_roll",
         &fixture.master, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{assets}");
-    assert_eq!(assets.as_array().unwrap().len(), 2);
-    assert!(assets.as_array().unwrap().iter().any(|row| row["identifier"] == barcode));
+    assert_eq!(assets.as_array().unwrap().len(), 1);
+    assert_eq!(assets[0]["identifier"], barcode);
     let stock: (f64, String) = sqlx::query_as(
         "SELECT width_mm::float8, reserved_order_id FROM mini_raw_material_stock WHERE barcode=$1",
     )
@@ -594,7 +597,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     .unwrap();
     assert_eq!(stock, (2096.0, String::new()));
     let label_path = format!("{CUT}/queue/{first_id}/label");
-    let label_request = json!({"barcode":barcode,"printer":"godex","print_mode":"label"});
+    let label_request = json!({"barcode":barcode,"printer":"xp-p323b","print_mode":"label"});
     assert_eq!(call("POST", &label_path, &workers[1-winner].0, label_request.clone()).await.0,
         StatusCode::FORBIDDEN);
     let foreign = format!("{CUT}/queue/{second_id}/label");
@@ -608,6 +611,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(label["warehouse"], "Ishchi tanlagan ombor");
     assert_eq!(label["length_m"], 750.0);
     assert_eq!(label["net_qty"], 23.4);
+    assert_eq!(detached["print"], label);
     assert_eq!(call("POST", &label_path, token, label_request).await.1, label);
     assert_eq!(call("POST", &next_action, token,
         json!({"request_id":"test-start-next","revision":1,"action":"start"})).await.0, StatusCode::CONFLICT);
@@ -615,7 +619,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         json!({"request_id":"test-remainder-1","revision":3,"action":"remainder","remainder_m":125.0})).await;
     assert_eq!(code, StatusCode::OK, "{remainder}");
     assert_eq!(remainder["job"]["roll_detached"], true);
-    let mut again = detach;
+    let mut again = detach.clone();
     again["request_id"] = json!("test-detach-again");
     again["revision"] = json!(4);
     assert_eq!(call("POST", &action, token, again).await.0, StatusCode::CONFLICT);
@@ -632,18 +636,24 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(resumed["job"]["detached_rolls"], saved_rolls);
     complete["revision"] = json!(5);
     complete["remainder_m"] = json!(20.5);
+    complete["bluetooth_printer"] = bluetooth_printer;
     let (status, finished) = call("POST", &action, token, complete).await;
     assert_eq!(status, StatusCode::OK, "{finished}");
     assert_eq!(finished["job"]["reported_remainder_m"], json!(125.0));
     let all_rolls = finished["job"]["completion"]["rolls"].clone();
-    assert_eq!(all_rolls.as_array().unwrap().len(), 3);
+    assert_eq!(all_rolls.as_array().unwrap().len(), 2);
     assert_eq!(all_rolls[0], saved_rolls[0]);
-    assert_eq!(all_rolls[1], saved_rolls[1]);
-    assert_eq!(all_rolls[2]["metres"], 9650.0);
-    assert_eq!(all_rolls[2]["kg"], 120.5);
+    assert_eq!(all_rolls[1]["metres"], 9650.0);
+    assert_eq!(all_rolls[1]["kg"], 120.5);
+    assert_eq!(finished["print"]["epc"], all_rolls[1]["barcode"]);
+
+    let (status, replayed) = call("POST", &action, token, detach).await;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["job"], finished["job"]);
+    assert_eq!(replayed["print"], label);
     let stock_count: i64 = sqlx::query_scalar("SELECT count(*) FROM mini_raw_material_stock")
         .fetch_one(&fixture.pool).await.unwrap();
-    assert_eq!(stock_count, 3);
+    assert_eq!(stock_count, 2);
     let (status, daily) = call("GET", &format!("{CUT}/daily"), token, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{daily}");
     assert_eq!(daily["jobs"][0]["completion"]["rolls"], all_rolls);

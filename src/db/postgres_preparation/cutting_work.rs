@@ -68,6 +68,12 @@ pub(crate) struct CuttingJob {
     completion: Option<Json<Value>>,
 }
 
+pub(crate) struct AppliedCuttingCommand {
+    pub job: CuttingJob,
+    pub receipt_scope: Option<(String, String)>,
+    pub label_barcode: Option<String>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct CuttingWorkMap {
     jobs: Vec<CuttingJob>,
@@ -695,7 +701,7 @@ impl PostgresPreparationStore {
         worker: &Principal,
         id: i64,
         command: CuttingCommand,
-    ) -> Result<(CuttingJob, Option<(String, String)>), PreparationError> {
+    ) -> Result<AppliedCuttingCommand, PreparationError> {
         let mut tx = self.pool.begin().await?;
         let worker_ref = worker.ref_.as_str();
         let team = worker_team(&mut tx, worker_ref).await?;
@@ -709,14 +715,21 @@ impl PostgresPreparationStore {
             return Err(PreparationError::Forbidden);
         }
         let mut payload = serde_json::to_value(&command).expect("decoded cutting command");
-        if let Some((last_worker, previous)) = sqlx::query_as::<_, (String, Value)>(
-            "SELECT worker_id, command - 'recorded_rolls' FROM mini_preparation_cutting_events WHERE job_id=$1 AND request_id=$2",
+        if let Some((last_worker, previous, label_barcode)) =
+            sqlx::query_as::<_, (String, Value, Option<String>)>(
+            "SELECT worker_id, command - 'recorded_rolls',
+                    command #>> '{recorded_rolls,0,barcode}'
+             FROM mini_preparation_cutting_events WHERE job_id=$1 AND request_id=$2",
         ).bind(id).bind(&command.request_id).fetch_optional(&mut *tx).await? {
             if last_worker != worker_ref || previous != payload {
                 return Err(changed());
             }
             tx.commit().await?;
-            return Ok((job, None));
+            return Ok(AppliedCuttingCommand {
+                job,
+                receipt_scope: None,
+                label_barcode,
+            });
         }
         command.validate(!job.detached_rolls.is_empty())?;
         if job.revision != command.revision {
@@ -749,13 +762,17 @@ impl PostgresPreparationStore {
                 ));
             }
         }
-        let receipt_scope = if command.rolls.is_empty() {
-            None
+        let (receipt_scope, label_barcode) = if command.rolls.is_empty() {
+            (None, None)
         } else {
             let (master, warehouse, recorded) =
                 post_cutting_rolls(&mut tx, &job, &command, worker, team).await?;
+            let label_barcode = recorded
+                .first()
+                .and_then(|roll| roll["barcode"].as_str())
+                .map(str::to_owned);
             payload["recorded_rolls"] = json!(recorded);
-            Some((master, warehouse))
+            (Some((master, warehouse)), label_barcode)
         };
         let revision = job.revision + 1;
         sqlx::query(
@@ -777,7 +794,11 @@ impl PostgresPreparationStore {
             .bind(payload).execute(&mut *tx).await?;
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
-        Ok((job, receipt_scope))
+        Ok(AppliedCuttingCommand {
+            job,
+            receipt_scope,
+            label_barcode,
+        })
     }
 
     pub(crate) async fn cutting_roll_label(
