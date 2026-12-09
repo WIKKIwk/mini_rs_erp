@@ -306,9 +306,12 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     sqlx::raw_sql(
         "INSERT INTO mini_item_groups(name,is_group) VALUES ('Rulon',true) ON CONFLICT DO NOTHING;
          INSERT INTO mini_items(code,name,uom,item_group) VALUES ('list-film','List film','Kg','Rulon');
-         INSERT INTO mini_warehouses(id,name) VALUES ('cut-ready','Tayyor rulon ombori');
+         INSERT INTO mini_warehouses(id,name) VALUES ('cut-ready','Tayyor rulon ombori'),
+             ('cut-selected','Ishchi tanlagan ombor'),('cut-foreign','Boshqa master ombori');
          INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
-         VALUES ('warehouse','Tayyor rulon ombori','Tayyor rulon ombori','tayyorlov_masteri','preparation-list-master');",
+         VALUES ('warehouse','Tayyor rulon ombori','Tayyor rulon ombori','tayyorlov_masteri','preparation-list-master'),
+             ('warehouse','Ishchi tanlagan ombor','Ishchi tanlagan ombor','tayyorlov_masteri','preparation-list-master'),
+             ('warehouse','Boshqa master ombori','Boshqa master ombori','tayyorlov_masteri','preparation-list-other');",
     )
     .execute(&fixture.pool)
     .await
@@ -429,6 +432,14 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         .unwrap();
     let (_, queued) = call("GET", &queue, &workers[0].0, Value::Null).await;
     assert_eq!(&queued["jobs"][0]["plan"]["preparation_formula"], recipe);
+    assert_eq!(queued["warehouses"], json!([
+        {"id":"cut-selected","name":"Ishchi tanlagan ombor"},
+        {"id":"cut-ready","name":"Tayyor rulon ombori"},
+    ]));
+    let (_, foreign_queue) = call("GET", &queue, &workers[2].0, Value::Null).await;
+    assert_eq!(foreign_queue["warehouses"], json!([
+        {"id":"cut-foreign","name":"Boshqa master ombori"},
+    ]));
     assert_eq!(call("POST", &submit, &fixture.master, plan.clone()).await, (status, saved));
     assert_eq!(call("POST", &submit, &workers[0].0, plan.clone()).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call("GET", &queue, &workers[2].0, Value::Null).await.1["jobs"], json!([]));
@@ -542,7 +553,11 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         {"width_mm":2096.0,"metres":750.0,"kg":23.4},
         {"width_mm":2100.0,"metres":750.0,"kg":24.1}
     ]);
-    let detach = json!({"request_id":"test-detach-1","revision":2,"action":"detach_roll","rolls":rolls});
+    let detach = json!({"request_id":"test-detach-1","revision":2,"action":"detach_roll",
+        "warehouse_id":"cut-selected","rolls":rolls});
+    let mut foreign_warehouse = detach.clone();
+    foreign_warehouse["warehouse_id"] = json!("cut-foreign");
+    assert_eq!(call("POST", &action, token, foreign_warehouse).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call("POST", &action, &workers[1-winner].0, detach.clone()).await.0, StatusCode::FORBIDDEN);
     let mut invalid = detach.clone();
     invalid["rolls"][0]["kg"] = Value::Null;
@@ -565,7 +580,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(call("POST", &action, token, detach.clone()).await.1, detached);
 
     let (status, assets) = call("GET",
-        "/v1/mobile/admin/inventory/assets?warehouse_id=cut-ready&asset_kind=raw_material&stock_use=prepared_roll",
+        "/v1/mobile/admin/inventory/assets?warehouse_id=cut-selected&asset_kind=raw_material&stock_use=prepared_roll",
         &fixture.master, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{assets}");
     assert_eq!(assets.as_array().unwrap().len(), 2);
@@ -590,6 +605,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(label["item_code"], "list-film");
     assert_eq!(label["item_name"], "List film 2096/30");
     assert_eq!(label["width_mm"], 2096.0);
+    assert_eq!(label["warehouse"], "Ishchi tanlagan ombor");
     assert_eq!(label["length_m"], 750.0);
     assert_eq!(label["net_qty"], 23.4);
     assert_eq!(call("POST", &label_path, token, label_request).await.1, label);
@@ -664,9 +680,13 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(history["jobs"][0]["id"], first_id);
     assert_eq!(history["jobs"][0]["completion"]["rolls"], all_rolls);
     assert_eq!(call("GET", &completed, &fixture.other, Value::Null).await.1["jobs"], json!([]));
+    // Older jobs without a planned warehouse can use the worker's selection.
+    sqlx::query("UPDATE mini_preparation_cutting_jobs SET plan=plan-'warehouse' WHERE id=$1")
+        .bind(second_id).execute(&fixture.pool).await.unwrap();
     for command in [
         json!({"request_id":"test-next-start","revision":1,"action":"start"}),
-        json!({"request_id":"test-next-detach","revision":2,"action":"detach_roll","rolls":rolls}),
+        json!({"request_id":"test-next-detach","revision":2,"action":"detach_roll",
+            "warehouse_id":"cut-selected","rolls":rolls}),
         json!({"request_id":"test-next-complete","revision":3,"action":"complete","remainder_m":0}),
     ] {
         let (status, job) = call("POST", &next_action, token, command).await;

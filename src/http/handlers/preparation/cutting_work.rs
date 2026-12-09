@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use crate::db::postgres_preparation::cutting_work::{
-    CompletedCuttingPage, CuttingPlanEdit, CuttingSequenceMove, CuttingWorkMap,
+    CompletedCuttingPage, CuttingPlanEdit, CuttingQueue, CuttingSequenceMove, CuttingWorkMap,
 };
 use axum::{
     Json,
@@ -148,13 +148,9 @@ pub(crate) async fn completed_cutting_work(
 pub(crate) async fn cutting_queue(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<CuttingQueue>, ApiError> {
     let worker = cutting_worker(&state, &headers).await?;
-    let jobs = store(&state)?
-        .cutting_queue(&worker.ref_)
-        .await
-        .map_err(error)?;
-    Ok(Json(json!({"jobs": jobs})))
+    store(&state)?.cutting_queue(&worker.ref_).await.map(Json).map_err(error)
 }
 
 #[derive(Deserialize)]

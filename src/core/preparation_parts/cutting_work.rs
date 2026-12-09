@@ -285,6 +285,8 @@ pub(crate) struct CuttingCommand {
     pub revision: i64,
     pub action: CuttingAction,
     pub remainder_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warehouse_id: Option<String>,
     #[serde(default)]
     pub rolls: Vec<CuttingActualRoll>,
     #[serde(default)]
@@ -311,6 +313,9 @@ impl CuttingCommand {
             || self.revision < 0
             || self.note.chars().count() > 1000
             || self.rolls.len() > 500
+            || self.warehouse_id.as_ref().is_some_and(|id| {
+                id.trim().is_empty() || self.rolls.is_empty()
+            })
         {
             return Err(invalid);
         }

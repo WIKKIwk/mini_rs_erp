@@ -202,22 +202,36 @@ async fn resolve_cutting_plan(
     Ok(plan)
 }
 
+const CUTTING_WAREHOUSE_SCOPE: &str = "FROM mini_warehouses w
+    WHERE NOT w.is_group AND NOT w.is_waste
+      AND EXISTS (
+          SELECT 1 FROM mini_warehouse_assignments a
+          WHERE a.assignment_kind='warehouse' AND a.principal_role='tayyorlov_masteri'
+            AND a.principal_ref=$1 AND lower(a.warehouse_name)=lower(w.name)
+      )";
+
+#[derive(Serialize, sqlx::FromRow)]
+struct CuttingWarehouse {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CuttingQueue {
+    jobs: Vec<CuttingJob>,
+    warehouses: Vec<CuttingWarehouse>,
+}
+
 async fn cutting_warehouse(
     tx: &mut Transaction<'_, Postgres>,
     master: &str,
     selected: Option<&str>,
 ) -> Result<String, PreparationError> {
-    let warehouses: Vec<String> = sqlx::query_scalar(
-        "SELECT w.name FROM mini_warehouses w
-         WHERE NOT w.is_group AND NOT w.is_waste
-           AND ($2::text IS NULL OR lower(w.name)=lower($2))
-           AND EXISTS (
-               SELECT 1 FROM mini_warehouse_assignments a
-               WHERE a.assignment_kind='warehouse' AND a.principal_role='tayyorlov_masteri'
-                 AND a.principal_ref=$1 AND lower(a.warehouse_name)=lower(w.name)
-           )
+    let warehouses: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT w.name {CUTTING_WAREHOUSE_SCOPE}
+         AND ($2::text IS NULL OR lower(w.name)=lower($2))
          ORDER BY w.name LIMIT 2 FOR SHARE OF w",
-    )
+    ))
     .bind(master)
     .bind(selected.map(str::trim))
     .fetch_all(&mut **tx)
@@ -267,14 +281,20 @@ async fn post_cutting_rolls(
     worker: &Principal,
     team: i64,
 ) -> Result<(String, String, Vec<Value>), PreparationError> {
-    let master: String = sqlx::query_scalar(
-        "SELECT master_ref FROM mini_preparation_teams WHERE id=$1 FOR SHARE",
-    )
-    .bind(team)
-    .fetch_one(&mut **tx)
-    .await?;
+    let master = cutting_team_master(tx, team).await?;
     let plan = &job.plan.0;
-    let warehouse = cutting_warehouse(tx, &master, plan.warehouse.as_deref()).await?;
+    let warehouse = if let Some(id) = command.warehouse_id.as_deref() {
+        sqlx::query_scalar(&format!(
+            "SELECT w.name {CUTTING_WAREHOUSE_SCOPE} AND w.id=$2 FOR SHARE OF w",
+        ))
+        .bind(&master)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(PreparationError::Forbidden)?
+    } else {
+        cutting_warehouse(tx, &master, plan.warehouse.as_deref()).await?
+    };
     let (item_code, item_name) = cutting_receipt_item(tx, plan).await?;
     let epcs = GscaleEpcGenerator::new();
     let mut recorded = Vec::with_capacity(command.rolls.len());
@@ -515,15 +535,19 @@ impl PostgresPreparationStore {
         Ok(job)
     }
 
-    pub(crate) async fn cutting_queue(
-        &self,
-        worker: &str,
-    ) -> Result<Vec<CuttingJob>, PreparationError> {
+    pub(crate) async fn cutting_queue(&self, worker: &str) -> Result<CuttingQueue, PreparationError> {
         let mut tx = self.pool.begin().await?;
         let team = worker_team(&mut tx, worker).await?;
+        let master = cutting_team_master(&mut tx, team).await?;
+        let warehouses = sqlx::query_as(&format!(
+            "SELECT w.id,w.name {CUTTING_WAREHOUSE_SCOPE} ORDER BY lower(w.name),w.id",
+        ))
+        .bind(master)
+        .fetch_all(&mut *tx)
+        .await?;
         let jobs = read_queue(&mut tx, team).await?;
         tx.commit().await?;
-        Ok(jobs)
+        Ok(CuttingQueue { jobs, warehouses })
     }
 
     pub(crate) async fn cutting_work_map(
@@ -789,6 +813,20 @@ async fn worker_team(
     .bind(worker)
     .fetch_optional(&mut **tx)
     .await?
+    .ok_or(PreparationError::Forbidden)
+}
+
+async fn cutting_team_master(
+    tx: &mut Transaction<'_, Postgres>,
+    team: i64,
+) -> Result<String, PreparationError> {
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT master_ref FROM mini_preparation_teams WHERE id=$1 FOR SHARE",
+    )
+    .bind(team)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten()
     .ok_or(PreparationError::Forbidden)
 }
 
