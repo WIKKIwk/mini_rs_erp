@@ -22,7 +22,7 @@ WITH raw_batches AS (
     ORDER BY lower(printed.entry->>'epc'),
         COALESCE(NULLIF(printed.entry->>'printed_at','')::timestamptz,b.started_at),b.batch_id
 ), confirmed AS MATERIALIZED (
-    SELECT r.barcode AS epc,r.name AS receipt_name,
+    SELECT r.barcode AS epc,r.name AS receipt_name,r.payload_json->>'cutting_job_id' AS cutting_job_id,
         COALESCE(NULLIF(e.order_id,''),NULLIF(r.payload_json#>>'{order_assignment,order_id}',''),'') AS order_id,
         COALESCE(NULLIF(e.item_code,''),r.item_code) AS item_code,
         COALESCE(NULLIF(e.item_name,''),NULLIF(r.payload_json->>'item_name',''),r.item_code) AS item_name,
@@ -78,8 +78,39 @@ WITH raw_batches AS (
     SELECT r.order_view,r.display_batch_id,r.order_id,'',r.item_code,r.item_name,r.warehouse,false,r.printed_at,r.printed_at,
         r.printed_at,1,r.net_kg,COALESCE(r.length_m,0),r.preparation_formula
     FROM batch_rolls r WHERE r.display_batch_id='receipt:'||r.epc
+), cutting_plans AS MATERIALIZED (
+    SELECT j.id AS job_id, o->>'order_id' AS order_id, o AS allocation,
+        'cut:'||j.id||':'||(o->>'order_id') AS batch_id,
+        j.plan,j.status,j.submitted_at,j.started_at,j.completed_at
+    FROM mini_preparation_cutting_jobs j CROSS JOIN LATERAL jsonb_array_elements(j.plan->'orders') o
+    WHERE j.submitted_by=$1 AND o->>'order_id'<>''
+), cutting_outputs AS MATERIALIZED (
+    -- A worker can record a finished order roll directly on the job.
+    SELECT c.batch_id,r.epc,r.width_mm,r.length_m,r.net_kg,r.printed_at,NULL::text AS parent_epc
+    FROM cutting_plans c JOIN rolls r ON r.cutting_job_id=c.job_id::text AND r.order_id=c.order_id
+    UNION ALL
+    -- For a shared wide roll, use the measured outputs of the committed split.
+    SELECT c.batch_id,child->>'barcode',(child->>'width_mm')::numeric,
+        (child->>'length_m')::numeric,(child->>'kg')::numeric,s.created_at,r.epc
+    FROM rolls r JOIN mini_raw_material_stock stock ON stock.barcode=r.epc
+    JOIN mini_raw_material_splits s ON s.parent_stock_id=stock.id
+    CROSS JOIN LATERAL jsonb_array_elements(s.response_json->'outputs') child
+    JOIN cutting_plans c ON c.order_id=child->>'order_id' AND c.job_id::text=r.cutting_job_id
+    WHERE r.order_id=''
 ), journal_batches AS MATERIALIZED (
-    SELECT * FROM batch_views WHERE order_view AND order_id<>''
+    SELECT b.* FROM batch_views b WHERE b.order_view AND b.order_id<>''
+        AND NOT EXISTS (SELECT 1 FROM cutting_outputs o WHERE o.parent_epc IS NULL
+                        AND b.batch_id='receipt:'||o.epc)
+    UNION ALL
+    SELECT true,c.batch_id,c.order_id,'',c.plan->>'material_id',c.plan->>'material_name',
+        COALESCE(c.plan->>'warehouse',''),c.status<>'completed',c.submitted_at,c.completed_at,
+        GREATEST(c.completed_at,c.started_at,c.submitted_at,stats.last_output),
+        COALESCE(stats.roll_count,0),COALESCE(stats.net_kg,0),COALESCE(stats.length_m,0),c.plan->'preparation_formula'
+    FROM cutting_plans c LEFT JOIN (
+        SELECT batch_id,count(*) AS roll_count,sum(net_kg) AS net_kg,
+            sum(length_m) AS length_m,max(printed_at) AS last_output
+        FROM cutting_outputs GROUP BY batch_id
+    ) stats USING (batch_id)
 ), production_batches AS (
     SELECT * FROM batch_views WHERE NOT order_view
     UNION ALL
@@ -92,9 +123,11 @@ WITH raw_batches AS (
         string_agg(concat_ws(' ',item_code,item_name,preparation_formula->>'variant_name'),' ') AS materials_search
     FROM journal_batches b GROUP BY b.order_id
 ), journal_orders AS MATERIALIZED (
-    SELECT s.*,COALESCE(NULLIF(m.code,''),NULLIF(m.order_number,''),NULLIF(o.code,''),NULLIF(o.order_number,''),s.order_id) AS order_code,
-        COALESCE(NULLIF(m.title,''),NULLIF(o.product_name,''),s.order_id) AS order_title,
+    SELECT s.*,COALESCE(NULLIF(m.code,''),NULLIF(m.order_number,''),NULLIF(o.code,''),NULLIF(o.order_number,''),NULLIF(cp.allocation->>'code',''),s.order_id) AS order_code,
+        COALESCE(NULLIF(m.title,''),NULLIF(o.product_name,''),NULLIF(cp.allocation->>'title',''),s.order_id) AS order_title,
         COALESCE(NULLIF(m.map_json->>'customer_name',''),o.customer_name,'') AS customer_name
     FROM order_stats s LEFT JOIN mini_production_maps m ON m.id=s.order_id
     LEFT JOIN mini_orders o ON o.id=s.order_id
+    LEFT JOIN (SELECT DISTINCT ON (order_id) order_id,allocation FROM cutting_plans ORDER BY order_id,job_id DESC) cp
+        ON cp.order_id=s.order_id
 )

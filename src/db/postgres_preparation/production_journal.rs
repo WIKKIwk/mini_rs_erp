@@ -71,7 +71,11 @@ impl PostgresPreparationStore {
             "{BASE} SELECT {ORDER_JSON} || jsonb_build_object('preparation_note',{note}) FROM journal_orders o
              LEFT JOIN mini_preparation_production_order_notes note ON note.order_id=o.order_id
              WHERE ($2='' OR position(lower($2) IN lower(concat_ws(' ',o.order_id,order_code,order_title,customer_name,materials_search)))>0
-                OR EXISTS (SELECT 1 FROM rolls r WHERE r.order_id=o.order_id AND position(lower($2) IN lower(r.epc))>0))
+                OR EXISTS (SELECT 1 FROM rolls r WHERE r.order_id=o.order_id AND position(lower($2) IN lower(r.epc))>0)
+                OR EXISTS (SELECT 1 FROM cutting_plans cp JOIN rolls r ON r.cutting_job_id=cp.job_id::text
+                    WHERE cp.order_id=o.order_id AND r.order_id='' AND position(lower($2) IN lower(r.epc))>0)
+                OR EXISTS (SELECT 1 FROM cutting_plans cp JOIN cutting_outputs co USING(batch_id)
+                    WHERE cp.order_id=o.order_id AND position(lower($2) IN lower(co.epc))>0))
              AND ($3='all' OR ($3='active' AND active_batch_count>0) OR ($3='completed' AND active_batch_count=0))
              ORDER BY last_activity_at DESC,o.order_id LIMIT $4 OFFSET $5"
         )).bind(owner).bind(search.trim()).bind(status).bind((limit+1) as i64).bind(offset as i64)
@@ -141,8 +145,18 @@ impl PostgresPreparationStore {
         let note = note_json_sql("b.order_id");
         let batch_note = output_note_json("bn");
         let batches: Vec<Value> = sqlx::query_scalar(&format!(
-            "{BASE} SELECT {BATCH_JSON} || jsonb_build_object('preparation_note',{note},'batch_note',{batch_note})
-             FROM journal_batches b LEFT JOIN journal_orders o ON o.order_id=b.order_id
+            "{BASE} SELECT {BATCH_JSON} || jsonb_build_object('preparation_note',{note},'batch_note',{batch_note},
+                 'cutting', CASE WHEN cp.job_id IS NOT NULL THEN jsonb_build_object(
+                    'job_id',cp.job_id,'status',cp.status,'allocation',cp.allocation,
+                    'parents',COALESCE((SELECT jsonb_agg(jsonb_build_object('barcode',r.epc,
+                        'width_mm',r.width_mm::text,'metres',r.length_m::text) ORDER BY r.printed_at,r.epc)
+                        FROM rolls r WHERE r.cutting_job_id=cp.job_id::text AND r.order_id=''),'[]'),
+                    'outputs',COALESCE((SELECT jsonb_agg(jsonb_build_object('barcode',co.epc,
+                        'width_mm',co.width_mm::text,'metres',co.length_m::text,'kg',co.net_kg::text,'parent_barcode',co.parent_epc)
+                        ORDER BY co.printed_at,co.epc) FROM cutting_outputs co WHERE co.batch_id=b.batch_id),'[]')
+                 ) END)
+             FROM journal_batches b LEFT JOIN cutting_plans cp ON cp.batch_id=b.batch_id
+             LEFT JOIN journal_orders o ON o.order_id=b.order_id
              LEFT JOIN mini_preparation_production_order_notes note ON note.order_id=b.order_id {BATCH_NOTE_JOIN}
              WHERE b.order_id=$2 ORDER BY b.last_activity_at DESC,b.batch_id LIMIT $3 OFFSET $4"
         ))

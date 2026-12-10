@@ -30,6 +30,8 @@ pub fn quantity(raw: &str, zero: bool) -> Result<i64, SplitError> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplitOutput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
     pub kg: String,
     pub width_mm: String,
     // Optional only for replaying commands saved before weighed outputs existed.
@@ -107,6 +109,7 @@ impl SplitCreate {
             || source != balance.source
             || Some(waste) != balance.waste
             || outputs != reported_outputs
+            || !self.outputs.iter().map(|o| &o.order_id).eq(report.command.outputs.iter().map(|o| &o.order_id))
             || !self
                 .source_barcode
                 .trim()
@@ -187,7 +190,7 @@ impl SplitCreate {
                 ));
             }
             let mm = quantity(&line.width_mm, false)?;
-            if mm < MIN_OUTPUT_WIDTH {
+            if mm < MIN_OUTPUT_WIDTH && line.order_id.is_none() {
                 return Err(SplitError::Invalid(
                     "Rulon eni kamida 355 mm bo‘lishi kerak",
                 ));

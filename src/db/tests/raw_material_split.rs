@@ -25,6 +25,7 @@ fn input(barcode: &str, key: &str) -> SplitCreate {
         waste_kg: "2".into(),
         outputs: vec![
             SplitOutput {
+                order_id: None,
                 kg: "39".into(),
                 width_mm: "400".into(),
                 gross_kg: Some("40".into()),
@@ -32,6 +33,7 @@ fn input(barcode: &str, key: &str) -> SplitCreate {
                 length_m: Some("1000".into()),
             },
             SplitOutput {
+                order_id: None,
                 kg: "59".into(),
                 width_mm: "600".into(),
                 gross_kg: Some("60".into()),
@@ -334,6 +336,7 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
     next.expected_width_mm = "400".into();
     next.waste_kg = "1".into();
     next.outputs = vec![SplitOutput {
+        order_id: None,
         kg: "38".into(),
         width_mm: "355".into(),
         gross_kg: Some("39".into()),
@@ -513,6 +516,7 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
     }
     preparation_receipt_assignment_survives_split(&pool, &actor, &store).await;
     verify_packed_roll_split(&pool, &actor, &other, &store).await;
+    verify_cutting_order_journal(&pool, &actor, &store).await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {db} WITH (FORCE)"))
         .execute(&admin)
@@ -695,4 +699,152 @@ async fn preparation_receipt_assignment_survives_split(pool: &PgPool, actor: &Pr
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM mini_raw_material_assignments WHERE barcode='rollback-parent'")
         .fetch_one(pool).await.unwrap();
     assert_eq!(count, 1);
+}
+
+async fn verify_cutting_order_journal(
+    pool: &PgPool,
+    cutter: &Principal,
+    splits: &PostgresRawMaterialSplitStore,
+) {
+    sqlx::raw_sql("INSERT INTO mini_system_users(id,role,name,phone) VALUES
+            ('cut-master','tayyorlov_masteri','Cut master','901234593');
+        INSERT INTO mini_preparation_teams(master_ref) VALUES ('cut-master');
+        INSERT INTO mini_workers(id,name,level,preparation_only) VALUES ('cut-worker','Cut worker','Master',true);
+        INSERT INTO mini_preparation_worker_credentials(worker_id,phone,credential_hash)
+            VALUES ('cut-worker','901234594','test');
+        INSERT INTO mini_preparation_team_memberships(team_id,worker_id,level,started_by)
+            SELECT id,'cut-worker','Master','cut-master' FROM mini_preparation_teams WHERE master_ref='cut-master';
+        INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
+            VALUES ('warehouse','Raw W','Raw W','tayyorlov_masteri','cut-master');
+        INSERT INTO mini_item_groups(name,parent_item_group) VALUES ('Rulon','All Item Groups') ON CONFLICT DO NOTHING;
+        INSERT INTO mini_items(code,name,uom,item_group) VALUES ('CUT-FILM','Cut film','kg','Rulon');")
+        .execute(pool).await.unwrap();
+    let plan = json!({"material_id":"CUT-FILM","material_name":"Cut film","warehouse":"Raw W",
+        "parent_metres":600,"width_mm":750,"micron":20,"extra_width_mm":150,"preparation_formula":{},
+        "orders":[{"order_id":"zakaz-a","code":"A","title":"A","lanes":1,"width_mm":300,"metres":600},
+                  {"order_id":"zakaz-b","code":"B","title":"B","lanes":1,"width_mm":300,"metres":600}],
+        "variants":[]});
+    let job: i64 = sqlx::query_scalar("INSERT INTO mini_preparation_cutting_jobs
+        (team_id,submitted_by,request_id,request_json,plan)
+        SELECT id,'cut-master','test-plan','{}',$1 FROM mini_preparation_teams WHERE master_ref='cut-master' RETURNING id")
+        .bind(plan).fetch_one(pool).await.unwrap();
+    let prep = PostgresPreparationStore::new(pool.clone());
+    let detail = |order| prep.production_journal_order("cut-master", order, 0, 30);
+    let planned = detail("zakaz-a").await.unwrap().unwrap();
+    assert_eq!(planned["order"]["roll_count"], 0);
+    assert_eq!(planned["order"]["order_code"], "A");
+    assert_eq!(
+        planned["batches"][0]["cutting"]["allocation"]["width_mm"],
+        300
+    );
+    assert!(
+        prep.production_journal_order("split-2", "zakaz-a", 0, 30)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let worker = Principal {
+        role: PrincipalRole::TayyorlovIshchisi,
+        ref_: "cut-worker".into(),
+        ..cutter.clone()
+    };
+    let act =
+        |value| prep.apply_cutting_command(&worker, job, serde_json::from_value(value).unwrap());
+    act(json!({"request_id":"test-start","revision":0,"action":"start"}))
+        .await
+        .unwrap();
+    let detached = act(
+        json!({"request_id":"test-wide","revision":1,"action":"detach_roll",
+        "rolls":[{"width_mm":750,"metres":600,"kg":100}]}),
+    )
+    .await
+    .unwrap();
+    let parent = detached.label_barcode.unwrap();
+    let prepared = detail("zakaz-b").await.unwrap().unwrap();
+    assert_eq!(prepared["order"]["roll_count"], 0);
+    assert_eq!(
+        prepared["batches"][0]["cutting"]["parents"][0]["barcode"],
+        parent
+    );
+    act(json!({"request_id":"test-resume","revision":2,"action":"resume"}))
+        .await
+        .unwrap();
+    let mut finish = json!({"request_id":"test-final","revision":3,"action":"complete","remainder_m":0,
+        "rolls":[{"order_id":"zakaz-outside","width_mm":300,"metres":50,"kg":5}]});
+    assert!(act(finish.clone()).await.is_err());
+    finish["rolls"][0]["order_id"] = json!("zakaz-a");
+    let mut wrong_width = finish.clone();
+    wrong_width["rolls"][0]["width_mm"] = json!(301);
+    assert!(matches!(
+        act(wrong_width).await,
+        Err(PreparationError::Invalid(_))
+    ));
+    act(finish.clone()).await.unwrap();
+    act(finish).await.unwrap();
+    let source = splits.source(&cutter.ref_, &parent).await.unwrap();
+    let mut command = input(&parent, "test-cut-ordered");
+    command.expected_revision = source["revision"].as_str().unwrap().into();
+    command.expected_width_mm = "750".into();
+    for (index, id) in ["zakaz-a", "zakaz-b"].iter().enumerate() {
+        command.outputs[index].order_id = Some(id.to_string());
+        command.outputs[index].width_mm = "300".into();
+        command.outputs[index].length_m = Some("550".into());
+    }
+    let mut bad = command.clone();
+    bad.outputs[1].order_id = Some("zakaz-forged".into());
+    assert!(splits.split(cutter, bad).await.is_err());
+    let mut wrong_width = command.clone();
+    wrong_width.outputs[0].width_mm = "301".into();
+    assert!(matches!(
+        splits.split(cutter, wrong_width).await,
+        Err(SplitError::Invalid(_))
+    ));
+    let saved = splits.split(cutter, command.clone()).await.unwrap();
+    assert_eq!(saved, splits.split(cutter, command).await.unwrap());
+    let by_parent = prep
+        .production_journal_orders("cut-master", &parent, "all", 0, 30)
+        .await
+        .unwrap();
+    assert_eq!(by_parent["orders"].as_array().unwrap().len(), 2);
+    let child_barcode = saved["outputs"][1]["barcode"].as_str().unwrap();
+    let by_child = prep
+        .production_journal_orders("cut-master", child_barcode, "all", 0, 30)
+        .await
+        .unwrap();
+    assert_eq!(by_child["orders"].as_array().unwrap().len(), 1);
+    assert_eq!(by_child["orders"][0]["order_id"], "zakaz-b");
+    for (id, count, kg, metres) in [("zakaz-a", 2, 44., 600.), ("zakaz-b", 1, 59., 550.)] {
+        let page = detail(id).await.unwrap().unwrap();
+        let order = &page["order"];
+        assert_eq!(order["roll_count"], count);
+        assert_eq!(
+            order["total_net_kg"]
+                .as_str()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            kg
+        );
+        assert_eq!(
+            order["total_length_m"]
+                .as_str()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            metres
+        );
+        let batch = &page["batches"][0];
+        assert_eq!(
+            batch["cutting"]["outputs"].as_array().unwrap().len(),
+            count as usize
+        );
+        assert_eq!(batch["cutting"]["parents"].as_array().unwrap().len(), 1);
+        assert!(
+            batch["cutting"]["outputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["parent_barcode"] == parent)
+        );
+    }
 }

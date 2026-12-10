@@ -305,7 +305,7 @@ pub(crate) struct CuttingBluetoothPrinter {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CuttingActualRoll {
-    // Older saved commands retain these fields for idempotent retries.
+    // An explicit destination identifies a measured, order-sized output.
     pub order_id: Option<String>,
     pub variant_index: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,9 +359,9 @@ impl CuttingCommand {
             _ => {}
         }
         for roll in &self.rolls {
-            if roll.order_id.is_some() || roll.variant_index.is_some() {
+            if roll.variant_index.is_some() || roll.order_id.as_ref().is_some_and(|id| !id.starts_with("zakaz-") || id.len() > 256) {
                 return Err(PreparationError::Invalid(
-                    "Keng rulon uchun buyurtma yoki variant tanlanmaydi",
+                    "Rulon buyurtmasi yoki varianti noto‘g‘ri",
                 ));
             }
             if roll.width_mm.and_then(positive_erp_quantity).is_none() {
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_roll_reports_require_width_and_no_order() {
+    fn roll_reports_require_measurements_and_valid_order_ids() {
         for action in ["detach_roll", "complete"] {
             let mut payload = json!({
                 "request_id": "wide-roll",
@@ -439,6 +439,9 @@ mod tests {
                 invalid["rolls"][0]["width_mm"] = width;
                 assert!(validate(invalid.clone()).is_err());
             }
+            let mut ordered = payload.clone();
+            ordered["rolls"][0]["order_id"] = json!("zakaz-1");
+            assert!(validate(ordered).is_ok());
             for (field, value) in [("order_id", json!("order-1")), ("variant_index", json!(0))] {
                 let mut invalid = payload.clone();
                 invalid["rolls"][0][field] = value;

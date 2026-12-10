@@ -311,11 +311,18 @@ async fn post_cutting_rolls(
             .ok_or(PreparationError::Invalid("Keng rulon eni noto‘g‘ri"))?;
         let kg = roll.kg.and_then(positive_erp_quantity).ok_or(PreparationError::Invalid("Sof kg noto‘g‘ri"))?;
         let metres = positive_erp_quantity(roll.metres).ok_or(PreparationError::Invalid("Metraj noto‘g‘ri"))?;
+        let mut assignment = json!({"preparation_formula": plan.preparation_formula});
+        if let Some(id) = &roll.order_id {
+            let order = plan.orders.iter().find(|order| &order.order_id == id)
+                .ok_or(PreparationError::Invalid("Buyurtma bu bichimga kirmaydi"))?;
+            if positive_erp_quantity(order.dimensions.width_mm) != Some(width) {
+                return Err(PreparationError::Invalid("Rulon eni tanlangan buyurtmaga mos emas"));
+            }
+            assignment["order_id"] = json!(id);
+        }
         let barcode = epcs.next_epc();
         let input = CreateMaterialReceiptDraftInput {
-            order_assignment: Some(json!({
-                "preparation_formula": plan.preparation_formula,
-            })),
+            order_assignment: Some(assignment),
             item_code: item_code.clone(),
             item_name: item_name.clone(),
             warehouse: warehouse.clone(),
@@ -334,7 +341,7 @@ async fn post_cutting_rolls(
         })?;
         recorded.push(json!({
             "width_mm": width,
-            "metres": metres, "kg": kg, "barcode": barcode,
+            "metres": metres, "kg": kg, "barcode": barcode, "order_id": roll.order_id,
         }));
     }
     Ok((master, warehouse, recorded))

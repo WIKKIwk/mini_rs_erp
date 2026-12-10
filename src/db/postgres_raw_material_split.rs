@@ -36,11 +36,39 @@ const SOURCE_JSON: &str = "jsonb_build_object('stock_id',s.id,'barcode',s.barcod
  'revision',extract(epoch FROM s.updated_at)::text,
  'warehouse',s.warehouse,'item_code',s.item_code,'item_name',s.item_name,
  'kg',trim_scale(s.qty)::text,'width_mm',trim_scale(s.width_mm)::text,'micron',trim_scale(s.micron)::text,
- 'length_m',trim_scale(s.length_m)::text)";
+ 'length_m',trim_scale(s.length_m)::text,
+ 'cutting_orders',COALESCE((SELECT j.plan->'orders' FROM mini_gscale_receipts r
+   JOIN mini_preparation_cutting_jobs j ON j.id::text=r.payload_json->>'cutting_job_id'
+   WHERE r.name=s.source_receipt_id AND r.barcode=s.barcode AND r.status='submitted'
+   AND r.payload_json->>'actor_role'='tayyorlov_masteri' AND r.payload_json->>'actor_ref'=j.submitted_by
+   AND COALESCE(r.payload_json#>>'{order_assignment,order_id}','')=''), '[]'::jsonb))";
 const SCOPE: &str = "EXISTS(SELECT 1 FROM mini_warehouse_assignments a JOIN mini_warehouses w
  ON lower(w.name)=lower(a.warehouse_name) WHERE a.assignment_kind='warehouse'
  AND a.principal_role='homashyo_rezkachi' AND a.principal_ref=$1
  AND NOT w.is_group AND lower(w.name)=lower(s.warehouse))";
+
+/// Selected order identities always come from the plan of this exact parent receipt.
+fn validate_cut_orders(source: &Value, command: &SplitCreate) -> Result<(), SplitError> {
+    for line in &command.outputs {
+        let Some(id) = &line.order_id else { continue };
+        let planned_width = source["cutting_orders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|order| order["order_id"].as_str() == Some(id))
+            .and_then(|order| order["width_mm"].as_f64())
+            .and_then(crate::core::quantity::erp_quantity_to_units)
+            .ok_or(SplitError::Invalid("Buyurtma asl rulon bichimiga kirmaydi"))?;
+        if planned_width != quantity(&line.width_mm, false)?
+            || line.length_m.as_deref().is_none_or(|m| m.trim().is_empty())
+        {
+            return Err(SplitError::Invalid(
+                "Buyurtma eniga mos rulon va metraj kiriting",
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct PostgresRawMaterialSplitStore {
@@ -183,6 +211,7 @@ impl PostgresRawMaterialSplitStore {
         let assignment = sqlx::query("SELECT order_id,apparatus,canonical_apparatus_id,item_group,payload_json
             FROM mini_raw_material_assignments WHERE lower(barcode)=lower($1) FOR UPDATE")
             .bind(&input.source_barcode).fetch_optional(&mut *tx).await?;
+        validate_cut_orders(&source, &input)?;
         if source["revision"].as_str() != Some(input.expected_revision.as_str()) {
             return Err(SplitError::Conflict(
                 "Rulon ma’lumotlari o‘zgargan. Qayta skanerlang",
@@ -234,7 +263,7 @@ impl PostgresRawMaterialSplitStore {
             .bind(parent).bind(&id).execute(&mut *tx).await?;
         let epcs = GscaleEpcGenerator::new();
         let mut outputs = Vec::new();
-        for line in &quantities {
+        for (line, requested) in quantities.iter().zip(&input.outputs) {
             let kg = line.kg;
             let width = decimal_text(line.width_mm);
             let output_name = split_item_name(name, &width, micron);
@@ -255,13 +284,19 @@ impl PostgresRawMaterialSplitStore {
             if let Some(ref lm) = length_m {
                 output_map.insert("length_m".into(), json!(lm));
             }
+            if let Some(order_id) = &requested.order_id {
+                if assignment.as_ref().is_some_and(|a| a.get::<String,_>("order_id") != *order_id) {
+                    return Err(SplitError::Conflict("Asl rulon boshqa buyurtmaga biriktirilgan"));
+                }
+                output_map.insert("order_id".into(), json!(order_id));
+            }
             let output = Value::Object(output_map);
             sqlx::query("INSERT INTO mini_raw_material_stock
                 (id,warehouse,item_code,item_name,barcode,qty,width_mm,micron,length_m,uom,status,source_receipt_id,payload_json)
                 VALUES ($1,$2,$3,$4,$5,$6::text::numeric,$7::text::numeric,$8::text::numeric,$9::text::numeric,'kg','available',$10,$11)")
                 .bind(&stock_id).bind(warehouse).bind(code).bind(&output_name).bind(&barcode)
                 .bind(decimal_text(kg)).bind(&width).bind(micron).bind(length_m.as_deref()).bind(&receipt)
-                .bind(json!({"source":"raw_material_split","parent_stock_id":parent,"split_id":id,"initial_kg":decimal_text(kg),
+                .bind(json!({"source":"raw_material_split","cutting_order_id":requested.order_id,"parent_stock_id":parent,"split_id":id,"initial_kg":decimal_text(kg),
                     "gross_qty":decimal_text(line.gross_kg),"net_qty":decimal_text(kg),"tare_kg":decimal_text(line.bobina_kg),"tare_enabled":true,"length_m":length_m}))
                 .execute(&mut *tx).await?;
             outputs.push(output);
@@ -322,6 +357,7 @@ impl PostgresRawMaterialSplitStore {
             } else {
                 entry["kg"].as_str().unwrap().to_string()
             };
+            let order_id = entry.get("order_id").unwrap_or(&result["order_id"]).as_str();
             sqlx::query("INSERT INTO mini_raw_material_events
                 (event_id,idempotency_key,event_type,warehouse,barcode,item_code,item_name,qty_delta,
                 stock_status_before,stock_status_after,actor_role,actor_ref,actor_display_name,
@@ -337,7 +373,7 @@ impl PostgresRawMaterialSplitStore {
                 .bind(owner["name"].as_str().unwrap_or("")).bind(&id)
                 .bind(json!({"split_id":id,"parent_stock_id":parent,"waste_kg":decimal_text(waste),
                     "source_paddon_code":result["source_paddon_code"],
-                    "order_id":result["order_id"],"apparatus":result["apparatus"],
+                    "order_id":order_id,"apparatus":result["apparatus"],
                     "issue_id":input.issue_id,"difference_kg":split_issue_decimal(difference),
                     "gross_qty":entry["gross_kg"],"net_qty":entry["kg"],"tare_kg":entry["bobina_kg"],
                     "width_mm":entry["width_mm"],"micron":entry["micron"]}))
@@ -385,6 +421,7 @@ impl PostgresRawMaterialSplitStore {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(SplitError::Forbidden)?;
+        validate_cut_orders(&source, command)?;
         if source["revision"].as_str() != Some(command.expected_revision.as_str()) {
             return Err(SplitError::Conflict(
                 "Rulon ma’lumotlari o‘zgargan. Qayta skanerlang",

@@ -77,6 +77,7 @@ pub fn sample() -> SplitCreate {
         waste_kg: "2".into(),
         outputs: vec![
             SplitOutput {
+                order_id: None,
                 kg: "39".into(),
                 width_mm: "400".into(),
                 gross_kg: Some("40".into()),
@@ -84,6 +85,7 @@ pub fn sample() -> SplitCreate {
                 length_m: None,
             },
             SplitOutput {
+                order_id: None,
                 kg: "59".into(),
                 width_mm: "600".into(),
                 gross_kg: Some("60".into()),
