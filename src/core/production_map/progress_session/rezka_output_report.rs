@@ -5,6 +5,8 @@ struct RecordedRezkaFrame {
     frame_index: usize,
     batch_id: String,
     qr_payload: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recorded_sequence: Option<usize>,
     input: RezkaFrameProgressInput,
 }
 
@@ -154,6 +156,9 @@ impl RezkaOutputReport {
                 frame_index,
                 batch_id: batch.map(|batch| batch.batch_id.clone()).unwrap_or_default(),
                 qr_payload: batch.map(|batch| batch.qr_payload.clone()).unwrap_or_default(),
+                recorded_sequence: session.payload_json["rezka_layout_outputs"]
+                    .is_array()
+                    .then_some(saved.len() + 1),
                 input: progress.rezka_frames[0].clone(),
             });
             saved.sort_by_key(|slot| slot.frame_index);
