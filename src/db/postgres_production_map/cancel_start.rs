@@ -49,6 +49,33 @@ pub(super) fn map_matches_checkpoint(current: &Value, checkpoint: &Value) -> boo
     ) else {
         return false;
     };
+    if let Some(id) = old_nodes.iter().find(|n| n["flexo_lak"] == true).and_then(|n| n["id"].as_str()) {
+        use crate::core::production_map::flexo_lak;
+        let Ok(old) = serde_json::from_value::<ProductionMapDefinition>(Value::Object(checkpoint.clone())) else { return false; };
+        if old.nodes.iter().filter(|n| n.flexo_lak).count() != 1 { return false; }
+        let direct = flexo_lak::direct_map(&old, id);
+        let expected = if nodes == old_nodes {
+            if flexo_lak::history_retained(&old) {
+                let mut selected = old;
+                for edge in &mut selected.edges {
+                    if edge.to == id { edge.branch = flexo_lak::SELECTED_ROLLS.into(); }
+                }
+                selected
+            } else {
+                flexo_lak::retained_map(&old, id, direct)
+            }
+        } else if old_nodes.iter().filter(|n| n["id"] != id).eq(nodes) {
+            direct
+        } else { return false; };
+        // The sanctioned switch affects exactly these edges. The checkpoint
+        // still compares every other node and all physical roll witnesses.
+        return expected.edges.len() == edges.len() && expected.edges.iter().all(|edge|
+            serde_json::to_value(edge).is_ok_and(|value| edges.contains(&value)));
+    }
+    selective_overlay(nodes, old_nodes, edges, old_edges)
+}
+
+fn selective_overlay(nodes: &[Value], old_nodes: &[Value], edges: &[Value], old_edges: &[Value]) -> bool {
     let mut added = nodes.iter().filter(|n| n["flexo_lak"] == true);
     let Some(node) = added.next() else {
         return false;
@@ -74,7 +101,7 @@ pub(super) fn map_matches_checkpoint(current: &Value, checkpoint: &Value) -> boo
     !inputs.is_empty()
         && !outputs.is_empty()
         && inputs.iter().all(|input| {
-            input["branch"] == crate::core::production_map::flexo_lak::SELECTED_ROLLS
+            matches!(text(input,"branch"), crate::core::production_map::flexo_lak::SELECTED_ROLLS | crate::core::production_map::flexo_lak::RETAINED_ROLLS)
                 && outputs.iter().all(|output| {
                     old_edges
                         .iter()

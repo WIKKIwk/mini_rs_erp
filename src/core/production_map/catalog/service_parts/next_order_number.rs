@@ -284,6 +284,7 @@ impl ProductionMapService {
         // Only the roll-scoped order edit can introduce or remove this fork.
         if previous.as_ref().and_then(super::flexo_lak::selected_roll_stage)
             != super::flexo_lak::selected_roll_stage(next)
+            || previous.as_ref().is_some_and(super::flexo_lak::history_retained) != super::flexo_lak::history_retained(next)
         {
             return Err(ProductionMapError::InvalidFlexoLakRoute);
         }

@@ -19,7 +19,7 @@ pub(super) async fn put_map_inner(
         .begin()
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;
-    write_map_tx(&mut tx, map, true, expected_revision).await?;
+    write_map_tx(&mut tx, map, true, expected_revision, &[]).await?;
     let revision = if expected_revision.is_some() {
         let sql = "SELECT map_json FROM mini_production_maps WHERE id = $1";
         let stored = sqlx::query_scalar::<_, sqlx::types::Json<ProductionMapDefinition>>(sql)
@@ -41,20 +41,21 @@ pub(super) async fn put_map_inner_tx(
     tx: &mut Transaction<'_, Postgres>,
     map: &ProductionMapDefinition,
 ) -> Result<(), ProductionMapError> {
-    write_map_tx(tx, map, false, None).await
+    write_map_tx(tx, map, false, None, &[]).await
 }
 
-async fn write_map_tx(
+pub(super) async fn write_map_tx(
     tx: &mut Transaction<'_, Postgres>,
     map: &ProductionMapDefinition,
     preserve_queue_position: bool,
     expected_revision: Option<&str>,
+    rerouted: &[String],
 ) -> Result<(), ProductionMapError> {
     lock_order_tx(tx, &map.id).await?;
     let mut stored_map = map.clone();
     stored_map.roll_count = map.roll_count.filter(|value| *value > 0);
     stored_map.width_mm = map.width_mm.and_then(positive_erp_quantity);
-    validate_outstanding_wip_routes_tx(tx, &stored_map, expected_revision).await?;
+    validate_outstanding_wip_routes_tx(tx, &stored_map, expected_revision, rerouted).await?;
     let payload = serde_json::to_value(&stored_map).map_err(|_| ProductionMapError::StoreFailed)?;
     sqlx::query(
         "INSERT INTO mini_production_maps
@@ -112,6 +113,7 @@ async fn validate_outstanding_wip_routes_tx(
     tx: &mut Transaction<'_, Postgres>,
     next: &ProductionMapDefinition,
     expected_revision: Option<&str>,
+    rerouted: &[String],
 ) -> Result<(), ProductionMapError> {
     let previous = sqlx::query_scalar::<_, serde_json::Value>(
         "SELECT map_json FROM mini_production_maps WHERE id = $1 FOR UPDATE",
@@ -145,10 +147,11 @@ async fn validate_outstanding_wip_routes_tx(
     }
     let ids = sqlx::query_scalar::<_, String>(
         "SELECT batch_id FROM mini_progress_batches
-         WHERE order_id = $1 AND wip_status IN ('waiting', 'in_use')
+         WHERE order_id = $1 AND wip_status IN ('waiting', 'in_use') AND NOT(batch_id = ANY($2))
          ORDER BY batch_id FOR UPDATE",
     )
     .bind(next.id.trim())
+    .bind(rerouted)
     .fetch_all(&mut **tx)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;

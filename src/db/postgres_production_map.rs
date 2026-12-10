@@ -171,7 +171,7 @@ pub(crate) async fn save_flexo_lak_batches_tx(
             .map_err(|_| ProductionMapError::WipRouteChanged)?;
         let result = sqlx::query(
             "UPDATE mini_progress_batches
-             SET next_apparatus = $2, canonical_next_apparatus_id = $2,
+             SET next_apparatus = $2, canonical_next_apparatus_id = NULLIF($2, ''),
                  payload_json = $3, revision = revision + 1, updated_at = now()
              WHERE batch_id = $1 AND order_id = $4
                AND revision = $5 AND wip_status = 'waiting'
@@ -191,6 +191,18 @@ pub(crate) async fn save_flexo_lak_batches_tx(
         }
     }
     Ok(())
+}
+
+pub(crate) async fn save_flexo_lak_map_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    map: &ProductionMapDefinition,
+    rerouted: &[crate::core::production_map::OrderProgressBatch],
+) -> Result<(), ProductionMapError> {
+    reject_order_number_immutable_tx(tx, map).await?;
+    // The edit planner already validated these explicit routes under the order
+    // lock. The generic continuity check is for all other outstanding rolls.
+    let ids = rerouted.iter().map(|roll| roll.batch_id.clone()).collect::<Vec<_>>();
+    map_helpers::write_map_tx(tx, map, false, None, &ids).await
 }
 
 pub(crate) async fn save_flexo_lak_sequence_tx(

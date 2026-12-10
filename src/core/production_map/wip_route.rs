@@ -168,7 +168,9 @@ pub(super) fn resolve_wip_input_route_projected(
     let mut groups: BTreeMap<String, Vec<&ProductionMapNode>> = BTreeMap::new();
     let selected = super::flexo_lak::selected_roll_stage(map);
     // Only the locked selection edit pins a printed QR to the optional edge.
-    let targeted = selected == Some(target_id);
+    let targeted = selected == Some(target_id)
+        || (selected.is_some() && target_id.is_empty()
+            && batch.next_apparatus == super::flexo_lak::APPARATUS_ID);
     for stage in &successors {
         if selected.is_some() && (selected == Some(stage.node_id.as_str())) != targeted {
             continue;

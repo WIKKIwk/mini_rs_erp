@@ -286,7 +286,7 @@ fn has_unprocessed_previous_wips_from_sources(
         apparatus,
         canonical,
         all_states,
-        batches.into_values(),
+        batches.values().copied(),
         ignored_batch_id,
         stage_node_id,
     )
@@ -352,7 +352,7 @@ fn has_unprocessed_previous_wips_from_batches<'a>(
     apparatus: &str,
     canonical: &crate::core::apparatus_standard::RuntimeApparatusConfiguration,
     all_states: &ApparatusQueueStateMap,
-    batches: impl IntoIterator<Item = &'a OrderProgressBatch>,
+    batches: impl Iterator<Item = &'a OrderProgressBatch> + Clone,
     ignored_batch_id: &str,
     stage_node_id: &str,
 ) -> bool {
@@ -378,7 +378,14 @@ fn has_unprocessed_previous_wips_from_batches<'a>(
     let upstream_closed = if finite_selection {
         true
     } else if reunion {
-        completed(super::super::flexo_lak::APPARATUS_ID)
+        let lak = super::super::flexo_lak::APPARATUS_ID;
+        let idle_history = super::super::flexo_lak::history_retained(order_map)
+            && all_states.get(lak).and_then(|rows| rows.get(order_id)).is_none_or(|s| s == "pending")
+            && !batches.clone().any(|b| {
+                b.order_id == order_id && b.next_apparatus == lak && matches!(b.wip_status,
+                    OrderProgressBatchWipStatus::Waiting | OrderProgressBatchWipStatus::InUse)
+            });
+        (completed(lak) || idle_history)
             && previous_stages.iter().filter(|p| selected != Some(&p.node_id))
                 .filter_map(|p| p.apparatus_id.as_deref()).any(completed)
     } else {

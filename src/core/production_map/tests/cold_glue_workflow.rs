@@ -301,6 +301,31 @@ async fn flexo_lak_edit_preserves_qr_and_existing_rezka_route() {
     assert_eq!(rerouted[0].apparatus, printed.apparatus);
     assert_eq!(rerouted[0].revision, printed.revision);
     assert_eq!(rerouted[0].next_apparatus, FLEXO_ID);
+    let mut rollback = store.map_edit_facts(order).await.unwrap();
+    rollback.batches = rerouted.clone();
+    let (direct, restored) = crate::core::production_map::flexo_lak::plan_disable(
+        &map, &rollback, &catalog, &Default::default(), None,
+    ).unwrap();
+    assert!(!direct.nodes.iter().any(|n| n.flexo_lak));
+    assert_eq!(restored, vec![printed.clone()]);
+    assert_eq!(chain::next_work_stage_for_node(&direct, "apparatus").unwrap().node_id, "second");
+    // Legacy rolls without snapshots can still return to a unique machine.
+    rollback.batches[0].payload_json.as_object_mut().unwrap().remove("flexo_lak_return_route");
+    assert_eq!(crate::core::production_map::flexo_lak::plan_disable(
+        &map, &rollback, &catalog, &Default::default(), None,
+    ).unwrap().1, restored);
+    // A lost Start receipt must retain the stage, without making a worker
+    // close a second time when every selected roll was returned.
+    rollback.queue_states.insert(FLEXO_ID.into(), "in_progress".into());
+    let (history, unused) = crate::core::production_map::flexo_lak::plan_disable(
+        &map, &rollback, &catalog, &Default::default(), None,
+    ).unwrap();
+    assert_eq!(unused, restored);
+    assert!(crate::core::production_map::flexo_lak::history_retained(&history));
+    let idle = crate::core::production_map::stage_execution::stage_work_statuses(
+        &history, &[], &[], &Default::default(), &[],
+    );
+    assert!(idle.iter().find(|s| s.stage_node_id == lak.id).unwrap().completed);
     let token =
         |batch| crate::core::production_map::flexo_lak::selection_token(&previous, 0, &[batch]);
     let mut replacement = printed.clone();
@@ -419,6 +444,9 @@ async fn flexo_lak_edit_preserves_qr_and_existing_rezka_route() {
     let coated = result.progress_batch.unwrap();
     assert_eq!(coated.parent_batch_id, printed.batch_id);
     assert_eq!(coated.payload_json["flexo_lak_coated"], true);
+    let mut legacy = coated.clone();
+    legacy.payload_json.as_object_mut().unwrap().remove("flexo_lak_coated");
+    store.put_order_progress_batch(legacy).await.unwrap();
     assert!(
         service
             .start_input_for_qr(REZKA_ID, order, "", &coated.qr_payload)

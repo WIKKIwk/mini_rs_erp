@@ -291,6 +291,27 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
         }
         let read = |id: &'static str| store.progress_batch(id);
         let actor = QueueActionActor::default();
+        // A mandatory stage can be removed before its first Start. Preserve
+        // the concrete cutting alternative even after two route revisions.
+        let full = sink.edit_flexo_lak(ORDER, &catalog, true, None, Some(&actor)).await.unwrap();
+        let graph = full.source.unwrap().map;
+        let mut facts = store.map_edit_facts(ORDER).await.unwrap();
+        facts.batches[0].payload_json.as_object_mut().unwrap().remove("flexo_lak_return_route");
+        assert!(crate::core::production_map::flexo_lak::plan_disable(
+            &graph, &facts, &catalog, &Default::default(), None,
+        ).is_err(), "a legacy QR with two possible cutting destinations needs an explicit route");
+        let off = sink.edit_flexo_lak(ORDER, &catalog, false, None, Some(&actor)).await.unwrap();
+        assert!(off.enabled && !off.history_retained);
+        assert_eq!(off.partial_count, Some(5));
+        let result = sink.edit_flexo_lak(ORDER, &catalog, false, off.confirmation_token.as_deref(), Some(&actor)).await.unwrap();
+        assert!(!result.enabled && !result.history_retained);
+        let direct = result.source.unwrap().map;
+        assert!(!direct.nodes.iter().any(|n| n.flexo_lak));
+        assert!(map.edges.iter().all(|e| direct.edges.contains(e)));
+        assert!(super::super::cancel_start::map_matches_checkpoint(
+            &serde_json::to_value(&direct).unwrap(), &serde_json::to_value(&graph).unwrap()));
+        assert_eq!(read("roll-4").await.unwrap().unwrap().next_apparatus, CUT);
+        let map = direct.clone();
         // The stage has begun. A preview must leave both graph and QRs intact.
         let original = read("roll-0").await.unwrap().unwrap();
         let first_claim = claim_for_apparatus(
@@ -317,7 +338,7 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
         returned.event_id = "cancel-legacy-roll".into();
         store.put_order_progress_event(returned).await.unwrap();
         let preview = sink
-            .edit_flexo_lak(ORDER, &catalog, None, Some(&actor))
+            .edit_flexo_lak(ORDER, &catalog, true, None, Some(&actor))
             .await
             .unwrap();
         assert!(!preview.enabled);
@@ -341,6 +362,7 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
             .edit_flexo_lak(
                 ORDER,
                 &catalog,
+                true,
                 preview.confirmation_token.as_deref(),
                 Some(&actor),
             )
@@ -351,8 +373,8 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
         assert_ne!(stale.confirmation_token, preview.confirmation_token);
         let token = stale.confirmation_token.as_deref();
         let (one, two) = tokio::join!(
-            sink.edit_flexo_lak(ORDER, &catalog, token, Some(&actor)),
-            sink.edit_flexo_lak(ORDER, &catalog, token, Some(&actor))
+            sink.edit_flexo_lak(ORDER, &catalog, true, token, Some(&actor)),
+            sink.edit_flexo_lak(ORDER, &catalog, true, token, Some(&actor))
         );
         for saved in [one.unwrap(), two.unwrap()] {
             assert!(saved.enabled);
@@ -373,7 +395,7 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
         for id in ["roll-2", "roll-3"] {
             let batch = read(id).await.unwrap().unwrap();
             assert_eq!(batch.next_apparatus, APPARATUS_ID);
-            assert_eq!(batch.revision, 2);
+            assert_eq!(batch.revision, 4);
             assert_eq!(batch.qr_payload, id.replace("roll-", "roll-qr-"));
         }
         let entries: i32 = sqlx::query_scalar(
@@ -384,13 +406,55 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(entries, 1);
+        assert_eq!(entries, 3);
         assert_eq!(
             store.apparatus_sequences().await.unwrap()[APPARATUS_ID]
                 .last()
                 .unwrap(),
             ORDER
         );
+
+        // Removing an unused lacquer stage also removes only its queue membership.
+        let preview = sink.edit_flexo_lak(ORDER, &catalog, false, None, Some(&actor)).await.unwrap();
+        assert!(preview.enabled && !preview.history_retained);
+        assert_eq!(preview.partial_count, Some(2));
+        let removed = sink.edit_flexo_lak(ORDER, &catalog, false, preview.confirmation_token.as_deref(), Some(&actor)).await.unwrap();
+        assert!(!removed.enabled && !removed.history_retained);
+        assert_eq!(removed.source.unwrap().map, direct);
+        assert!(!store.apparatus_sequences().await.unwrap()[APPARATUS_ID].iter().any(|id| id == ORDER));
+        assert_eq!(read("roll-1").await.unwrap().unwrap(), owned);
+        assert_eq!(read("roll-2").await.unwrap().unwrap().next_apparatus, CUT);
+
+        let enable = sink.edit_flexo_lak(ORDER, &catalog, true, None, Some(&actor)).await.unwrap();
+        let active = sink.edit_flexo_lak(ORDER, &catalog, true, enable.confirmation_token.as_deref(), Some(&actor)).await.unwrap().source.unwrap().map;
+        let lak = &active.nodes.iter().find(|n| n.flexo_lak).unwrap().id;
+        let before_claim = sink.edit_flexo_lak(ORDER, &catalog, false, None, Some(&actor)).await.unwrap();
+        let batch = read("roll-2").await.unwrap().unwrap();
+        let claim = claim_for_apparatus(&active, &batch, APPARATUS_ID, lak, "lak-session", "lak-start");
+        store.put_apparatus_queue_states_with_event_and_progress(&claim).await.unwrap();
+        let mounted = read("roll-2").await.unwrap().unwrap();
+        let changed = sink.edit_flexo_lak(ORDER, &catalog, false, before_claim.confirmation_token.as_deref(), Some(&actor)).await.unwrap();
+        assert!(changed.enabled && changed.history_retained);
+        assert_eq!(changed.partial_count, Some(1));
+        assert_ne!(changed.confirmation_token, before_claim.confirmation_token);
+        let saved = sink.edit_flexo_lak(ORDER, &catalog, false, changed.confirmation_token.as_deref(), Some(&actor)).await.unwrap();
+        assert!(!saved.enabled && saved.history_retained);
+        let retained = saved.source.unwrap();
+        assert!(!retained.template.production_options.unwrap().flexo_lak);
+        assert!(super::super::cancel_start::map_matches_checkpoint(
+            &serde_json::to_value(&retained.map).unwrap(), &serde_json::to_value(&active).unwrap()));
+        assert_eq!(read("roll-2").await.unwrap().unwrap(), mounted);
+        let waiting = read("roll-3").await.unwrap().unwrap();
+        assert_eq!(waiting.next_apparatus, CUT);
+        assert_eq!(waiting.qr_payload, "roll-qr-3");
+        assert_ne!(crate::core::production_map::chain::next_work_stage_for_node(&retained.map, "lamination_1").unwrap().node_id, *lak);
+        assert!(store.apparatus_sequences().await.unwrap()[APPARATUS_ID].iter().any(|id| id == ORDER));
+        let preview = sink.edit_flexo_lak(ORDER, &catalog, true, None, Some(&actor)).await.unwrap();
+        assert_eq!(preview.partial_count, Some(1));
+        let resumed = sink.edit_flexo_lak(ORDER, &catalog, true, preview.confirmation_token.as_deref(), Some(&actor)).await.unwrap();
+        assert!(resumed.enabled);
+        assert_eq!(read("roll-2").await.unwrap().unwrap(), mounted);
+        assert_eq!(read("roll-3").await.unwrap().unwrap().next_apparatus, APPARATUS_ID);
     })
     .await;
     cleanup(pool, store, admin, name).await;

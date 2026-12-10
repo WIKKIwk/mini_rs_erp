@@ -246,6 +246,7 @@ pub(crate) fn stage_work_statuses_projected(
     let mut statuses = BTreeMap::new();
     let mut predecessors = BTreeMap::<String, BTreeSet<String>>::new();
     let selected_roll_stage = super::flexo_lak::selected_roll_stage(map);
+    let history_retained = super::flexo_lak::history_retained(map);
     for (key, candidates) in &operations {
         let matches = |node: &str| candidates.iter().any(|s| s.node_id == node);
         let mut latest = BTreeMap::<&str, &OrderRunSession>::new();
@@ -344,9 +345,17 @@ pub(crate) fn stage_work_statuses_projected(
                         }))
             })
             .collect::<Vec<_>>();
+        // A cancelled Start may leave just an audit event and a pending
+        // queue row. A disabled lacquer stage with no session or inputs has
+        // nothing left for an operator to report.
+        let idle_history = history_retained
+            && selected_roll_stage == Some(candidates[0].node_id.as_str())
+            && latest.is_empty()
+            && states.get(super::flexo_lak::APPARATUS_ID).and_then(|rows| rows.get(&map.id))
+                .is_none_or(|state| state == "pending");
         local_done.insert(
             key.clone(),
-            done && required.is_empty() && inputs_here.is_empty(),
+            (done || idle_history) && required.is_empty() && inputs_here.is_empty(),
         );
         // Manual accounting stays available; final prompts wait until no
         // unclaimed input rolls remain for this operation.

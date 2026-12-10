@@ -16,10 +16,16 @@ pub(crate) const APPARATUS_ID: &str = "apparatus:default:asset-005";
 /// batch explicitly selected in the locked edit transaction takes this edge.
 pub(crate) const SELECTED_ROLLS: &str = "flexo_lak_selected_rolls";
 
+pub(crate) const RETAINED_ROLLS: &str = "flexo_lak_retained_rolls";
+
+pub(crate) fn history_retained(map: &ProductionMapDefinition) -> bool {
+    map.edges.iter().any(|edge| edge.branch == RETAINED_ROLLS)
+}
+
 pub(crate) fn selected_roll_stage(map: &ProductionMapDefinition) -> Option<&str> {
     map.edges
         .iter()
-        .find(|e| e.branch == SELECTED_ROLLS)
+        .find(|e| matches!(e.branch.as_str(), SELECTED_ROLLS | RETAINED_ROLLS))
         .map(|e| e.to.as_str())
 }
 
@@ -41,7 +47,9 @@ pub(crate) fn selection_token(
 }
 
 mod edit;
+mod removal;
 pub(crate) use edit::{EditStatus, plan_enable};
+pub(crate) use removal::{direct_map, plan_disable, plan_reenable, retained_map};
 
 pub(super) fn strict_queue(
     apparatus: &str,
@@ -51,10 +59,16 @@ pub(super) fn strict_queue(
     if apparatus != APPARATUS_ID {
         return sequence.to_vec();
     }
-    let lacquer: std::collections::BTreeSet<_> = maps.iter()
+    let lacquer: std::collections::BTreeSet<_> = maps
+        .iter()
         .filter(|map| map.nodes.iter().any(|node| node.flexo_lak))
-        .map(|map| map.id.as_str()).collect();
-    sequence.iter().filter(|id| !lacquer.contains(id.as_str())).cloned().collect()
+        .map(|map| map.id.as_str())
+        .collect();
+    sequence
+        .iter()
+        .filter(|id| !lacquer.contains(id.as_str()))
+        .cloned()
+        .collect()
 }
 
 pub(super) fn supports(apparatus: &RuntimeApparatusConfiguration) -> bool {
@@ -98,7 +112,17 @@ pub(crate) fn validate_template_route(
     map: &ProductionMapDefinition,
     template: &CalculateOrderTemplate,
 ) -> Result<(), ProductionMapError> {
-    if map.nodes.iter().any(|node| node.flexo_lak)
+    if history_retained(map) {
+        return Err(ProductionMapError::InvalidFlexoLakRoute);
+    }
+    validate_edited_template_route(map, template)
+}
+
+pub(crate) fn validate_edited_template_route(
+    map: &ProductionMapDefinition,
+    template: &CalculateOrderTemplate,
+) -> Result<(), ProductionMapError> {
+    if (map.nodes.iter().any(|node| node.flexo_lak) && !history_retained(map))
         != template
             .production_options
             .as_ref()
@@ -146,6 +170,11 @@ pub(super) fn validate_route(
             })
     };
     let partial = selected_roll_stage(map).is_some();
+    let marker = if history_retained(map) {
+        RETAINED_ROLLS
+    } else {
+        SELECTED_ROLLS
+    };
     let returns: std::collections::BTreeSet<_> = map
         .edges
         .iter()
@@ -157,7 +186,7 @@ pub(super) fn validate_route(
             || map
                 .edges
                 .iter()
-                .any(|e| (e.branch == SELECTED_ROLLS) != (e.to == lak.id))
+                .any(|e| (e.branch == marker) != (e.to == lak.id))
             || map.edges.iter().filter(|e| e.to == lak.id).any(|input| {
                 let direct = map
                     .edges

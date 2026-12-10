@@ -93,7 +93,7 @@ pub(super) fn progress_batch_record(
         lineage.write_to_payload(&mut batch.payload_json);
     }
     if input.input_progress.lacquered
-        || super::flexo_lak::selected_roll_stage(input.order_map) == Some(stage.node_id.as_str()) {
+        || input.order_map.nodes.iter().any(|node| node.flexo_lak && node.id == stage.node_id) {
         batch.payload_json["flexo_lak_coated"] = serde_json::json!(true);
     }
     batch.payload_json["stage_node_id"] = serde_json::json!(stage.node_id);
@@ -103,6 +103,13 @@ pub(super) fn progress_batch_record(
             .map(|stage| stage.node_id.trim())
             .unwrap_or_default()
     );
+    if let Some(lak) = next_stage.as_ref().filter(|s| input.order_map.nodes.iter().any(|n| n.flexo_lak && n.id == s.node_id)) {
+        let target = chain::next_work_stage_for_node(input.order_map, &lak.node_id);
+        batch.payload_json["flexo_lak_return_route"] = serde_json::json!({
+            "stage": target.as_ref().map(|s| s.node_id.as_str()).unwrap_or(""),
+            "apparatus": target.as_ref().and_then(|s| s.apparatus_id.as_deref()).unwrap_or_default(),
+        });
+    }
     if let Some(gross_qty) = input.frame_gross_qty {
         if !batch.payload_json.is_object() {
             batch.payload_json = serde_json::json!({});

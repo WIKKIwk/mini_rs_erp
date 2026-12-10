@@ -12,6 +12,7 @@ pub struct EditStatus {
     pub partial_count: Option<usize>,
     pub confirmation_token: Option<String>,
     pub enabled: bool,
+    pub history_retained: bool,
     pub blocked_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::core::order_edit::OrderEditSource>,
@@ -22,6 +23,16 @@ pub(crate) fn plan_enable(
     facts: &MapEditFacts,
     catalog: &[RuntimeApparatusConfiguration],
     handled: &BTreeSet<String>,
+) -> Result<(ProductionMapDefinition, Vec<OrderProgressBatch>), OrderEditError> {
+    plan_selection(previous, facts, catalog, handled, None)
+}
+
+pub(super) fn plan_selection(
+    previous: &ProductionMapDefinition,
+    facts: &MapEditFacts,
+    catalog: &[RuntimeApparatusConfiguration],
+    handled: &BTreeSet<String>,
+    existing_stage: Option<&str>,
 ) -> Result<(ProductionMapDefinition, Vec<OrderProgressBatch>), OrderEditError> {
     let invalid = |reason: &'static str| OrderEditError::Locked(reason);
     let configurations: BTreeMap<_, _> = catalog
@@ -130,19 +141,23 @@ pub(crate) fn plan_enable(
         .filter_map(ProductionMapNode::base_apparatus_id)
         .collect();
 
-    let partial = downstream.iter().any(|id| locked.contains(*id))
+    let partial = existing_stage.is_some()
+        || downstream.iter().any(|id| locked.contains(*id))
         || facts.batches.iter().any(|b| {
             producer_ids.iter().any(|id| id.as_str() == b.apparatus)
                 && (handled.contains(&b.batch_id) || !wip_route::actionable_wip(b))
         });
     let (excluded, unattributed_until) = if partial {
-        let downstream_apparatuses = previous
+        let mut downstream_apparatuses: BTreeSet<_> = previous
             .nodes
             .iter()
             .filter(|n| downstream.contains(n.id.as_str()))
             .filter_map(ProductionMapNode::canonical_apparatus_id)
             .map(|id| id.to_string())
             .collect();
+        if existing_stage.is_some() {
+            downstream_apparatuses.insert(APPARATUS_ID.into());
+        }
         handled_rolls(facts, &downstream_apparatuses, handled)?
     } else {
         (BTreeSet::new(), None)
@@ -154,6 +169,9 @@ pub(crate) fn plan_enable(
     while next.nodes.iter().any(|node| node.id == stage_id) {
         stage_id = format!("flexo_lak_{index}");
         index += 1;
+    }
+    if let Some(id) = existing_stage {
+        stage_id = id.to_owned();
     }
     let last = next
         .nodes
@@ -263,7 +281,8 @@ pub(crate) fn plan_enable(
             continue;
         }
         if partial
-            && (excluded.contains(&batch.batch_id)
+            && (batch.next_apparatus == APPARATUS_ID
+                || excluded.contains(&batch.batch_id)
                 || !wip_route::actionable_wip(batch)
                 || unattributed_until.is_some_and(|t| batch.completed_at_unix <= t)
                 || batch.is_layer_remainder()
@@ -290,6 +309,11 @@ pub(crate) fn plan_enable(
         } else if partial {
             continue;
         } else if batch.next_apparatus.is_empty()
+            && batch.payload_json["next_stage_node_id"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()
+            && successors.is_empty()
             && batch.payload_json.get("wip_route_binding").is_none()
         {
             batch.payload_json["stage_node_id"]
@@ -306,6 +330,12 @@ pub(crate) fn plan_enable(
                 "Bosma rulonining qaysi bosqichdan chiqqani aniqlanmadi",
             ));
         }
+        let original_route = wip_route::resolve_wip_input_route(previous, batch).ok();
+        updated.payload_json["flexo_lak_return_route"] = serde_json::json!({
+            "stage": original_route.as_ref().map(|route| route.stage_node_id.as_str()).unwrap_or(""),
+            "apparatus": batch.next_apparatus,
+            "binding": batch.payload_json.get("wip_route_binding"),
+        });
         updated.next_apparatus = APPARATUS_ID.into();
         updated.payload_json["stage_node_id"] = serde_json::json!(source);
         updated.payload_json["next_stage_node_id"] = serde_json::json!(stage_id);
@@ -331,7 +361,7 @@ pub(crate) fn plan_enable(
     Ok((next, rerouted))
 }
 
-fn handled_rolls(
+pub(super) fn handled_rolls(
     facts: &MapEditFacts,
     downstream_apparatuses: &BTreeSet<String>,
     handled: &BTreeSet<String>,

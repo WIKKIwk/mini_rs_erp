@@ -113,6 +113,30 @@ impl ProductionMapService {
         Ok(MergeInputRecord::Progress(batch))
     }
 
+    // Full-route lacquer outputs created before the coating flag existed
+    // still have their physical producer and parent QR. Consult that lineage
+    // when coated and direct rolls can reach the same merge station.
+    async fn lacquered_merge_input(
+        &self, map: &ProductionMapDefinition, record: &MergeInputRecord,
+    ) -> Result<bool, ProductionMapError> {
+        let MergeInputRecord::Progress(first) = record else { return Ok(false); };
+        let mut batch = first;
+        let mut parent;
+        let mut visited = std::collections::BTreeSet::new();
+        loop {
+            if batch.payload_json["flexo_lak_coated"] == true { return Ok(true); }
+            if super::flexo_lak::selected_roll_stage(map).is_none() { return Ok(false); }
+            if batch.apparatus == super::flexo_lak::APPARATUS_ID { return Ok(true); }
+            if batch.parent_batch_id.is_empty() { return Ok(false); }
+            if !visited.insert(batch.parent_batch_id.clone()) {
+                return Err(ProductionMapError::MergeInputNotAccepted);
+            }
+            parent = self.store.progress_batch(&batch.parent_batch_id).await?
+                .filter(|p| p.order_id == map.id).ok_or(ProductionMapError::MergeInputNotAccepted)?;
+            batch = &parent;
+        }
+    }
+
     async fn build_merged_progress(
         &self,
         context: ProgressBuildContext<'_>,
@@ -206,7 +230,8 @@ impl ProductionMapService {
             Some(raw)
         } else { None };
         let mut next_links = next_input.links(&current_links.stage_node_id);
-        if current_input.links(&current_links.stage_node_id).lacquered != next_links.lacquered {
+        next_links.lacquered = self.lacquered_merge_input(order_map, &next_input).await?;
+        if self.lacquered_merge_input(order_map, &current_input).await? != next_links.lacquered {
             return Err(ProductionMapError::MergeInputNotAccepted);
         }
         next_links.stage_node_id = current_links.stage_node_id.clone();
