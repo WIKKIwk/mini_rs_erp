@@ -405,7 +405,10 @@ async fn raw_material_stock_for_assignment_tx(
 ) -> Result<AssignmentStockRow, ProductionMapError> {
     sqlx::query_as::<_, AssignmentStockRow>(
         "SELECT warehouse, item_code, item_name, barcode,
-                qty::float8 AS qty, uom, status, reserved_order_id, source_receipt_id
+                qty::float8 AS qty, uom,
+                CASE WHEN payload_json @> '{\"requires_rezka\":true}'::jsonb
+                     THEN 'awaiting_rezka' ELSE status END AS status,
+                reserved_order_id, source_receipt_id
          FROM mini_raw_material_stock
          WHERE lower(barcode) = lower($1)
          FOR UPDATE",

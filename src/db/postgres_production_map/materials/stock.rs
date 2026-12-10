@@ -347,6 +347,7 @@ async fn mark_raw_material_stock_in_use_tx(
              updated_at = now()
          WHERE lower(stock.barcode) = ANY($1)
            AND (stock.status = 'available' OR (stock.status = 'in_use' AND stock.reserved_order_id = $2))
+           AND COALESCE(stock.payload_json->>'requires_rezka','') <> 'true'
            AND EXISTS (
                SELECT 1
                FROM mini_raw_material_assignments AS assignment

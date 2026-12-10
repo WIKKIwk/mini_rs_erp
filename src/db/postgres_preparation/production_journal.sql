@@ -97,6 +97,18 @@ WITH raw_batches AS (
     CROSS JOIN LATERAL jsonb_array_elements(s.response_json->'outputs') child
     JOIN cutting_plans c ON c.order_id=child->>'order_id' AND c.job_id::text=r.cutting_job_id
     WHERE r.order_id=''
+    UNION ALL
+    -- An intermediate guided roll retains the root receipt and only its own lanes.
+    SELECT c.batch_id,child->>'barcode',(child->>'width_mm')::numeric,
+        (child->>'length_m')::numeric,(child->>'kg')::numeric,s.created_at,r.epc
+    FROM rolls r JOIN mini_raw_material_stock root ON root.barcode=r.epc
+    JOIN mini_raw_material_splits first_split ON first_split.parent_stock_id=root.id
+    CROSS JOIN LATERAL jsonb_array_elements(first_split.response_json->'outputs') first_output
+    JOIN mini_raw_material_stock intermediate ON intermediate.id=first_output->>'stock_id'
+    JOIN mini_raw_material_splits s ON s.parent_stock_id=intermediate.id
+    CROSS JOIN LATERAL jsonb_array_elements(s.response_json->'outputs') child
+    JOIN cutting_plans c ON c.order_id=child->>'order_id' AND c.job_id::text=r.cutting_job_id
+    WHERE r.order_id='' AND intermediate.payload_json ? 'guided_roll'
 ), journal_batches AS MATERIALIZED (
     SELECT b.* FROM batch_views b WHERE b.order_view AND b.order_id<>''
         AND NOT EXISTS (SELECT 1 FROM cutting_outputs o WHERE o.parent_epc IS NULL

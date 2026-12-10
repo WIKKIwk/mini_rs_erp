@@ -319,6 +319,8 @@ async fn post_cutting_rolls(
                 return Err(PreparationError::Invalid("Rulon eni tanlangan buyurtmaga mos emas"));
             }
             assignment["order_id"] = json!(id);
+        } else if let Some(layout) = &plan.guided_roll {
+            assignment["guided_roll"] = json!(layout);
         }
         let barcode = epcs.next_epc();
         let input = CreateMaterialReceiptDraftInput {
@@ -470,6 +472,9 @@ impl PostgresPreparationStore {
         require_pending_edit(&job)?;
         if job.revision != edit.revision {
             return Err(PreparationError::Conflict("Bichim yangilangan. Tahrirlashni qayta oching."));
+        }
+        if job.plan.guided_roll.is_some() && edit.plan.lane_order.is_empty() {
+            return Err(PreparationError::Invalid("Mavjud Rezka kadr tartibini tasdiqlang"));
         }
         let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan).await?;
         plan.preparation_formula = match edit.plan.formula_variant_id.as_deref() {

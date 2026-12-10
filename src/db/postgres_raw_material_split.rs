@@ -37,6 +37,12 @@ const SOURCE_JSON: &str = "jsonb_build_object('stock_id',s.id,'barcode',s.barcod
  'warehouse',s.warehouse,'item_code',s.item_code,'item_name',s.item_name,
  'kg',trim_scale(s.qty)::text,'width_mm',trim_scale(s.width_mm)::text,'micron',trim_scale(s.micron)::text,
  'length_m',trim_scale(s.length_m)::text,
+ 'guided_roll',COALESCE(s.payload_json->'guided_roll', (SELECT r.payload_json#>'{order_assignment,guided_roll}' FROM mini_gscale_receipts r
+   WHERE r.name=s.source_receipt_id AND r.barcode=s.barcode AND r.status='submitted'
+   AND r.payload_json->>'actor_role'='tayyorlov_masteri'
+   AND COALESCE(r.payload_json#>>'{order_assignment,order_id}','')='')),
+ 'preparation_owner_ref', (SELECT r.payload_json->>'actor_ref' FROM mini_gscale_receipts r
+   WHERE r.name=s.source_receipt_id AND r.status='submitted' AND r.payload_json->>'actor_role'='tayyorlov_masteri'),
  'cutting_orders',COALESCE((SELECT j.plan->'orders' FROM mini_gscale_receipts r
    JOIN mini_preparation_cutting_jobs j ON j.id::text=r.payload_json->>'cutting_job_id'
    WHERE r.name=s.source_receipt_id AND r.barcode=s.barcode AND r.status='submitted'
@@ -46,6 +52,40 @@ const SCOPE: &str = "EXISTS(SELECT 1 FROM mini_warehouse_assignments a JOIN mini
  ON lower(w.name)=lower(a.warehouse_name) WHERE a.assignment_kind='warehouse'
  AND a.principal_role='homashyo_rezkachi' AND a.principal_ref=$1
  AND NOT w.is_group AND lower(w.name)=lower(s.warehouse))";
+
+pub(crate) fn guided_roll(source: &Value) -> Result<Option<guided::GuidedRoll>, SplitError> {
+    serde_json::from_value(source["guided_roll"].clone()).map_err(|_| SplitError::StoreFailed)
+}
+
+pub(crate) struct GuidedAccess {
+    pub id: String,
+    pub name: String,
+    pub assigned: bool,
+    pub min_width_mm: Option<u32>,
+    pub max_width_mm: Option<u32>,
+}
+
+pub(crate) fn guided_access_allows(
+    access: &[GuidedAccess],
+    roll: &guided::GuidedRoll,
+    cut: &guided::GuidedCut<'_>,
+    input_width: i64,
+) -> bool {
+    access.iter().any(|machine| machine.assigned && machine.accepts(cut.apparatus_id, input_width))
+        && (cut.stage != "large" || cut.outputs.iter().all(|output| {
+            output.lanes.len() == 1 || quantity(&output.width_mm, false).is_ok_and(|width| {
+                access.iter().any(|machine| machine.accepts(&roll.setup.small.apparatus_id, width))
+            })
+        }))
+}
+
+impl GuidedAccess {
+    pub fn accepts(&self, apparatus_id: &str, width_mm: i64) -> bool {
+        self.id == apparatus_id
+            && self.min_width_mm.is_none_or(|min| width_mm >= i64::from(min) * 1_000_000)
+            && self.max_width_mm.is_none_or(|max| width_mm <= i64::from(max) * 1_000_000)
+    }
+}
 
 /// Selected order identities always come from the plan of this exact parent receipt.
 fn validate_cut_orders(source: &Value, command: &SplitCreate) -> Result<(), SplitError> {
@@ -126,7 +166,17 @@ impl PostgresRawMaterialSplitStore {
         .await?
         .ok_or(SplitError::Forbidden)
     }
+    #[cfg(test)]
     pub async fn split(&self, actor: &Principal, input: SplitCreate) -> Result<Value, SplitError> {
+        self.split_with_access(actor, input, &[]).await
+    }
+
+    pub(crate) async fn split_with_access(
+        &self,
+        actor: &Principal,
+        input: SplitCreate,
+        access: &[GuidedAccess],
+    ) -> Result<Value, SplitError> {
         if actor.role != crate::core::auth::models::PrincipalRole::HomashyoRezkachi {
             return Err(SplitError::Forbidden);
         }
@@ -211,7 +261,44 @@ impl PostgresRawMaterialSplitStore {
         let assignment = sqlx::query("SELECT order_id,apparatus,canonical_apparatus_id,item_group,payload_json
             FROM mini_raw_material_assignments WHERE lower(barcode)=lower($1) FOR UPDATE")
             .bind(&input.source_barcode).fetch_optional(&mut *tx).await?;
-        validate_cut_orders(&source, &input)?;
+        let layout = guided_roll(&source)?;
+        let guide = if let Some(layout) = &layout {
+            let width = source["width_mm"].as_str().ok_or(SplitError::StoreFailed)?;
+            let suggestion = layout.cut(width)?
+                .ok_or(SplitError::Conflict("Bu rulonning Rezka ishi tugagan"))?;
+            if input.guided_apparatus_id.as_deref() != Some(suggestion.apparatus_id) {
+                return Err(SplitError::Conflict("Tasdiqlangan kesimni mos apparatda qayta skanerlang"));
+            }
+            let width_units = quantity(width, false)?;
+            if !guided_access_allows(access, layout, &suggestion, width_units) {
+                return Err(SplitError::Forbidden);
+            }
+            if issue.is_some() || (waste == 0 && quantity(&suggestion.trim_mm, true)? > 0) {
+                return Err(SplitError::Invalid("Qirqimning haqiqiy vaznini kiriting va vazn hisobini tekshiring"));
+            }
+            let source_metres = quantity(source["length_m"].as_str().unwrap_or(""), false)?;
+            if input.outputs.len() != suggestion.outputs.len() || !input.outputs.iter()
+                .zip(&quantities)
+                .zip(&suggestion.outputs)
+                .all(|((input, actual), expected)| {
+                    input.order_id.as_deref() == expected.order_id
+                        && quantity(&expected.width_mm, false).ok() == Some(actual.width_mm)
+                        && actual.length_m.is_some_and(|m| m <= source_metres)
+                })
+            {
+                return Err(SplitError::Invalid("Chiqish rulonlari tasdiqlangan kesimga mos emas"));
+            }
+            if assignment.is_some() {
+                return Err(SplitError::Conflict("Rulon buyurtmaga biriktirilgan. Avval biriktirishni tekshiring"));
+            }
+            Some(suggestion)
+        } else {
+            if input.guided_apparatus_id.is_some() {
+                return Err(SplitError::Conflict("Rulonda tasdiqlangan Rezka bichimi yo‘q"));
+            }
+            validate_cut_orders(&source, &input)?;
+            None
+        };
         if source["revision"].as_str() != Some(input.expected_revision.as_str()) {
             return Err(SplitError::Conflict(
                 "Rulon ma’lumotlari o‘zgargan. Qayta skanerlang",
@@ -263,7 +350,7 @@ impl PostgresRawMaterialSplitStore {
             .bind(parent).bind(&id).execute(&mut *tx).await?;
         let epcs = GscaleEpcGenerator::new();
         let mut outputs = Vec::new();
-        for (line, requested) in quantities.iter().zip(&input.outputs) {
+        for (index, (line, requested)) in quantities.iter().zip(&input.outputs).enumerate() {
             let kg = line.kg;
             let width = decimal_text(line.width_mm);
             let output_name = split_item_name(name, &width, micron);
@@ -291,13 +378,21 @@ impl PostgresRawMaterialSplitStore {
                 output_map.insert("order_id".into(), json!(order_id));
             }
             let output = Value::Object(output_map);
+            let mut payload = json!({"source":"raw_material_split","cutting_order_id":requested.order_id,"parent_stock_id":parent,"split_id":id,"initial_kg":decimal_text(kg),
+                "gross_qty":decimal_text(line.gross_kg),"net_qty":decimal_text(kg),"tare_kg":decimal_text(line.bobina_kg),"tare_enabled":true,"length_m":length_m});
+            if let (Some(layout), Some(guide)) = (&layout, &guide) {
+                let lanes = guide.outputs[index].lanes;
+                payload["guided_roll"] = json!(layout.child(lanes));
+                if lanes.len() > 1 {
+                    payload["requires_rezka"] = json!(true);
+                }
+            }
             sqlx::query("INSERT INTO mini_raw_material_stock
                 (id,warehouse,item_code,item_name,barcode,qty,width_mm,micron,length_m,uom,status,source_receipt_id,payload_json)
                 VALUES ($1,$2,$3,$4,$5,$6::text::numeric,$7::text::numeric,$8::text::numeric,$9::text::numeric,'kg','available',$10,$11)")
                 .bind(&stock_id).bind(warehouse).bind(code).bind(&output_name).bind(&barcode)
                 .bind(decimal_text(kg)).bind(&width).bind(micron).bind(length_m.as_deref()).bind(&receipt)
-                .bind(json!({"source":"raw_material_split","cutting_order_id":requested.order_id,"parent_stock_id":parent,"split_id":id,"initial_kg":decimal_text(kg),
-                    "gross_qty":decimal_text(line.gross_kg),"net_qty":decimal_text(kg),"tare_kg":decimal_text(line.bobina_kg),"tare_enabled":true,"length_m":length_m}))
+                .bind(payload)
                 .execute(&mut *tx).await?;
             outputs.push(output);
         }
@@ -421,6 +516,9 @@ impl PostgresRawMaterialSplitStore {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(SplitError::Forbidden)?;
+        if guided_roll(&source)?.is_some() || command.guided_apparatus_id.is_some() {
+            return Err(SplitError::Invalid("Rezka bichimi uchun vaznlar teng bo‘lishi kerak"));
+        }
         validate_cut_orders(&source, command)?;
         if source["revision"].as_str() != Some(command.expected_revision.as_str()) {
             return Err(SplitError::Conflict(

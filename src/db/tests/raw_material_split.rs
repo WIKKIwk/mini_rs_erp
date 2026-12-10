@@ -15,6 +15,7 @@ use sqlx::{PgPool, postgres::PgConnectOptions};
 
 fn input(barcode: &str, key: &str) -> SplitCreate {
     SplitCreate {
+        guided_apparatus_id: None,
         request_id: key.into(),
         issue_id: None,
         source_barcode: barcode.into(),
@@ -517,12 +518,136 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
     preparation_receipt_assignment_survives_split(&pool, &actor, &store).await;
     verify_packed_roll_split(&pool, &actor, &other, &store).await;
     verify_cutting_order_journal(&pool, &actor, &store).await;
+    verify_guided_rezka(&pool, &actor, &store).await;
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE {db} WITH (FORCE)"))
         .execute(&admin)
         .await
         .unwrap();
     admin.close().await;
+}
+
+async fn verify_guided_rezka(
+    pool: &PgPool,
+    actor: &Principal,
+    store: &PostgresRawMaterialSplitStore,
+) {
+    use crate::core::{
+        apparatus_standard::ApparatusId,
+        production_map::{ProductionMapError, ProductionMapStorePort, RawMaterialAssignment},
+    };
+    use crate::db::postgres_production_map::PostgresProductionMapStore;
+    use crate::db::postgres_raw_material_split::{GuidedAccess, guided_roll};
+
+    let prep = PostgresPreparationStore::new(pool.clone());
+    let order_widths = [("zakaz-600", 600), ("zakaz-700", 700), ("zakaz-400", 400), ("zakaz-800", 800)];
+    let order_ids: Vec<_> = order_widths.iter().map(|(id, _)| (*id).to_owned()).collect();
+    let orders: Vec<_> = order_widths.iter().map(|(id, width)| {
+        json!({"order_id":id,"code":id,"title":id,"lanes":1,"width_mm":width,"metres":600})
+    }).collect();
+    let plan = json!({"material_id":"CUT-FILM","material_name":"Cut film","warehouse":"Raw W",
+        "parent_metres":600,"width_mm":2500,"micron":20,"extra_width_mm":0,"preparation_formula":{},
+        "orders":orders,"variants":[]});
+    let setup = json!({"rezka_apparatus_enabled":true,"rezka_setup":{
+        "large":{"apparatus_id":"large","max_width_mm":2500},
+        "small":{"apparatus_id":"small","max_width_mm":1600}
+    }});
+    sqlx::query("INSERT INTO mini_preparation_apparatus_settings(owner_ref,settings_json) VALUES('cut-master',$1)")
+        .bind(&setup).execute(pool).await.unwrap();
+
+    let job: i64 = sqlx::query_scalar("INSERT INTO mini_preparation_cutting_jobs
+        (team_id,submitted_by,request_id,request_json,plan)
+        SELECT id,'cut-master','guided-legacy','{}',$1 FROM mini_preparation_teams WHERE master_ref='cut-master' RETURNING id")
+        .bind(&plan).fetch_one(pool).await.unwrap();
+    let worker = Principal { role: PrincipalRole::TayyorlovIshchisi, ref_: "cut-worker".into(), ..actor.clone() };
+    let act = |data| prep.apply_cutting_command(&worker, job, serde_json::from_value(data).unwrap());
+    act(json!({"request_id":"guided-start","revision":0,"action":"start"})).await.unwrap();
+    let result = act(json!({"request_id":"guided-finish","revision":1,"action":"complete",
+        "remainder_m":0,"rolls":[{"width_mm":2500,"metres":600,"kg":100}]})).await.unwrap();
+    let barcode = result.label_barcode.unwrap();
+    let legacy = prep.legacy_rezka_layout("cut-master", &barcode, None).await.unwrap();
+    let revision = legacy["revision"].as_str().unwrap();
+    assert!(prep.legacy_rezka_layout("split-2", &barcode, Some((revision, &order_ids))).await.is_err());
+    assert!(prep.legacy_rezka_layout("cut-master", &barcode, Some(("stale", &order_ids))).await.is_err());
+    assert!(prep.legacy_rezka_layout("cut-master", &barcode, Some((revision, &order_ids[..3]))).await.is_err());
+    prep.legacy_rezka_layout("cut-master", &barcode, Some((revision, &order_ids))).await.unwrap();
+
+    let source = store.source(&actor.ref_, &barcode).await.unwrap();
+    let layout = guided_roll(&source).unwrap().unwrap();
+    let suggestion = layout.cut("2500").unwrap().unwrap();
+    assert_eq!(suggestion.cut_positions_mm.iter().map(|s| quantity(s, false).unwrap()).collect::<Vec<_>>(), [1_300_000_000]);
+    let mut cut = input(&barcode, "guided-large");
+    cut.expected_width_mm = "2500".into();
+    cut.expected_revision = source["revision"].as_str().unwrap().into();
+    cut.waste_kg = "0".into();
+    cut.outputs[0].kg = "52".into();
+    cut.outputs[0].gross_kg = Some("53".into());
+    cut.outputs[0].width_mm = "1300".into();
+    cut.outputs[1].kg = "48".into();
+    cut.outputs[1].gross_kg = Some("49".into());
+    cut.outputs[1].width_mm = "1200".into();
+    for output in &mut cut.outputs {
+        output.length_m = Some("600".into());
+    }
+    assert!(store.split(actor, cut.clone()).await.is_err());
+    cut.guided_apparatus_id = Some("large".into());
+    assert!(store.split(actor, cut.clone()).await.is_err());
+    let access = |large| [
+        GuidedAccess { id: "large".into(), name: "Katta".into(), assigned: large,
+            min_width_mm: None, max_width_mm: Some(2500) },
+        GuidedAccess { id: "small".into(), name: "Kichik".into(), assigned: !large,
+            min_width_mm: None, max_width_mm: Some(1600) },
+    ];
+    let mut wrong = cut.clone();
+    wrong.outputs[0].width_mm = "1250".into();
+    wrong.outputs[1].width_mm = "1250".into();
+    assert!(store.split_with_access(actor, wrong, &access(true)).await.is_err());
+    let children = store.split_with_access(actor, cut.clone(), &access(true)).await.unwrap();
+    assert_eq!(store.split_with_access(actor, cut, &access(true)).await.unwrap(), children);
+
+    let first = children["outputs"][0]["barcode"].as_str().unwrap();
+    let production = PostgresProductionMapStore::new(pool.clone());
+    let assignment = RawMaterialAssignment {
+        barcode: first.into(),
+        order_id: "zakaz-600".into(),
+        apparatus_id: ApparatusId::new("apparatus:test:rezka").unwrap(),
+        apparatus: "Test".into(),
+        item_code: "CUT-FILM".into(),
+        item_name: "Cut film".into(),
+        item_group: "Rulon".into(),
+        assigned_by_role: "admin".into(),
+        assigned_by_ref: "admin".into(),
+        assigned_by_display_name: "Admin".into(),
+        assigned_at: String::new(),
+    };
+    assert!(matches!(
+        production.put_raw_material_assignment(assignment).await,
+        Err(ProductionMapError::RawMaterialStockUnavailable)
+    ));
+    let source = store.source(&actor.ref_, first).await.unwrap();
+    let layout = guided_roll(&source).unwrap().unwrap();
+    let suggestion = layout.cut("1300").unwrap().unwrap();
+    assert_eq!(suggestion.outputs.iter().map(|o| o.order_id.unwrap()).collect::<Vec<_>>(), ["zakaz-600", "zakaz-700"]);
+    let mut cut = input(first, "guided-small");
+    cut.expected_revision = source["revision"].as_str().unwrap().into();
+    cut.expected_width_mm = "1300".into();
+    cut.expected_kg = "52".into();
+    cut.waste_kg = "0".into();
+    cut.guided_apparatus_id = Some("small".into());
+    for (output, (order, width, kg)) in cut.outputs.iter_mut().zip([("zakaz-600", 600, 24), ("zakaz-700", 700, 28)]) {
+        output.order_id = Some(order.into());
+        output.width_mm = width.to_string();
+        output.kg = kg.to_string();
+        output.gross_kg = Some((kg + 1).to_string());
+        output.length_m = Some("600".into());
+    }
+    assert!(store.split_with_access(actor, cut.clone(), &access(true)).await.is_err());
+    let finals = store.split_with_access(actor, cut, &access(false)).await.unwrap();
+    let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
+    let source = store.source(&actor.ref_, final_qr).await.unwrap();
+    assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());
+    let row = prep.production_journal_order("cut-master", "zakaz-600", 0, 30).await.unwrap().unwrap();
+    assert_eq!(row["order"]["roll_count"], 1);
 }
 
 async fn verify_packed_roll_split(

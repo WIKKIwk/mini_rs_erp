@@ -67,6 +67,7 @@ fn raw_material_split_issues_record_exact_discrepancy_without_accepting_split() 
 }
 pub fn sample() -> SplitCreate {
     SplitCreate {
+        guided_apparatus_id: None,
         request_id: "split-test-01".into(),
         issue_id: None,
         source_barcode: "parent".into(),

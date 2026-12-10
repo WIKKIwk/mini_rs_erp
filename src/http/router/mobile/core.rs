@@ -46,6 +46,12 @@ pub(super) fn routes() -> Router<AppState> {
                 .put(crate::http::handlers::preparation::save_apparatus_settings)
                 .patch(crate::http::handlers::preparation::patch_apparatus_settings),
         )
+        .route("/v1/mobile/preparation/rezka-machines", get(crate::http::handlers::preparation::rezka_machines))
+        .route(
+            "/v1/mobile/preparation/rezka-layout",
+            get(crate::http::handlers::preparation::legacy_rezka_layout)
+                .put(crate::http::handlers::preparation::confirm_legacy_rezka_layout),
+        )
         .route(
             "/v1/mobile/preparation/workers",
             get(crate::http::handlers::preparation::workers)

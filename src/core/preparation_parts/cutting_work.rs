@@ -1,5 +1,6 @@
 use super::PreparationError;
 use crate::core::quantity::positive_erp_quantity;
+use crate::core::raw_material_split::{decimal_text, guided::{GuidedRoll, RezkaLane, RezkaSetup}};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +22,8 @@ pub(crate) struct CuttingPlanRequest {
     pub orders: Vec<CuttingOrderInput>,
     #[serde(default)]
     pub variants: Vec<CuttingVariantInput>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lane_order: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -55,6 +58,8 @@ pub(crate) struct CuttingPlan {
     pub preparation_formula: Option<Value>,
     pub orders: Vec<CuttingPlanOrder>,
     pub variants: Vec<CuttingVariantInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided_roll: Option<GuidedRoll>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -106,6 +111,7 @@ impl CuttingPlanRequest {
             || self.orders.is_empty()
             || self.orders.len() > 200
             || self.variants.len() > 200
+            || self.lane_order.len() > 100
         {
             return Err(PreparationError::Invalid("Bichim ma’lumotlari noto‘g‘ri"));
         }
@@ -202,6 +208,7 @@ impl CuttingPlanRequest {
         if width < min - EPS || width > max + EPS || !same(width, self.width_mm) {
             return Err(changed());
         }
+        let guided_roll = self.guided_roll(settings, &orders, extra)?;
         Ok(CuttingPlan {
             material_id: self.material_id.clone(),
             material_name,
@@ -213,8 +220,82 @@ impl CuttingPlanRequest {
             preparation_formula: None,
             orders,
             variants: self.variants.clone(),
+            guided_roll,
         })
     }
+
+    fn guided_roll(
+        &self,
+        settings: &Value,
+        orders: &[CuttingPlanOrder],
+        extra: f64,
+    ) -> Result<Option<GuidedRoll>, PreparationError> {
+        if self.lane_order.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(build_guided_roll(
+            settings, orders, &self.variants, &self.lane_order, extra, self.width_mm,
+        )?))
+    }
+}
+
+pub(crate) fn build_guided_roll(
+    settings: &Value,
+    orders: &[CuttingPlanOrder],
+    variants: &[CuttingVariantInput],
+    lane_order: &[String],
+    extra: f64,
+    width: f64,
+) -> Result<GuidedRoll, PreparationError> {
+    if settings["rezka_apparatus_enabled"] != true || !variants.is_empty() {
+        return Err(PreparationError::Invalid(
+            "Rezka yo‘nalishi uchun apparat va variantsiz bichim kerak",
+        ));
+    }
+    if !(2..=100).contains(&lane_order.len()) {
+        return Err(PreparationError::Invalid(
+            "Rezka uchun 2–100 ta kadr tartibini tasdiqlang",
+        ));
+    }
+    let setup: RezkaSetup = serde_json::from_value(settings["rezka_setup"].clone())
+        .map_err(|_| PreparationError::Invalid("Katta va Kichik Rezka apparatlarini sozlang"))?;
+    let mut remaining: BTreeMap<_, _> = orders
+        .iter()
+        .map(|order| (order.order_id.as_str(), (order, order.dimensions.lanes)))
+        .collect();
+    let mut lanes = Vec::with_capacity(lane_order.len());
+    let invalid =
+        || PreparationError::Invalid("Kadrlar tartibi bichimdagi buyurtma va sonlarga mos emas");
+    for id in lane_order {
+        let (order, count) = remaining.get_mut(id.as_str()).ok_or_else(invalid)?;
+        *count = count.checked_sub(1).ok_or_else(invalid)?;
+        let width = crate::core::quantity::erp_quantity_to_units(order.dimensions.width_mm)
+            .filter(|n| *n > 0)
+            .ok_or_else(invalid)?;
+        lanes.push(RezkaLane {
+            order_id: order.order_id.clone(),
+            code: order.code.clone(),
+            width_mm: decimal_text(width),
+        });
+    }
+    if remaining.values().any(|(_, count)| *count != 0) {
+        return Err(invalid());
+    }
+    let maximum_trim = crate::core::quantity::erp_quantity_to_units(extra).unwrap_or_default();
+    let raw_width = crate::core::quantity::erp_quantity_to_units(width).ok_or_else(invalid)?;
+    let roll = GuidedRoll {
+        setup,
+        lanes,
+        max_trim_mm: decimal_text(maximum_trim),
+    };
+    roll.cut(&decimal_text(raw_width))
+        .map_err(|error| match error {
+            crate::core::raw_material_split::SplitError::Invalid(message) => {
+                PreparationError::Invalid(message)
+            }
+            _ => invalid(),
+        })?;
+    Ok(roll)
 }
 
 fn limits(settings: &Value, micron: u32) -> Result<(f64, f64, f64, f64), PreparationError> {

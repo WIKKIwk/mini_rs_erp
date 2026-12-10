@@ -2,6 +2,8 @@
 pub use crate::core::preparation::decimal_text;
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod guided;
+
 const MIN_OUTPUT_WIDTH: i64 = 355_000_000;
 
 #[derive(Debug, thiserror::Error)]
@@ -83,6 +85,8 @@ pub struct SplitCreate {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided_apparatus_id: Option<String>,
     pub source_barcode: String,
     pub expected_revision: String,
     pub expected_kg: String,
@@ -135,7 +139,7 @@ impl SplitCreate {
             return Err(SplitError::Invalid("Atxot kg ni kiriting (0 dan katta)"));
         }
         let waste = quantity(&self.waste_kg, true)?;
-        if waste == 0 {
+        if waste == 0 && self.guided_apparatus_id.is_none() {
             return Err(SplitError::Invalid("Atxot 0 dan katta bo‘lishi kerak"));
         }
         let total = outputs.iter().map(|o| o.kg as i128).sum::<i128>() + waste as i128;
@@ -190,7 +194,7 @@ impl SplitCreate {
                 ));
             }
             let mm = quantity(&line.width_mm, false)?;
-            if mm < MIN_OUTPUT_WIDTH && line.order_id.is_none() {
+            if mm < MIN_OUTPUT_WIDTH && line.order_id.is_none() && self.guided_apparatus_id.is_none() {
                 return Err(SplitError::Invalid(
                     "Rulon eni kamida 355 mm bo‘lishi kerak",
                 ));
@@ -218,7 +222,7 @@ impl SplitCreate {
                 length_m,
             });
         }
-        if width as i128 - used_width >= MIN_OUTPUT_WIDTH as i128 {
+        if width as i128 - used_width >= MIN_OUTPUT_WIDTH as i128 && self.guided_apparatus_id.is_none() {
             return Err(SplitError::Invalid(
                 "Qolgan yaroqli en uchun ham rulon kiriting",
             ));

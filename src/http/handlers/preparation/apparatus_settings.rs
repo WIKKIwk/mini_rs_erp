@@ -10,7 +10,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
 };
 use serde::Deserialize;
@@ -47,14 +47,80 @@ pub(crate) async fn patch_apparatus_settings(
     Json(settings): Json<PreparationApparatusSettingsPatch>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    if settings.worker_required.is_none() && settings.rezka_apparatus_enabled.is_none() {
+    if settings.worker_required.is_none()
+        && settings.rezka_apparatus_enabled.is_none()
+        && settings.rezka_setup.is_none()
+    {
         return Err(error(PreparationError::Invalid("Sozlama yuborilmadi")));
+    }
+    if let Some(setup) = &settings.rezka_setup {
+        let machines = state.rezka_apparatus().await.map_err(|_| error(PreparationError::StoreFailed))?;
+        if !setup.valid() || ![&setup.large, &setup.small].iter().all(|selected| {
+            machines.iter().any(|machine| {
+                machine.apparatus_id.as_str() == selected.apparatus_id
+                    && machine.lifecycle.state == crate::core::apparatus_standard::LifecycleState::Active
+                    && machine.execution_profile.max_web_width_mm
+                        .is_none_or(|max| selected.max_width_mm <= max)
+            })
+        }) {
+            return Err(error(PreparationError::Invalid("Ikki xil faol Rezka apparati va mos kirish enlarini tanlang")));
+        }
     }
     store(&state)?
         .patch_apparatus_settings(&actor.ref_, settings)
         .await
         .map_err(error)?;
     Ok(Json(json!({"ok": true})))
+}
+
+pub(crate) async fn rezka_machines(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers).await?;
+    let machines = state.rezka_apparatus().await.map_err(|_| error(PreparationError::StoreFailed))?;
+    let items: Vec<_> = machines.into_iter()
+        .filter(|machine| machine.lifecycle.state == crate::core::apparatus_standard::LifecycleState::Active)
+        .map(|machine| json!({
+            "id": machine.apparatus_id,
+            "name": machine.display.display_name,
+            "max_width_mm": machine.execution_profile.max_web_width_mm,
+        }))
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LegacyRezkaQuery {
+    barcode: String,
+}
+
+pub(crate) async fn legacy_rezka_layout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LegacyRezkaQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?.legacy_rezka_layout(&actor.ref_, &query.barcode, None).await.map(Json).map_err(error)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LegacyRezkaConfirmation {
+    barcode: String,
+    revision: String,
+    lane_order: Vec<String>,
+}
+
+pub(crate) async fn confirm_legacy_rezka_layout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<LegacyRezkaConfirmation>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?.legacy_rezka_layout(
+        &actor.ref_, &input.barcode, Some((&input.revision, &input.lane_order)),
+    ).await.map(Json).map_err(error)
 }
 
 pub(crate) async fn workers(

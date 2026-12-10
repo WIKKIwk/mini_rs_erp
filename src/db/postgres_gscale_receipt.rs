@@ -79,6 +79,18 @@ async fn upsert_raw_material_stock_tx(
     tx: &mut Transaction<'_, Postgres>,
     row: &MaterialReceiptRow,
 ) -> Result<(), GscalePortError> {
+    let mut payload = serde_json::json!({
+        "source_receipt_id": row.name.trim(),
+        "source": "mini_gscale_receipts_submit",
+        "preparation_formula": row.payload_json["order_assignment"]["preparation_formula"],
+        "item_name": row_item_name(row),
+        "width_mm": row.width_mm,
+        "micron": row.micron,
+        "length_m": row.length_m,
+    });
+    if row.payload_json["order_assignment"]["guided_roll"].is_object() {
+        payload["requires_rezka"] = serde_json::json!(true);
+    }
     let result = sqlx::query(
         "INSERT INTO mini_raw_material_stock (
              id, warehouse, item_code, item_name, barcode, qty, width_mm, micron, length_m,
@@ -117,15 +129,7 @@ async fn upsert_raw_material_stock_tx(
     .bind(row.length_m)
     .bind(row.uom.trim())
     .bind(row.name.trim())
-    .bind(serde_json::json!({
-        "source_receipt_id": row.name.trim(),
-        "source": "mini_gscale_receipts_submit",
-        "preparation_formula": row.payload_json["order_assignment"]["preparation_formula"],
-        "item_name": row_item_name(row),
-        "width_mm": row.width_mm,
-        "micron": row.micron,
-        "length_m": row.length_m,
-    }))
+    .bind(payload)
     .execute(&mut **tx)
     .await
     .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;

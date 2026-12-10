@@ -26,7 +26,8 @@ pub(crate) use cutting_work::{
 };
 pub(crate) use apparatus_settings::{
     admin_assign_team_worker, admin_preparation_teams, admin_replace_team_master, apparatus_settings,
-    create_worker, patch_apparatus_settings, save_apparatus_settings, update_worker, workers,
+    confirm_legacy_rezka_layout, create_worker, legacy_rezka_layout, patch_apparatus_settings,
+    rezka_machines, save_apparatus_settings, update_worker, workers,
 };
 mod worker_login;
 pub(crate) use worker_login::{worker_login_profile, change_worker_login};
