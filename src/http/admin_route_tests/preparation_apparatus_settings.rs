@@ -534,6 +534,29 @@ async fn check_settings(url: String, db: String) {
     assert_ne!(timeline[1].0, first_team);
     assert!(!timeline[1].1);
 
+    for (token, expected) in [
+        (&customer, StatusCode::FORBIDDEN),
+        (&master, StatusCode::OK),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request_with_body(
+                "PATCH",
+                PATH,
+                token,
+                r#"{"rezka_apparatus_enabled":true}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    let read = router
+        .clone()
+        .oneshot(request("GET", PATH, &other))
+        .await
+        .unwrap();
+    assert!(json_body(read).await["settings"]["rezka_apparatus_enabled"].is_null());
+
     let saved = router
         .clone()
         .oneshot(request_with_body(
@@ -572,6 +595,22 @@ async fn check_settings(url: String, db: String) {
     assert_eq!(saved.status(), StatusCode::OK);
     updated["worker_required"] = json!(false);
     updated["mouth_width_mm"] = json!(1250.0);
+    updated["rezka_apparatus_enabled"] = json!(true);
+    let read = router.clone().oneshot(request("GET", PATH, &second_device)).await.unwrap();
+    assert_eq!(json_body(read).await, json!({"settings": updated}));
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PATCH",
+            PATH,
+            &master,
+            r#"{"rezka_apparatus_enabled":false}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    updated["rezka_apparatus_enabled"] = json!(false);
     let read = router.oneshot(request("GET", PATH, &master)).await.unwrap();
     assert_eq!(json_body(read).await, json!({"settings": updated}));
 }

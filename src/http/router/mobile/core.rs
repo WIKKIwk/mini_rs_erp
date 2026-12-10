@@ -44,7 +44,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/v1/mobile/preparation/apparatus-settings",
             get(crate::http::handlers::preparation::apparatus_settings)
                 .put(crate::http::handlers::preparation::save_apparatus_settings)
-                .patch(crate::http::handlers::preparation::save_worker_requirement),
+                .patch(crate::http::handlers::preparation::patch_apparatus_settings),
         )
         .route(
             "/v1/mobile/preparation/workers",

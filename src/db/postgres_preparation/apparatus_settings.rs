@@ -1,5 +1,7 @@
 use super::PostgresPreparationStore;
-use crate::core::preparation::{PreparationApparatusSettings, PreparationError};
+use crate::core::preparation::{
+    PreparationApparatusSettings, PreparationApparatusSettingsPatch, PreparationError,
+};
 use serde_json::Value;
 use sqlx::types::Json;
 
@@ -45,19 +47,19 @@ impl PostgresPreparationStore {
         Ok(())
     }
 
-    pub(crate) async fn save_worker_requirement(
+    pub(crate) async fn patch_apparatus_settings(
         &self,
         owner_ref: &str,
-        required: bool,
+        settings: PreparationApparatusSettingsPatch,
     ) -> Result<(), PreparationError> {
         sqlx::query(
             "INSERT INTO mini_preparation_apparatus_settings (owner_ref, settings_json)
-             VALUES ($1, jsonb_build_object('worker_required', $2::boolean))
+             VALUES ($1, $2)
              ON CONFLICT (owner_ref) DO UPDATE SET
                  settings_json = mini_preparation_apparatus_settings.settings_json || EXCLUDED.settings_json",
         )
         .bind(owner_ref)
-        .bind(required)
+        .bind(Json(settings))
         .execute(&self.pool)
         .await?;
         Ok(())

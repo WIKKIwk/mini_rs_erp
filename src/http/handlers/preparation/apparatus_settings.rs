@@ -3,7 +3,9 @@ use crate::{
     app::AppState,
     core::{
         auth::models::{Principal, PrincipalRole},
-        preparation::{PreparationApparatusSettings, PreparationError},
+        preparation::{
+            PreparationApparatusSettings, PreparationApparatusSettingsPatch, PreparationError,
+        },
     },
 };
 use axum::{
@@ -39,20 +41,17 @@ pub(crate) async fn save_apparatus_settings(
     Ok(Json(json!({"ok": true})))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WorkerRequirement {
-    worker_required: bool,
-}
-
-pub(crate) async fn save_worker_requirement(
+pub(crate) async fn patch_apparatus_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(input): Json<WorkerRequirement>,
+    Json(settings): Json<PreparationApparatusSettingsPatch>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
+    if settings.worker_required.is_none() && settings.rezka_apparatus_enabled.is_none() {
+        return Err(error(PreparationError::Invalid("Sozlama yuborilmadi")));
+    }
     store(&state)?
-        .save_worker_requirement(&actor.ref_, input.worker_required)
+        .patch_apparatus_settings(&actor.ref_, settings)
         .await
         .map_err(error)?;
     Ok(Json(json!({"ok": true})))

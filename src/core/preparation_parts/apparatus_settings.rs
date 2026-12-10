@@ -40,6 +40,15 @@ struct WidthRule {
     extra_mm: f64,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PreparationApparatusSettingsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rezka_apparatus_enabled: Option<bool>,
+}
+
 impl PreparationApparatusSettings {
     pub(crate) fn validate_and_normalize(&mut self) -> Result<(), PreparationError> {
         if self
