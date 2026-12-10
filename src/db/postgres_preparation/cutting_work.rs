@@ -662,6 +662,40 @@ impl PostgresPreparationStore {
         Ok(CompletedCuttingPage { jobs, next_before_id })
     }
 
+    pub(crate) async fn cutting_history(
+        &self,
+        worker: &str,
+        search: &str,
+        limit: Option<i64>,
+    ) -> Result<Vec<CuttingJob>, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = worker_team(&mut tx, worker).await?;
+        let jobs = sqlx::query_as(&format!(
+            "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
+             LEFT JOIN LATERAL (
+                 SELECT e.created_at FROM mini_preparation_cutting_events e
+                 WHERE e.job_id = j.id AND e.action IN ('pause', 'complete')
+                 ORDER BY e.revision DESC LIMIT 1
+             ) history ON true
+             WHERE j.team_id = $1 AND (
+                 j.status = 'completed' OR (j.status IN ('in_progress', 'paused')
+                     AND history.created_at IS NOT NULL)
+             )
+             AND ($2 = '' OR strpos(lower(concat_ws(' ', j.id, j.plan->>'material_name',
+                 j.plan->>'micron', j.plan->>'width_mm')), lower($2)) > 0
+                 OR EXISTS (SELECT 1 FROM jsonb_array_elements(j.plan->'orders') AS orders(item)
+                     WHERE strpos(lower(concat_ws(' ', item->>'code', item->>'title')), lower($2)) > 0))
+             ORDER BY COALESCE(j.completed_at, history.created_at) DESC, j.id DESC LIMIT $3",
+        ))
+        .bind(team)
+        .bind(search)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(jobs)
+    }
+
     pub(crate) async fn cutting_daily(
         &self,
         worker: &str,

@@ -56,7 +56,8 @@ fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
         return matches!(path,
             "/v1/mobile/preparation/worker-apparatus"
                 | "/v1/mobile/preparation/cutting/queue"
-                | "/v1/mobile/preparation/cutting/daily");
+                | "/v1/mobile/preparation/cutting/daily"
+                | "/v1/mobile/preparation/cutting/history");
     }
     method == Method::POST && path
         .strip_prefix("/v1/mobile/preparation/cutting/queue/")
@@ -170,6 +171,17 @@ mod tests {
         assert!(!allows_preparation_cutting(
             &Method::GET,
             "/v1/mobile/preparation/workers",
+        ));
+    }
+
+    #[test]
+    fn preparation_worker_history_is_read_only_and_separate_from_master_history() {
+        let path = "/v1/mobile/preparation/cutting/history";
+        assert!(allows_preparation_cutting(&Method::GET, path));
+        assert!(!allows_preparation_cutting(&Method::POST, path));
+        assert!(!allows_preparation_cutting(
+            &Method::GET,
+            "/v1/mobile/preparation/cutting/work-map/completed",
         ));
     }
 

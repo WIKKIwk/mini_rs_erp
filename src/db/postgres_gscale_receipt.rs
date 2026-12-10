@@ -201,6 +201,8 @@ pub(crate) async fn cutting_receipt_label(
                 r.micron::float8 AS micron,r.length_m::float8 AS length_m,r.uom,r.barcode,r.payload_json
          FROM mini_gscale_receipts r
          JOIN mini_preparation_cutting_jobs j ON j.id=$1 AND j.worker_id=$2
+         JOIN mini_preparation_team_memberships m ON m.worker_id=j.worker_id
+              AND m.team_id=j.team_id AND m.ended_at IS NULL AND m.apparatus='preparation'
          JOIN mini_workers w ON w.id=j.worker_id AND w.active AND w.preparation_only
          JOIN mini_preparation_worker_credentials c ON c.worker_id=w.id AND c.credential_hash IS NOT NULL
          WHERE r.barcode=$3 AND r.status='submitted' AND r.payload_json->>'cutting_job_id'=j.id::text

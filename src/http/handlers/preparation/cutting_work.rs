@@ -153,6 +153,32 @@ pub(crate) async fn cutting_queue(
     store(&state)?.cutting_queue(&worker.ref_).await.map(Json).map_err(error)
 }
 
+#[derive(Deserialize)]
+pub(crate) struct CuttingHistoryQuery {
+    limit: Option<u16>,
+    #[serde(default)]
+    q: String,
+}
+
+pub(crate) async fn cutting_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<CuttingHistoryQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let worker = cutting_worker(&state, &headers).await?;
+    let limit = match query.limit.unwrap_or(10) {
+        0 => None,
+        limit @ (5 | 10 | 20 | 50) => Some(i64::from(limit)),
+        _ => return Err(error(PreparationError::Invalid("Ro‘yxat chegarasi noto‘g‘ri"))),
+    };
+    let search = query.q.trim().trim_start_matches('#').trim();
+    let jobs = store(&state)?
+        .cutting_history(&worker.ref_, search, limit)
+        .await
+        .map_err(error)?;
+    Ok(Json(json!({"jobs": jobs})))
+}
+
 pub(crate) async fn worker_apparatus(
     State(state): State<AppState>,
     headers: HeaderMap,
