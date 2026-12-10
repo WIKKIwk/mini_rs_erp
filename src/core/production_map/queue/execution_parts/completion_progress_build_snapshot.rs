@@ -356,7 +356,11 @@ fn has_unprocessed_previous_wips_from_batches<'a>(
     ignored_batch_id: &str,
     stage_node_id: &str,
 ) -> bool {
-    let previous_stage = chain::previous_work_stage_for_node(order_map, stage_node_id);
+    let previous_stages = chain::previous_work_stages_for_node(order_map, stage_node_id);
+    let selected = super::super::flexo_lak::selected_roll_stage(order_map);
+    let finite_selection = selected == Some(stage_node_id);
+    let reunion = previous_stages.iter().any(|p| selected == Some(&p.node_id));
+    let previous_stage = previous_stages.first();
     let previous_apparatus = if stage_node_id.trim().is_empty() {
         chain::previous_work_stage_station(order_map, apparatus)
     } else {
@@ -367,14 +371,21 @@ fn has_unprocessed_previous_wips_from_batches<'a>(
     };
     let requires_previous_stage_completion = apparatus::uses_lamination_workflow(canonical)
         || apparatus::is_rezka_apparatus(canonical);
-    let previous_stage_completed = all_states.iter().any(|(candidate, states)| {
-        super::super::types::apparatus_ids_match(candidate, &previous_apparatus)
-            && states
-                .get(order_id)
-                .and_then(|state| queue_state::ApparatusQueueOrderState::parse(state))
-                == Some(queue_state::ApparatusQueueOrderState::Completed)
-    });
-    if requires_previous_stage_completion && !previous_stage_completed {
+    let completed = |id: &str| all_states.get(id)
+        .and_then(|states| states.get(order_id))
+        .and_then(|state| queue_state::ApparatusQueueOrderState::parse(state))
+        == Some(queue_state::ApparatusQueueOrderState::Completed);
+    let upstream_closed = if finite_selection {
+        true
+    } else if reunion {
+        completed(super::super::flexo_lak::APPARATUS_ID)
+            && previous_stages.iter().filter(|p| selected != Some(&p.node_id))
+                .filter_map(|p| p.apparatus_id.as_deref()).any(completed)
+    } else {
+        all_states.keys().any(|id| super::super::types::apparatus_ids_match(id, &previous_apparatus)
+            && completed(id))
+    };
+    if requires_previous_stage_completion && !upstream_closed {
         return true;
     }
     batches
@@ -390,7 +401,16 @@ fn has_unprocessed_previous_wips_from_batches<'a>(
                 // A preceding operation may have produced its output on more
                 // than one alternative. Concrete stage history outranks the
                 // currently assigned apparatus, without merging later reentry.
-                && if let Some(previous) = previous_stage.as_ref().filter(|_| !source_node.is_empty()) {
+                && if reunion {
+                    previous_stages.iter().any(|p| {
+                        if source_node.is_empty() {
+                            p.apparatus_id.as_ref().is_some_and(|id|
+                                super::super::types::apparatus_ids_match(id, &batch.apparatus))
+                        } else {
+                            chain::stage_node_ids_match_for_map(order_map, source_node, &p.node_id)
+                        }
+                    })
+                } else if let Some(previous) = previous_stage.filter(|_| !source_node.is_empty()) {
                     chain::stage_node_ids_match_for_map(order_map, source_node, &previous.node_id)
                 } else {
                     super::super::types::apparatus_ids_match(&batch.apparatus, &previous_apparatus)

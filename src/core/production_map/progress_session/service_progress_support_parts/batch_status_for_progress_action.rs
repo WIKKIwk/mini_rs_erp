@@ -92,6 +92,10 @@ pub(super) fn progress_batch_record(
     if let Some(lineage) = QolipLineage::from_payload(&context.session.payload_json) {
         lineage.write_to_payload(&mut batch.payload_json);
     }
+    if input.input_progress.lacquered
+        || super::flexo_lak::selected_roll_stage(input.order_map) == Some(stage.node_id.as_str()) {
+        batch.payload_json["flexo_lak_coated"] = serde_json::json!(true);
+    }
     batch.payload_json["stage_node_id"] = serde_json::json!(stage.node_id);
     batch.payload_json["next_stage_node_id"] = serde_json::json!(
         next_stage
@@ -250,6 +254,7 @@ pub(super) fn progress_session_payload(
         "input_wip_source_kind": input_progress.source_kind,
     });
     metrics.write_payload_fields(&mut payload, description);
+    if input_progress.lacquered { payload["flexo_lak_coated"] = serde_json::json!(true); }
     if !input_progress.layout_lanes.is_empty() {
         payload["layout_lanes"] = serde_json::json!(input_progress.layout_lanes);
     }

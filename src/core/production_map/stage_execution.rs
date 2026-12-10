@@ -245,6 +245,7 @@ pub(crate) fn stage_work_statuses_projected(
     let mut local_done = BTreeMap::new();
     let mut statuses = BTreeMap::new();
     let mut predecessors = BTreeMap::<String, BTreeSet<String>>::new();
+    let selected_roll_stage = super::flexo_lak::selected_roll_stage(map);
     for (key, candidates) in &operations {
         let matches = |node: &str| candidates.iter().any(|s| s.node_id == node);
         let mut latest = BTreeMap::<&str, &OrderRunSession>::new();
@@ -307,6 +308,11 @@ pub(crate) fn stage_work_statuses_projected(
         }
         let mut prev = BTreeSet::new();
         for candidate in candidates {
+            // A confirmed selection is finite. Further print output bypasses
+            // this stage and must not keep its last lacquer report open.
+            if selected_roll_stage == Some(candidate.node_id.as_str()) {
+                continue;
+            }
             for p in projection.previous_stages(&candidate.node_id) {
                 if let Some(k) = key_by_node.get(p.node_id.as_str()).filter(|k| *k != key) {
                     prev.insert(k.clone());

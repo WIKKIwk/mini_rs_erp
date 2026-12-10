@@ -12,6 +12,34 @@ use super::{
 
 pub(crate) const APPARATUS_ID: &str = "apparatus:default:asset-005";
 
+/// The original route remains the default for future print output. Only a
+/// batch explicitly selected in the locked edit transaction takes this edge.
+pub(crate) const SELECTED_ROLLS: &str = "flexo_lak_selected_rolls";
+
+pub(crate) fn selected_roll_stage(map: &ProductionMapDefinition) -> Option<&str> {
+    map.edges
+        .iter()
+        .find(|e| e.branch == SELECTED_ROLLS)
+        .map(|e| e.to.as_str())
+}
+
+pub(crate) fn selection_token(
+    map: &ProductionMapDefinition,
+    revision: i64,
+    batches: &[super::OrderProgressBatch],
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut rolls: Vec<_> = batches.iter().map(|b| (&b.batch_id, b.revision)).collect();
+    rolls.sort_unstable();
+    let snapshot = serde_json::to_vec(&(
+        super::wip_route::production_map_fingerprint(map),
+        revision,
+        rolls,
+    ))
+    .expect("serializable Flexo lak selection");
+    format!("{:x}", Sha256::digest(snapshot))
+}
+
 mod edit;
 pub(crate) use edit::{EditStatus, plan_enable};
 
@@ -117,13 +145,44 @@ pub(super) fn validate_route(
                     && a.runtime.execution_profile.technology == ProcessTechnology::Rotogravure
             })
     };
+    let partial = selected_roll_stage(map).is_some();
+    let returns: std::collections::BTreeSet<_> = map
+        .edges
+        .iter()
+        .filter(|e| e.from == lak.id)
+        .map(|e| e.to.as_str())
+        .collect();
+    if partial
+        && (returns.is_empty()
+            || map
+                .edges
+                .iter()
+                .any(|e| (e.branch == SELECTED_ROLLS) != (e.to == lak.id))
+            || map.edges.iter().filter(|e| e.to == lak.id).any(|input| {
+                let direct = map
+                    .edges
+                    .iter()
+                    .filter(|e| e.from == input.from && e.to != lak.id)
+                    .map(|e| e.to.as_str())
+                    .collect::<std::collections::BTreeSet<_>>();
+                direct != returns
+            }))
+    {
+        return Err(invalid);
+    }
     let mut incoming = map.edges.iter().filter(|edge| edge.to == lak.id).peekable();
     if incoming.peek().is_none()
         || incoming.any(|edge| !is_metal_print(&edge.from))
-        || map
-            .edges
-            .iter()
-            .any(|edge| is_metal_print(&edge.from) && edge.to != lak.id)
+        || map.edges.iter().any(|edge| {
+            is_metal_print(&edge.from)
+                && edge.to != lak.id
+                && !(partial
+                    && returns.contains(edge.to.as_str())
+                    && map
+                        .edges
+                        .iter()
+                        .any(|e| e.from == edge.from && e.to == lak.id))
+        })
         || map.nodes.iter().any(|node| {
             node.kind == ProductionMapNodeKind::Apparatus
                 && !node.flexo_lak

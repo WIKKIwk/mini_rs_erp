@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 
 #[derive(serde::Serialize)]
 pub struct EditStatus {
+    pub partial_count: Option<usize>,
+    pub confirmation_token: Option<String>,
     pub enabled: bool,
     pub blocked_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -19,6 +21,7 @@ pub(crate) fn plan_enable(
     previous: &ProductionMapDefinition,
     facts: &MapEditFacts,
     catalog: &[RuntimeApparatusConfiguration],
+    handled: &BTreeSet<String>,
 ) -> Result<(ProductionMapDefinition, Vec<OrderProgressBatch>), OrderEditError> {
     let invalid = |reason: &'static str| OrderEditError::Locked(reason);
     let configurations: BTreeMap<_, _> = catalog
@@ -111,18 +114,39 @@ pub(crate) fn plan_enable(
             "Mapda ketma-ket bir nechta Temir bosma bosqichi bor. Flexo lak uchun yo‘nalish aniq emas",
         ));
     }
-    let locked = facts.locked_nodes(previous, false);
-    if downstream.iter().any(|id| locked.contains(*id)) {
+    if facts.controls.iter().any(|c| {
+        downstream.contains(c.stage_node_id.as_str())
+            && (c.state != super::super::OrderControlState::Active || c.early_close.is_some())
+    }) {
         return Err(invalid(
-            "Bosmadan keyingi jarayon allaqachon boshlangan. Flexo lakni yoqib bo‘lmaydi",
+            "Bosmadan keyingi bosqich to‘xtatilgan yoki yopilgan.",
         ));
     }
+    let locked = facts.locked_nodes(previous, false);
     let producer_ids: BTreeSet<_> = previous
         .nodes
         .iter()
         .filter(|node| printers.contains(node.id.as_str()))
         .filter_map(ProductionMapNode::base_apparatus_id)
         .collect();
+
+    let partial = downstream.iter().any(|id| locked.contains(*id))
+        || facts.batches.iter().any(|b| {
+            producer_ids.iter().any(|id| id.as_str() == b.apparatus)
+                && (handled.contains(&b.batch_id) || !wip_route::actionable_wip(b))
+        });
+    let (excluded, unattributed_until) = if partial {
+        let downstream_apparatuses = previous
+            .nodes
+            .iter()
+            .filter(|n| downstream.contains(n.id.as_str()))
+            .filter_map(ProductionMapNode::canonical_apparatus_id)
+            .map(|id| id.to_string())
+            .collect();
+        handled_rolls(facts, &downstream_apparatuses, handled)?
+    } else {
+        (BTreeSet::new(), None)
+    };
 
     let mut next = previous.clone();
     let mut stage_id = "flexo_lak".to_string();
@@ -137,7 +161,7 @@ pub(crate) fn plan_enable(
         .filter(|node| printers.contains(node.id.as_str()))
         .max_by(|a, b| a.y.total_cmp(&b.y))
         .expect("printing node");
-    let (x, y) = (last.x, last.y + 164.0);
+    let (x, y) = (last.x + if partial { 250.0 } else { 0.0 }, last.y + 164.0);
     let first_downstream_y = next
         .nodes
         .iter()
@@ -147,7 +171,7 @@ pub(crate) fn plan_enable(
         .unwrap_or(y + 164.0);
     let shift = (y + 164.0 - first_downstream_y).max(0.0);
     for node in &mut next.nodes {
-        if downstream.contains(node.id.as_str()) {
+        if !partial && downstream.contains(node.id.as_str()) {
             node.y += shift;
         }
     }
@@ -163,14 +187,32 @@ pub(crate) fn plan_enable(
         .unwrap()
         + 1;
     next.nodes.insert(index, stage);
+    if !partial {
+        next.edges
+            .retain(|edge| !printers.contains(edge.from.as_str()));
+    }
+    // Alternative presses may share one representative edge. Keep exactly
+    // those original branches for the partial route.
+    let lacquer_inputs: BTreeSet<_> = if partial {
+        outgoing.iter().map(|edge| edge.from.as_str()).collect()
+    } else {
+        printers.clone()
+    };
     next.edges
-        .retain(|edge| !printers.contains(edge.from.as_str()));
-    next.edges
-        .extend(printers.iter().map(|id| ProductionMapEdge {
+        .extend(lacquer_inputs.iter().map(|id| ProductionMapEdge {
             from: (*id).to_string(),
             to: stage_id.clone(),
-            branch: String::new(),
+            branch: if partial {
+                SELECTED_ROLLS.into()
+            } else {
+                String::new()
+            },
         }));
+    // Validate all executed nodes and incoming edges before adding only the
+    // new lacquer return edges. Existing direct paths and coordinates stay pinned.
+    if partial {
+        validate_locked_stages(previous, &next, &locked, &facts.controls)?;
+    }
     next.edges
         .extend(destinations.iter().map(|id| ProductionMapEdge {
             from: stage_id.clone(),
@@ -184,6 +226,19 @@ pub(crate) fn plan_enable(
     validate_route(&next, &owned)?;
     super::super::compile_map(&next)?;
     let successors = super::super::chain::next_work_stages_for_node(&next, &stage_id);
+    if partial
+        && (successors.is_empty()
+            || successors.iter().all(|s| {
+                s.apparatus_id
+                    .as_ref()
+                    .and_then(|a| facts.queue_states.get(a))
+                    .is_some_and(|state| state == "completed")
+            }))
+    {
+        return Err(invalid(
+            "Keyingi apparat yopilgan yoki aniqlanmagan. Flexo lakdan chiqqan rulonni unga yuborib bo‘lmaydi.",
+        ));
+    }
     if successors.iter().skip(1).any(|stage| {
         !super::super::chain::stage_node_ids_match_for_map(
             &next,
@@ -195,7 +250,9 @@ pub(crate) fn plan_enable(
             "Flexo lakdan keyingi yo‘nalish bir nechta mustaqil bosqichga ajraladi. Mapni tekshiring",
         ));
     }
-    validate_locked_stages(previous, &next, &locked, &facts.controls)?;
+    if !partial {
+        validate_locked_stages(previous, &next, &locked, &facts.controls)?;
+    }
 
     let mut rerouted = Vec::new();
     for batch in &facts.batches {
@@ -203,6 +260,23 @@ pub(crate) fn plan_enable(
             continue;
         };
         if !producer_ids.contains(&apparatus) {
+            continue;
+        }
+        if partial
+            && (excluded.contains(&batch.batch_id)
+                || !wip_route::actionable_wip(batch)
+                || unattributed_until.is_some_and(|t| batch.completed_at_unix <= t)
+                || batch.is_layer_remainder()
+                || batch
+                    .payload_json
+                    .get("layer_remainder_operation_id")
+                    .is_some()
+                || batch.current_apparatus != batch.apparatus
+                || batch.qr_payload.trim().is_empty()
+                || !batch.produced_qty.is_finite()
+                || batch.produced_qty <= 0.0
+                || batch.payload_json.get("wip_route_binding").is_some())
+        {
             continue;
         }
         if !wip_route::actionable_wip(batch) {
@@ -213,6 +287,8 @@ pub(crate) fn plan_enable(
         let mut updated = batch.clone();
         let source = if let Ok(route) = wip_route::resolve_wip_input_route(previous, batch) {
             route.source_stage_node_id
+        } else if partial {
+            continue;
         } else if batch.next_apparatus.is_empty()
             && batch.payload_json.get("wip_route_binding").is_none()
         {
@@ -239,16 +315,58 @@ pub(crate) fn plan_enable(
         wip_route::resolve_wip_input_route(&next, &updated)?;
         rerouted.push(updated);
     }
+    if partial && rerouted.is_empty() {
+        return Err(invalid(
+            "Keyingi bosqich uchun hali ishga olinmagan, Flexo lakka yuborish mumkin bo‘lgan rulon qolmagan.",
+        ));
+    }
+    let selected_ids: BTreeSet<_> = rerouted.iter().map(|batch| &batch.batch_id).collect();
     let retained: Vec<_> = facts
         .batches
         .iter()
-        .filter(|batch| {
-            !rerouted
-                .iter()
-                .any(|updated| updated.batch_id == batch.batch_id)
-        })
+        .filter(|batch| !selected_ids.contains(&batch.batch_id))
         .cloned()
         .collect();
     wip_route::validate_map_wip_routes(previous, &next, &retained)?;
     Ok((next, rerouted))
+}
+
+fn handled_rolls(
+    facts: &MapEditFacts,
+    downstream_apparatuses: &BTreeSet<String>,
+    handled: &BTreeSet<String>,
+) -> Result<(BTreeSet<String>, Option<i64>), OrderEditError> {
+    let mut excluded = handled.clone();
+    let mut unattributed_until = None;
+    // A returned/spliced roll can be waiting again while its original input
+    // remains part of an execution. Keep that history on the direct route.
+    for session in &facts.sessions {
+        if !downstream_apparatuses.contains(&session.apparatus) {
+            continue;
+        }
+        let links = super::super::order_run_input_links_from_payload(&session.payload_json)
+            .map_err(|_| OrderEditError::Locked("Apparatga olingan rulonlar tarixi aniqlanmadi"))?;
+        let current = session.payload_json["input_progress_batch_id"]
+            .as_str()
+            .unwrap_or("");
+        if links.is_empty() && current.is_empty() {
+            let at = session.updated_at_unix.max(session.started_at_unix);
+            let cutoff = if at > 0 { at } else { i64::MAX };
+            unattributed_until = Some(unattributed_until.unwrap_or(0).max(cutoff));
+        }
+        excluded.insert(current.to_owned());
+        excluded.extend(links.into_iter().map(|l| l.input_batch_id));
+    }
+    for child in &facts.batches {
+        excluded.insert(child.parent_batch_id.clone());
+        for link in super::super::progress_batch_input_links_from_payload(&child.payload_json)
+            .map_err(|_| OrderEditError::Locked("Rulonning kelib chiqish tarixi aniqlanmadi"))?
+        {
+            excluded.insert(link.input_batch_id);
+        }
+        if let Some(ids) = child.payload_json["source_input_batch_ids"].as_array() {
+            excluded.extend(ids.iter().filter_map(|id| id.as_str()).map(str::to_owned));
+        }
+    }
+    Ok((excluded, unattributed_until))
 }

@@ -53,6 +53,7 @@ pub(super) fn start_session_payload(
         "wip_started_at_unix": now,
         "wip_waiting_for_resume": false,
     });
+    if input_progress.lacquered { payload["flexo_lak_coated"] = serde_json::json!(true); }
     if !input_progress.layout_lanes.is_empty() {
         payload["layout_lanes"] = serde_json::json!(input_progress.layout_lanes);
     }
@@ -152,6 +153,7 @@ pub(super) fn zero_quantity_event(
 
 #[derive(Clone, Default)]
 pub(super) struct SessionProgressLinks {
+    pub(super) lacquered: bool,
     pub(super) layout_lanes: Vec<crate::core::order_layout::OrderLane>,
     pub(super) batch_id: String,
     pub(super) qr_payload: String,
@@ -163,6 +165,7 @@ pub(super) struct SessionProgressLinks {
 
 pub(super) fn session_progress_links(session: &OrderRunSession) -> SessionProgressLinks {
     SessionProgressLinks {
+        lacquered: session.payload_json["flexo_lak_coated"].as_bool() == Some(true),
         layout_lanes: super::layout::payload_lanes(&session.payload_json),
         batch_id: json_string_field(&session.payload_json, "input_progress_batch_id"),
         qr_payload: json_string_field(&session.payload_json, "input_progress_qr_payload"),
@@ -187,6 +190,7 @@ pub(crate) fn lamination_input_was_released(session: &OrderRunSession) -> bool {
 
 pub(super) fn progress_links_from_batch(batch: &OrderProgressBatch) -> SessionProgressLinks {
     SessionProgressLinks {
+        lacquered: batch.payload_json["flexo_lak_coated"].as_bool() == Some(true),
         layout_lanes: super::layout::payload_lanes(&batch.payload_json),
         batch_id: batch.batch_id.clone(),
         qr_payload: batch.qr_payload.clone(),
@@ -213,6 +217,7 @@ pub(super) fn progress_links_from_opening_wip(
             record.intake.source_apparatus.clone()
         },
         source_kind: "opening_wip".to_string(),
+        lacquered: false,
         layout_lanes: Vec::new(),
         stage_node_id: target_stage_node_id.trim().to_string(),
         contained_kadr_count: None,

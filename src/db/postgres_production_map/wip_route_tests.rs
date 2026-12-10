@@ -235,6 +235,169 @@ fn claim_for_apparatus(
 }
 
 #[tokio::test]
+#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL for an isolated database"]
+async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
+    use crate::core::mini_orders::MiniOrderSink;
+    use crate::core::production_map::flexo_lak::APPARATUS_ID;
+    use crate::db::postgres_mini_order::PostgresMiniOrderSink;
+    let (pool, store, admin, name) = fixture().await;
+    let task_pool = pool.clone();
+    let task_store = store.clone();
+    let result = tokio::spawn(async move {
+        let pool = task_pool;
+        let store = task_store;
+        let sink = PostgresMiniOrderSink::new(pool.clone());
+        let canonical = CanonicalApparatusService::new(Arc::new(
+            PostgresCanonicalApparatusRepository::new(pool.clone()),
+        ));
+        let flexo = TestApparatusSpec::print(
+            APPARATUS_ID,
+            "Flexo",
+            crate::core::apparatus_standard::ProcessTechnology::Flexographic,
+            None,
+        );
+        canonical
+            .seed_for_test(
+                ApparatusId::new(APPARATUS_ID).unwrap(),
+                canonical_draft(&flexo),
+            )
+            .await
+            .unwrap();
+        let catalog = canonical.list_runtime_configurations().await.unwrap();
+        let press = "apparatus:default:bosma_9";
+        let mut map = alternative_map();
+        map.width_mm = Some(650.0);
+        map.order_number = "0004".into();
+        map.nodes[1].apparatus_id = press.into();
+        store.put_map(map.clone()).await.unwrap();
+        sink.save_order(
+            &map,
+            &crate::core::calculate_orders::CalculateOrderTemplate {
+                product: "Roll".into(),
+                kg: 50.0,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        for index in 0..=4 {
+            let mut batch = original_batch();
+            batch.apparatus = press.into();
+            batch.payload_json["next_stage_node_id"] = serde_json::json!("apparatus_6");
+            batch.current_apparatus = press.into();
+            batch.batch_id = format!("roll-{index}");
+            batch.qr_payload = format!("roll-qr-{index}");
+            store.put_order_progress_batch(batch).await.unwrap();
+        }
+        let read = |id: &'static str| store.progress_batch(id);
+        let actor = QueueActionActor::default();
+        // The stage has begun. A preview must leave both graph and QRs intact.
+        let original = read("roll-0").await.unwrap().unwrap();
+        let first_claim = claim_for_apparatus(
+            &map,
+            &original,
+            CUT,
+            "apparatus_6",
+            "first-session",
+            "first-start",
+        );
+        store
+            .put_apparatus_queue_states_with_event_and_progress(&first_claim)
+            .await
+            .unwrap();
+        // Older cancelled sessions can leave only a progress-event receipt.
+        let old_session = OrderRunSession {
+            session_id: "returned-session".into(),
+            ..first_claim.session.clone().unwrap()
+        };
+        let mut returned = crate::core::production_map::cancel_start::audit_event(
+            &old_session, &first_claim.event.actor,
+            serde_json::json!({"event":"cancel_start", "input_batch_id":"roll-4"}),
+        );
+        returned.event_id = "cancel-legacy-roll".into();
+        store.put_order_progress_event(returned).await.unwrap();
+        let preview = sink
+            .edit_flexo_lak(ORDER, &catalog, None, Some(&actor))
+            .await
+            .unwrap();
+        assert!(!preview.enabled);
+        assert_eq!(preview.partial_count, Some(3));
+        assert_eq!(read("roll-1").await.unwrap().unwrap().next_apparatus, CUT);
+        let first = read("roll-1").await.unwrap().unwrap();
+        let claim = claim_for_apparatus(
+            &map,
+            &first,
+            CUT2,
+            "apparatus_7",
+            "cut-session",
+            "cut-start",
+        );
+        store
+            .put_apparatus_queue_states_with_event_and_progress(&claim)
+            .await
+            .unwrap();
+        let owned = read("roll-1").await.unwrap().unwrap();
+        let stale = sink
+            .edit_flexo_lak(
+                ORDER,
+                &catalog,
+                preview.confirmation_token.as_deref(),
+                Some(&actor),
+            )
+            .await
+            .unwrap();
+        assert!(!stale.enabled);
+        assert_eq!(stale.partial_count, Some(2));
+        assert_ne!(stale.confirmation_token, preview.confirmation_token);
+        let token = stale.confirmation_token.as_deref();
+        let (one, two) = tokio::join!(
+            sink.edit_flexo_lak(ORDER, &catalog, token, Some(&actor)),
+            sink.edit_flexo_lak(ORDER, &catalog, token, Some(&actor))
+        );
+        for saved in [one.unwrap(), two.unwrap()] {
+            assert!(saved.enabled);
+            assert_eq!(saved.partial_count, Some(2));
+            let graph = serde_json::to_value(saved.source.unwrap().map).unwrap();
+            let before = serde_json::to_value(&map).unwrap();
+            assert!(super::super::cancel_start::map_matches_checkpoint(
+                &graph, &before
+            ));
+            let mut changed = graph.clone();
+            changed["nodes"][1]["title"] = serde_json::json!("Changed original node");
+            assert!(!super::super::cancel_start::map_matches_checkpoint(
+                &changed, &before
+            ));
+        }
+        assert_eq!(read("roll-1").await.unwrap().unwrap(), owned);
+        assert_eq!(read("roll-4").await.unwrap().unwrap().next_apparatus, CUT);
+        for id in ["roll-2", "roll-3"] {
+            let batch = read(id).await.unwrap().unwrap();
+            assert_eq!(batch.next_apparatus, APPARATUS_ID);
+            assert_eq!(batch.revision, 2);
+            assert_eq!(batch.qr_payload, id.replace("roll-", "roll-qr-"));
+        }
+        let entries: i32 = sqlx::query_scalar(
+            "SELECT jsonb_array_length(calculation_edit_log)
+            FROM mini_orders WHERE id=$1",
+        )
+        .bind(ORDER)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(entries, 1);
+        assert_eq!(
+            store.apparatus_sequences().await.unwrap()[APPARATUS_ID]
+                .last()
+                .unwrap(),
+            ORDER
+        );
+    })
+    .await;
+    cleanup(pool, store, admin, name).await;
+    result.unwrap();
+}
+
+#[tokio::test]
 async fn postgres_parallel_alternative_claims_have_one_owner_and_replay_is_safe() {
     let (pool, store, admin, name) = fixture().await;
     let map = alternative_map();

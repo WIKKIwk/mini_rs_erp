@@ -24,13 +24,63 @@ pub(super) fn map_matches_checkpoint(current: &Value, checkpoint: &Value) -> boo
     let (Some(current), Some(checkpoint)) = (current.as_object(), checkpoint.as_object()) else {
         return false;
     };
+    let matches = |key: &str| current.get(key) == checkpoint.get(key);
     // These settings apply to future output and are retained on rollback.
-    current.keys().chain(checkpoint.keys()).all(|key| {
+    if !current.keys().chain(checkpoint.keys()).all(|key| {
         matches!(
             key.as_str(),
-            "duplicate_rezka_labels" | "include_bobina_in_net"
-        ) || current.get(key) == checkpoint.get(key)
-    })
+            "duplicate_rezka_labels" | "include_bobina_in_net" | "nodes" | "edges"
+        ) || matches(key)
+    }) {
+        return false;
+    }
+    if matches("nodes") && matches("edges") {
+        return true;
+    }
+
+    // A roll already mounted when a selective lacquer step is added keeps
+    // its original route. Every old node and edge must still match exactly.
+    // Cancellation restores only checkpointed resources, never the graph.
+    let (Some(nodes), Some(old_nodes), Some(edges), Some(old_edges)) = (
+        current.get("nodes").and_then(Value::as_array),
+        checkpoint.get("nodes").and_then(Value::as_array),
+        current.get("edges").and_then(Value::as_array),
+        checkpoint.get("edges").and_then(Value::as_array),
+    ) else {
+        return false;
+    };
+    let mut added = nodes.iter().filter(|n| n["flexo_lak"] == true);
+    let Some(node) = added.next() else {
+        return false;
+    };
+    let Some(id) = node["id"].as_str() else {
+        return false;
+    };
+    if added.next().is_some()
+        || node["apparatus_id"] != crate::core::production_map::flexo_lak::APPARATUS_ID
+        || old_nodes
+            .iter()
+            .any(|n| n["id"] == id || n["flexo_lak"] == true)
+        || !nodes.iter().filter(|n| n["id"] != id).eq(old_nodes)
+        || !edges
+            .iter()
+            .filter(|e| e["from"] != id && e["to"] != id)
+            .eq(old_edges)
+    {
+        return false;
+    }
+    let inputs: Vec<_> = edges.iter().filter(|e| e["to"] == id).collect();
+    let outputs: Vec<_> = edges.iter().filter(|e| e["from"] == id).collect();
+    !inputs.is_empty()
+        && !outputs.is_empty()
+        && inputs.iter().all(|input| {
+            input["branch"] == crate::core::production_map::flexo_lak::SELECTED_ROLLS
+                && outputs.iter().all(|output| {
+                    old_edges
+                        .iter()
+                        .any(|e| e["from"] == input["from"] && e["to"] == output["to"])
+                })
+        })
 }
 
 pub(super) async fn restore_scanned_input_tx(

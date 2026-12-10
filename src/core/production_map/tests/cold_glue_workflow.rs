@@ -263,24 +263,37 @@ async fn flexo_lak_claims_bosma_roll_and_sends_output_to_rezka() {
 }
 
 #[tokio::test]
-async fn flexo_lak_edit_preserves_printed_qr_and_rejects_started_rezka() {
+async fn flexo_lak_edit_preserves_qr_and_existing_rezka_route() {
     let store = Arc::new(MemoryProductionMapStore::new());
     let (service, apparatus) =
         service_with_apparatus_store(store.clone(), &[(FLOW_PECHAT_ID, "Bosma")]).await;
     let order = "zakaz-enable-flexo-lak";
     let mut previous = two_stage_map(order, FLOW_PECHAT_ID, REZKA_ID);
     previous.width_mm = Some(650.0);
+    previous
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "second")
+        .unwrap()
+        .rezka_kadr_count = Some(1);
     service.upsert_map(previous.clone()).await.unwrap();
     let actor = QueueActionActor {
-        role: "aparatchi".into(), ref_: "printer".into(), display_name: "Printer".into(),
+        role: "aparatchi".into(),
+        ref_: "printer".into(),
+        display_name: "Printer".into(),
     };
     let printed = pause_first_stage_batch(&service, order, FLOW_PECHAT_ID, &actor, 20.0)
-        .await.unwrap();
+        .await
+        .unwrap();
     let mut facts = store.map_edit_facts(order).await.unwrap();
     let catalog = apparatus.list_runtime_configurations().await.unwrap();
     let (map, rerouted) = crate::core::production_map::flexo_lak::plan_enable(
-        &previous, &facts, &catalog,
-    ).unwrap();
+        &previous,
+        &facts,
+        &catalog,
+        &Default::default(),
+    )
+    .unwrap();
     let lak = map.nodes.iter().find(|node| node.flexo_lak).unwrap();
     assert_eq!(rerouted.len(), 1);
     assert_eq!(rerouted[0].batch_id, printed.batch_id);
@@ -288,10 +301,167 @@ async fn flexo_lak_edit_preserves_printed_qr_and_rejects_started_rezka() {
     assert_eq!(rerouted[0].apparatus, printed.apparatus);
     assert_eq!(rerouted[0].revision, printed.revision);
     assert_eq!(rerouted[0].next_apparatus, FLEXO_ID);
-    assert!(map.edges.iter().any(|edge| edge.from == lak.id && edge.to == "second"));
+    let token =
+        |batch| crate::core::production_map::flexo_lak::selection_token(&previous, 0, &[batch]);
+    let mut replacement = printed.clone();
+    replacement.batch_id = "different-roll".into();
+    assert_ne!(token(printed.clone()), token(replacement));
+    let mut corrected = printed.clone();
+    corrected.revision += 1;
+    assert_ne!(token(printed.clone()), token(corrected));
+    assert!(
+        map.edges
+            .iter()
+            .any(|edge| edge.from == lak.id && edge.to == "second")
+    );
 
-    facts.queue_states.insert(REZKA_ID.into(), "in_progress".into());
-    let err = crate::core::production_map::flexo_lak::plan_enable(&previous, &facts, &catalog)
-        .unwrap_err();
-    assert!(err.to_string().contains("keyingi jarayon allaqachon boshlangan"));
+    facts
+        .queue_states
+        .insert(REZKA_ID.into(), "in_progress".into());
+    let mut handled_roll = printed.clone();
+    handled_roll.batch_id = "returned-roll".into();
+    handled_roll.qr_payload = "returned-qr".into();
+    let mut claimed = printed.clone();
+    claimed.batch_id = "claimed-roll".into();
+    claimed.qr_payload = "claimed-qr".into();
+    claimed.used_by_apparatus = REZKA_ID.into();
+    claimed.used_by_session_id = "cut-session".into();
+    claimed.wip_status = OrderProgressBatchWipStatus::InUse;
+    facts
+        .batches
+        .extend([handled_roll.clone(), claimed.clone()]);
+    let handled = [handled_roll.batch_id.clone()].into_iter().collect();
+    let (partial, selected) =
+        crate::core::production_map::flexo_lak::plan_enable(&previous, &facts, &catalog, &handled)
+            .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert!(previous.edges.iter().all(|e| partial.edges.contains(e)));
+    assert_eq!(selected[0].qr_payload, printed.qr_payload);
+    assert_eq!(
+        chain::next_work_stage_for_node(&partial, "apparatus")
+            .unwrap()
+            .node_id,
+        "second"
+    );
+    let mut without_waiting = facts;
+    without_waiting
+        .batches
+        .retain(|b| b.batch_id != printed.batch_id);
+    assert!(
+        crate::core::production_map::flexo_lak::plan_enable(
+            &previous,
+            &without_waiting,
+            &catalog,
+            &handled,
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("rulon qolmagan")
+    );
+
+    store.put_map(partial.clone()).await.unwrap();
+    for batch in [&selected[0], &handled_roll, &claimed] {
+        store.put_order_progress_batch(batch.clone()).await.unwrap();
+    }
+    assert!(
+        service
+            .start_input_for_qr(REZKA_ID, order, "", &printed.qr_payload)
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .start_input_for_qr(FLEXO_ID, order, "", &handled_roll.qr_payload)
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .start_input_for_qr(REZKA_ID, order, "", &handled_roll.qr_payload)
+            .await
+            .is_ok()
+    );
+    let assignments = [FLEXO_ID.into()];
+    service
+        .apply_apparatus_queue_action_with_progress(
+            FLEXO_ID,
+            order,
+            A::Start,
+            &assignments,
+            actor.clone(),
+            QueueProgressInput {
+                qr_payload: printed.qr_payload,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let result = service
+        .apply_apparatus_queue_action_with_progress(
+            FLEXO_ID,
+            order,
+            A::Complete,
+            &assignments,
+            actor.clone(),
+            QueueProgressInput {
+                produced_qty: Some(20.0),
+                finished_goods_kg: Some(20.0),
+                finished_goods_meter: Some(100.0),
+                lamination_print_leftover_rolls: Some(0.0),
+                total_waste: Some(0.0),
+                force_full_completion_metrics: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.states[order], "completed");
+    let coated = result.progress_batch.unwrap();
+    assert_eq!(coated.parent_batch_id, printed.batch_id);
+    assert_eq!(coated.payload_json["flexo_lak_coated"], true);
+    assert!(
+        service
+            .start_input_for_qr(REZKA_ID, order, "", &coated.qr_payload)
+            .await
+            .is_ok()
+    );
+    service
+        .apply_apparatus_queue_action_with_progress(
+            REZKA_ID,
+            order,
+            A::Start,
+            &[REZKA_ID.into()],
+            actor.clone(),
+            QueueProgressInput {
+                qr_payload: handled_roll.qr_payload,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        service
+            .apply_apparatus_queue_action_with_progress(
+                REZKA_ID,
+                order,
+                A::Merge,
+                &[REZKA_ID.into()],
+                actor,
+                QueueProgressInput {
+                    qr_payload: coated.qr_payload,
+                    ..Default::default()
+                }
+            )
+            .await,
+        Err(ProductionMapError::MergeInputNotAccepted)
+    ));
+    assert_eq!(
+        store
+            .progress_batch(&claimed.batch_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .used_by_session_id,
+        claimed.used_by_session_id
+    );
 }

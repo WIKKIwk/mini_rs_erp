@@ -280,9 +280,14 @@ impl ProductionMapService {
         next: &ProductionMapDefinition,
         allow_preflight_edit: bool,
     ) -> Result<(), ProductionMapError> {
-        let Some(previous) = self.raw_map(&next.id).await? else {
-            return Ok(());
-        };
+        let previous = self.raw_map(&next.id).await?;
+        // Only the roll-scoped order edit can introduce or remove this fork.
+        if previous.as_ref().and_then(super::flexo_lak::selected_roll_stage)
+            != super::flexo_lak::selected_roll_stage(next)
+        {
+            return Err(ProductionMapError::InvalidFlexoLakRoute);
+        }
+        let Some(previous) = previous else { return Ok(()); };
         if !next.id.starts_with("template-")
             && previous.nodes.iter().find(|node| node.flexo_lak).map(|node| &node.id)
                 != next.nodes.iter().find(|node| node.flexo_lak).map(|node| &node.id)

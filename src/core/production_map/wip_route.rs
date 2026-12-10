@@ -166,7 +166,13 @@ pub(super) fn resolve_wip_input_route_projected(
     }
     let successors = projection.next_stages(&source.id);
     let mut groups: BTreeMap<String, Vec<&ProductionMapNode>> = BTreeMap::new();
+    let selected = super::flexo_lak::selected_roll_stage(map);
+    // Only the locked selection edit pins a printed QR to the optional edge.
+    let targeted = selected == Some(target_id);
     for stage in &successors {
+        if selected.is_some() && (selected == Some(stage.node_id.as_str())) != targeted {
+            continue;
+        }
         if let Some(next) = node(map, &stage.node_id) {
             // Maps may draw only representative edges for an alternative
             // group. The concrete peers are still the same logical successor.

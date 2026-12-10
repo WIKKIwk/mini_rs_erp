@@ -3,6 +3,14 @@ pub struct OpenedOrderEditQuery {
     id: String,
     #[serde(default)]
     flexo_lak: bool,
+    #[serde(default)]
+    roll_confirmation: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnableFlexoLak {
+    confirmation_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -125,9 +133,17 @@ pub async fn production_map_order_edit(
             .map_err(canonical_apparatus_error)?;
         let actor = queue_action_actor(&principal);
         let save = method == Method::PUT;
+        let input: EnableFlexoLak = if save && !body.is_empty() {
+            parse_json(&body)?
+        } else {
+            EnableFlexoLak::default()
+        };
         let status = state.production_orders.edit_flexo_lak(
-            query.id.trim(), &catalog, save.then_some(&actor),
+            query.id.trim(), &catalog, input.confirmation_token.as_deref(), save.then_some(&actor),
         ).await.map_err(opened_order_edit_error)?;
+        if status.confirmation_token.is_some() && !query.roll_confirmation {
+            return Err(conflict("Keyingi bosqich boshlangan. Qolgan rulonlarni tasdiqlash uchun ilovani yangilang."));
+        }
         if save && status.enabled {
             state.production_maps.notify_live();
         }

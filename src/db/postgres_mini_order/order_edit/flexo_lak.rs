@@ -1,13 +1,16 @@
 use super::*;
 use crate::core::apparatus_standard::RuntimeApparatusConfiguration;
 use crate::core::production_map::automatic::{OrderProductionOptions, PrintMethod};
-use crate::core::production_map::flexo_lak::{APPARATUS_ID, EditStatus, plan_enable};
+use crate::core::production_map::flexo_lak::{
+    APPARATUS_ID, EditStatus, plan_enable, selected_roll_stage,
+};
 use crate::db::postgres_production_map as maps_db;
 
 pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     pool: &PgPool,
     id: &str,
     catalog: &[RuntimeApparatusConfiguration],
+    confirmation_token: Option<&str>,
     actor: Option<&QueueActionActor>,
 ) -> Result<EditStatus, Error> {
     let mut tx = pool.begin().await?;
@@ -17,7 +20,22 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     maps_db::lock_flexo_lak_edit_tx(&mut tx, id, APPARATUS_ID).await?;
     let current = load_source(&mut tx, id).await?;
     if current.map.nodes.iter().any(|node| node.flexo_lak) {
+        let partial_count = if selected_roll_stage(&current.map).is_some() {
+            let count: i32 = sqlx::query_scalar(
+                "SELECT jsonb_array_length(entry->'roll_ids')
+                FROM mini_orders, jsonb_array_elements(calculation_edit_log) entry
+                WHERE id=$1 AND entry->>'change'='flexo_lak_selected_rolls' LIMIT 1",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            Some(count as usize)
+        } else {
+            None
+        };
         return Ok(EditStatus {
+            partial_count,
+            confirmation_token: None,
             enabled: true,
             blocked_reason: None,
             source: actor.map(|_| current),
@@ -39,7 +57,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     let (lifecycle, queue_position, has_opening_wip, held) = sqlx::query_as::<_, (String, String, bool, bool)>(
         "SELECT lifecycle_status, updated_at::text,
             EXISTS (SELECT 1 FROM mini_opening_wip_intakes WHERE order_id = $1),
-            EXISTS (SELECT 1 FROM mini_order_control_states WHERE order_id = $1 AND state <> 'active')
+            EXISTS (SELECT 1 FROM mini_order_control_states WHERE order_id = $1 AND (state <> 'active' OR early_close IS NOT NULL))
          FROM mini_production_maps WHERE id = $1 FOR UPDATE",
     ).bind(id).fetch_one(&mut *tx).await?;
     let plan = if options.print_method != PrintMethod::Metal {
@@ -50,26 +68,68 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
         Err(Error::Locked(
             "Buyurtmada boshlang‘ich rulonlar bor. Ularning yo‘nalishini o‘zgartirishdan oldin tekshirish kerak",
         ))
+    } else if held || !matches!(lifecycle.as_str(), "released" | "in_progress") {
+        Err(Error::Locked(
+            "Buyurtma faol holatda emas. Flexo lakni qo‘shib bo‘lmaydi",
+        ))
     } else {
         let facts = maps_db::flexo_lak_edit_facts(&mut tx, id).await?;
-        plan_enable(&current.map, &facts, catalog).and_then(|plan| {
-            if held || !matches!(lifecycle.as_str(), "released" | "in_progress") {
-                return Err(Error::Locked(
-                    "Buyurtma faol holatda emas. Flexo lakni qo‘shib bo‘lmaydi",
-                ));
-            }
-            Ok(plan)
-        })
+        let handled = sqlx::query_scalar::<_, String>(
+            "SELECT batch_id FROM mini_scanned_wip_inputs WHERE order_id=$1 AND source_kind='progress_batch'
+             UNION SELECT input.id FROM (
+                 SELECT canonical_apparatus_id, payload_json FROM mini_queue_action_events WHERE order_id=$1
+                 UNION ALL SELECT canonical_apparatus_id, payload_json FROM mini_order_progress_events WHERE order_id=$1
+             ) history CROSS JOIN LATERAL (VALUES
+                 (payload_json->>'input_progress_batch_id'),
+                 (payload_json->>'input_batch_id'),
+                 (payload_json->>'merge_from_input_batch_id'),
+                 (payload_json->>'merge_to_input_batch_id'),
+                 (payload_json #>> '{wip_input_expected_batch,batch_id}')
+             ) input(id)
+             JOIN mini_progress_batches output ON output.batch_id=input.id AND output.order_id=$1
+                 AND output.canonical_apparatus_id <> history.canonical_apparatus_id
+             UNION SELECT b.batch_id FROM mini_progress_batches b WHERE b.order_id=$1 AND (
+               EXISTS (SELECT 1 FROM mini_paddon_items p WHERE p.progress_batch_id=b.batch_id)
+               OR EXISTS (SELECT 1 FROM mini_finished_goods_stock s WHERE s.order_id=b.order_id
+                          AND (s.id='finished:' || b.batch_id OR s.payload_json->>'batch_id'=b.batch_id)))"
+        ).bind(id).fetch_all(&mut *tx).await?.into_iter().collect();
+        plan_enable(&current.map, &facts, catalog, &handled)
     };
-
+    let mut status = EditStatus {
+        enabled: false,
+        blocked_reason: None,
+        source: None,
+        partial_count: None,
+        confirmation_token: None,
+    };
+    let (map, batches) = match plan {
+        Ok(plan) => plan,
+        Err(e) if actor.is_none() => {
+            status.blocked_reason = Some(e.to_string());
+            return Ok(status);
+        }
+        Err(e) => return Err(e),
+    };
+    let partial = selected_roll_stage(&map).is_some();
+    if partial {
+        status.partial_count = Some(batches.len());
+        let token = crate::core::production_map::flexo_lak::selection_token(
+            &current.map,
+            current.revision,
+            &batches,
+        );
+        // Return the fresh preview on the first attempt or a stale confirmation.
+        // Neither path writes anything, even if the new count is identical.
+        if confirmation_token != Some(&token) || actor.is_none() {
+            status.confirmation_token = Some(token);
+            return Ok(status);
+        }
+    } else if confirmation_token.is_some() {
+        return Err(Error::Conflict);
+    }
     let Some(actor) = actor else {
-        return Ok(EditStatus {
-            enabled: false,
-            blocked_reason: plan.err().map(|e| e.to_string()),
-            source: None,
-        });
+        return Ok(status);
     };
-    let (map, batches) = plan?;
     options.flexo_lak = true;
     crate::core::production_map::flexo_lak::validate_template_route(&map, &template)?;
 
@@ -83,10 +143,15 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
         .execute(&mut *tx)
         .await?;
     let payload = serde_json::to_value(&template).map_err(|_| Error::Store)?;
-    let audit = serde_json::json!({
+    let mut audit = serde_json::json!({
         "actor": actor, "before": current.template, "after": template,
         "revision": current.revision + 1, "change": "flexo_lak_enabled",
     });
+    if partial {
+        audit["change"] = serde_json::json!("flexo_lak_selected_rolls");
+        audit["roll_ids"] =
+            serde_json::json!(batches.iter().map(|b| &b.batch_id).collect::<Vec<_>>());
+    }
     sqlx::query("UPDATE mini_orders SET calculation_json = $2, calculation_revision = calculation_revision + 1,
         calculation_edit_log = calculation_edit_log || jsonb_build_array($3::jsonb || jsonb_build_object('at', now())) WHERE id = $1")
         .bind(id).bind(payload).bind(audit).execute(&mut *tx).await?;
@@ -97,6 +162,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
         enabled: true,
         blocked_reason: None,
         source: Some(source),
+        ..status
     })
 }
 

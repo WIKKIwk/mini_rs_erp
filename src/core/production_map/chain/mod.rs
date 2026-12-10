@@ -237,9 +237,10 @@ pub fn next_work_stage_for_node(
     map: &ProductionMapDefinition,
     stage_node_id: &str,
 ) -> Option<ChainStage> {
+    let selected = super::flexo_lak::selected_roll_stage(map);
     next_work_stages_for_node(map, stage_node_id)
         .into_iter()
-        .next()
+        .find(|s| Some(s.node_id.as_str()) != selected)
 }
 
 pub fn next_work_stages_for_node(

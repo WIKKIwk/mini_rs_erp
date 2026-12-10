@@ -186,6 +186,7 @@ pub trait MiniOrderSink: Send + Sync {
         &self,
         _order_id: &str,
         _catalog: &[super::apparatus_standard::RuntimeApparatusConfiguration],
+        _confirmation_token: Option<&str>,
         _actor: Option<&QueueActionActor>,
     ) -> Result<super::production_map::flexo_lak::EditStatus, OrderEditError> {
         Err(OrderEditError::Store)

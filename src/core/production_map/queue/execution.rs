@@ -291,7 +291,7 @@ impl ProductionMapService {
                     serde_json::json!(apparatus_policy.as_str());
             }
         }
-        if matches!(queue_action, queue_state::ApparatusQueueAction::Start | queue_state::ApparatusQueueAction::Resume)
+        if matches!(queue_action, queue_state::ApparatusQueueAction::Start | queue_state::ApparatusQueueAction::Resume | queue_state::ApparatusQueueAction::Complete)
             || (canonical.runtime.execution_profile.technology
                 == crate::core::apparatus_standard::ProcessTechnology::Rotogravure
                 && queue_action.records_progress_output())

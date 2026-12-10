@@ -71,6 +71,11 @@ pub(super) fn resumed_handoff_session_payload(
     if !payload.is_object() {
         payload = serde_json::json!({});
     }
+    if input_progress.lacquered {
+        payload["flexo_lak_coated"] = serde_json::json!(true);
+    } else if let Some(fields) = payload.as_object_mut() {
+        fields.remove("flexo_lak_coated");
+    }
     payload["resumed_batch_id"] = serde_json::json!(input_progress.batch_id);
     payload["resumed_qr_payload"] = serde_json::json!(input_progress.qr_payload);
     payload["input_progress_batch_id"] = serde_json::json!(input_progress.batch_id);

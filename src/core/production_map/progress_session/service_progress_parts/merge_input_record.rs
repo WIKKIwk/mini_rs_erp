@@ -206,6 +206,9 @@ impl ProductionMapService {
             Some(raw)
         } else { None };
         let mut next_links = next_input.links(&current_links.stage_node_id);
+        if current_input.links(&current_links.stage_node_id).lacquered != next_links.lacquered {
+            return Err(ProductionMapError::MergeInputNotAccepted);
+        }
         next_links.stage_node_id = current_links.stage_node_id.clone();
         let material_balance = current_input.material_balance_payload(splice_waste_kg);
         let mut payload = current_session.payload_json.clone();
