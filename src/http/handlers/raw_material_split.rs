@@ -14,7 +14,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use crate::db::postgres_raw_material_split::{GuidedAccess, guided_access_allows, guided_roll};
+use crate::db::postgres_raw_material_split::guided_roll;
 type ApiError = (StatusCode, Json<Value>);
 
 async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
@@ -89,17 +89,10 @@ pub async fn source(
         let width = source["width_mm"].as_str().ok_or_else(|| error(SplitError::StoreFailed))?;
         source["guidance"] = match layout.cut(width) {
             Ok(Some(cut)) => {
-                let mut access = guided_access(&state, &actor).await?;
-                if let Some(scope) = &scope {
-                    scope.limit_access(&cut, &mut access);
-                }
                 let width = quantity(width, false).map_err(error)?;
-                let allowed = guided_access_allows(&access, &layout, &cut, width);
-                let name = access.iter().find(|machine| machine.id == cut.apparatus_id)
-                    .map(|machine| machine.name.as_str());
+                let allowed = scope.as_ref().is_some_and(|scope| scope.allows_cut(&cut, width));
                 json!({"status": if allowed { "ready" } else { "blocked" }, "cut": cut,
-                    "apparatus_name": name,
-                    "message": (!allowed).then_some("Mos Rezka apparati sizga biriktirilmagan yoki uning kirish eni mos emas")})
+                    "message": (!allowed).then_some("Bu rulon uchun mos Tayyorlov Rezka apparati kerak")})
             }
             Ok(None) => json!({"status":"finished","message":"Bu rulonning Rezka ishi tugagan"}),
             Err(reason) => json!({"status":"blocked","message":reason.to_string()}),
@@ -108,38 +101,13 @@ pub async fn source(
     Ok(Json(source))
 }
 
-async fn guided_access(state: &AppState, actor: &Principal) -> Result<Vec<GuidedAccess>, ApiError> {
-    let assigned = if actor.role == PrincipalRole::HomashyoRezkachi {
-        state.admin.principal_assigned_apparatus(actor).await
-    } else {
-        Vec::new()
-    };
-    let machines = state.rezka_apparatus().await.map_err(|_| error(SplitError::StoreFailed))?;
-    Ok(machines.into_iter().filter_map(|machine| {
-        use crate::core::apparatus_standard::LifecycleState;
-        let id = machine.apparatus_id.to_string();
-        (machine.lifecycle.state == LifecycleState::Active).then(|| GuidedAccess {
-            assigned: assigned.contains(&id),
-            id,
-            name: machine.display.display_name,
-            min_width_mm: machine.execution_profile.min_web_width_mm,
-            max_width_mm: machine.execution_profile.max_web_width_mm,
-        })
-    }).collect())
-}
-
 pub async fn split(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(input): Json<SplitCreate>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    let access = if input.guided_apparatus_id.is_some() {
-        guided_access(&state, &actor).await?
-    } else {
-        Vec::new()
-    };
-    let result = store(&state)?.split_with_access(&actor, input, &access).await.map_err(error)?;
+    let result = store(&state)?.split(&actor, input).await.map_err(error)?;
     state.production_maps.notify_live();
     if let Some(owner) = result["source"]["preparation_owner_ref"].as_str() {
         state.warehouse_events.invalidate_preparation_journal(owner);

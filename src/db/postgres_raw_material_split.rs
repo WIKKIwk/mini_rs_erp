@@ -59,16 +59,14 @@ const SCOPE: &str = "EXISTS(SELECT 1 FROM mini_warehouse_assignments a JOIN mini
  AND NOT w.is_group AND lower(w.name)=lower(s.warehouse))";
 
 pub(crate) fn guided_roll(source: &Value) -> Result<Option<guided::GuidedRoll>, SplitError> {
-    serde_json::from_value(source["guided_roll"].clone()).map_err(|_| SplitError::StoreFailed)
-}
-
-#[derive(Clone)]
-pub(crate) struct GuidedAccess {
-    pub id: String,
-    pub name: String,
-    pub assigned: bool,
-    pub min_width_mm: Option<u32>,
-    pub max_width_mm: Option<u32>,
+    let mut layout: Option<guided::GuidedRoll> =
+        serde_json::from_value(source["guided_roll"].clone()).map_err(|_| SplitError::StoreFailed)?;
+    if let Some(layout) = &mut layout {
+        // Old receipts carry the previous catalog IDs. Keep their lane layout
+        // and resolve the two cut stages to the dedicated preparation machines.
+        layout.setup.use_preparation_apparatus();
+    }
+    Ok(layout)
 }
 
 pub(crate) struct PreparationRezkaScope {
@@ -97,16 +95,21 @@ impl PreparationRezkaScope {
         Ok(())
     }
 
-    pub(crate) fn limit_access(&self, cut: &guided::GuidedCut<'_>, access: &mut Vec<GuidedAccess>) {
-        let assigned = if self.stage == "large" { &self.setup.large } else { &self.setup.small };
-        access.retain_mut(|machine| {
-            let Some(configured) = [&self.setup.small, &self.setup.large]
-                .into_iter().find(|configured| configured.apparatus_id == machine.id)
-            else { return false; };
-            machine.assigned = cut.stage == self.stage && machine.id == assigned.apparatus_id;
-            machine.max_width_mm = Some(machine.max_width_mm.unwrap_or(u32::MAX).min(configured.max_width_mm));
-            true
-        });
+    pub(crate) fn allows_cut(&self, cut: &guided::GuidedCut<'_>, input_width: i64) -> bool {
+        let assigned = if self.stage == "large" {
+            &self.setup.large
+        } else {
+            &self.setup.small
+        };
+        let small_limit = i64::from(self.setup.small.max_width_mm) * 1_000_000;
+        cut.stage == self.stage
+            && cut.apparatus_id == assigned.apparatus_id
+            && input_width <= i64::from(assigned.max_width_mm) * 1_000_000
+            && (cut.stage != "large"
+                || cut.outputs.iter().all(|output| {
+                    output.lanes.len() == 1
+                        || quantity(&output.width_mm, false).is_ok_and(|width| width <= small_limit)
+                }))
     }
 }
 
@@ -114,28 +117,6 @@ fn preparation_scope_error(error: PreparationError) -> SplitError {
     match error {
         PreparationError::Forbidden => SplitError::Forbidden,
         _ => SplitError::StoreFailed,
-    }
-}
-
-pub(crate) fn guided_access_allows(
-    access: &[GuidedAccess],
-    roll: &guided::GuidedRoll,
-    cut: &guided::GuidedCut<'_>,
-    input_width: i64,
-) -> bool {
-    access.iter().any(|machine| machine.assigned && machine.accepts(cut.apparatus_id, input_width))
-        && (cut.stage != "large" || cut.outputs.iter().all(|output| {
-            output.lanes.len() == 1 || quantity(&output.width_mm, false).is_ok_and(|width| {
-                access.iter().any(|machine| machine.accepts(&roll.setup.small.apparatus_id, width))
-            })
-        }))
-}
-
-impl GuidedAccess {
-    pub fn accepts(&self, apparatus_id: &str, width_mm: i64) -> bool {
-        self.id == apparatus_id
-            && self.min_width_mm.is_none_or(|min| width_mm >= i64::from(min) * 1_000_000)
-            && self.max_width_mm.is_none_or(|max| width_mm <= i64::from(max) * 1_000_000)
     }
 }
 
@@ -246,17 +227,7 @@ impl PostgresRawMaterialSplitStore {
         .await?
         .ok_or(SplitError::Forbidden)
     }
-    #[cfg(test)]
     pub async fn split(&self, actor: &Principal, input: SplitCreate) -> Result<Value, SplitError> {
-        self.split_with_access(actor, input, &[]).await
-    }
-
-    pub(crate) async fn split_with_access(
-        &self,
-        actor: &Principal,
-        input: SplitCreate,
-        access: &[GuidedAccess],
-    ) -> Result<Value, SplitError> {
         if !matches!(actor.role, PrincipalRole::HomashyoRezkachi | PrincipalRole::TayyorlovIshchisi) {
             return Err(SplitError::Forbidden);
         }
@@ -353,6 +324,7 @@ impl PostgresRawMaterialSplitStore {
             .bind(&input.source_barcode).fetch_optional(&mut *tx).await?;
         let layout = guided_roll(&source)?;
         let guide = if let Some(layout) = &layout {
+            let scope = scope.as_ref().ok_or(SplitError::Forbidden)?;
             let width = source["width_mm"].as_str().ok_or(SplitError::StoreFailed)?;
             let suggestion = layout.cut(width)?
                 .ok_or(SplitError::Conflict("Bu rulonning Rezka ishi tugagan"))?;
@@ -360,18 +332,7 @@ impl PostgresRawMaterialSplitStore {
                 return Err(SplitError::Conflict("Tasdiqlangan kesimni mos apparatda qayta skanerlang"));
             }
             let width_units = quantity(width, false)?;
-            let scoped_access;
-            let access = if let Some(scope) = &scope {
-                scoped_access = {
-                    let mut access = access.to_vec();
-                    scope.limit_access(&suggestion, &mut access);
-                    access
-                };
-                scoped_access.as_slice()
-            } else {
-                access
-            };
-            if !guided_access_allows(access, layout, &suggestion, width_units) {
+            if !scope.allows_cut(&suggestion, width_units) {
                 return Err(SplitError::Forbidden);
             }
             if issue.is_some() || (waste == 0 && quantity(&suggestion.trim_mm, true)? > 0) {
@@ -673,48 +634,46 @@ mod preparation_rezka_tests {
     use super::*;
 
     #[test]
-    fn preparation_rezka_checks_assigned_stage_and_current_width() {
+    fn dedicated_preparation_rezka_checks_assigned_stage_and_current_width() {
+        use guided::RezkaSetup;
+
         let settings = json!({
             "rezka_apparatus_enabled": true,
             "rezka_setup": {
-                "large": {"apparatus_id": "large", "max_width_mm": 2500},
-                "small": {"apparatus_id": "small", "max_width_mm": 1700}
+                "large": {"apparatus_id": "apparatus:default:asset-010", "max_width_mm": 2500},
+                "small": {"apparatus_id": "apparatus:default:asset-011", "max_width_mm": 1600}
             }
         });
         let lanes: Vec<_> = [600, 700, 400, 800].into_iter().enumerate().map(|(i, width)| {
-            guided::RezkaLane { order_id: i.to_string(), code: i.to_string(), width_mm: width.to_string() }
+            json!({"order_id": i.to_string(), "code": i.to_string(), "width_mm": width.to_string()})
         }).collect();
-        let roll = guided::GuidedRoll {
-            setup: serde_json::from_value(settings["rezka_setup"].clone()).unwrap(),
-            lanes,
-            max_trim_mm: "0".into(),
-        };
+        let roll = guided_roll(&json!({"guided_roll": {
+            "setup": settings["rezka_setup"], "lanes": lanes, "max_trim_mm": "0"
+        }})).unwrap().unwrap();
         let mut scope = PreparationRezkaScope {
             master: "master".into(),
             stage: "small".into(),
             setup: configured_rezka(&settings).unwrap(),
         };
-        let catalog = ["large", "small"].map(|id| GuidedAccess {
-            id: id.into(), name: id.into(), assigned: true, min_width_mm: None, max_width_mm: None,
-        });
-        let can_cut = |roll: &guided::GuidedRoll, raw_width: &str| {
-            let cut = roll.cut(raw_width).unwrap().unwrap();
-            let mut access = catalog.to_vec();
-            scope.limit_access(&cut, &mut access);
-            guided_access_allows(&access, roll, &cut, quantity(raw_width, false).unwrap())
-        };
-        assert!(!can_cut(&roll, "2500"));
-        assert!(can_cut(&roll.child(&roll.lanes[..2]), "1300"));
-        let over_small = roll.child(&[
-            guided::RezkaLane { width_mm: "930".into(), ..roll.lanes[0].clone() },
-            roll.lanes[1].clone(),
-        ]);
-        assert!(!can_cut(&over_small, "1630"));
+        let large_cut = roll.cut("2500").unwrap().unwrap();
+        let child = roll.child(&roll.lanes[..2]);
+        let small_cut = child.cut("1300").unwrap().unwrap();
+        assert_eq!(large_cut.apparatus_id, RezkaSetup::LARGE_APPARATUS_ID);
+        assert_eq!(small_cut.apparatus_id, RezkaSetup::SMALL_APPARATUS_ID);
+        assert!(!scope.allows_cut(&large_cut, 2_500_000_000));
+        assert!(scope.allows_cut(&small_cut, 1_300_000_000));
+        let mut factory_cut = child.cut("1300").unwrap().unwrap();
+        factory_cut.apparatus_id = "apparatus:default:asset-011";
+        assert!(!scope.allows_cut(&factory_cut, 1_300_000_000));
 
         scope.stage = "large".into();
-        let cut = roll.cut("2500").unwrap().unwrap();
-        let mut access = catalog.to_vec();
-        scope.limit_access(&cut, &mut access);
-        assert!(guided_access_allows(&access, &roll, &cut, quantity("2500", false).unwrap()));
+        assert!(scope.allows_cut(&large_cut, 2_500_000_000));
+        scope.setup.large.max_width_mm = 2400;
+        assert!(!scope.allows_cut(&large_cut, 2_500_000_000));
+        scope.setup.large.max_width_mm = 2500;
+        scope.setup.small.max_width_mm = 1200;
+        assert!(!scope.allows_cut(&large_cut, 2_500_000_000));
+        scope.stage = "small".into();
+        assert!(!scope.allows_cut(&small_cut, 1_300_000_000));
     }
 }

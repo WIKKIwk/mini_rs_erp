@@ -259,7 +259,7 @@ pub(crate) fn build_guided_roll(
     }
     let mut setup: RezkaSetup = serde_json::from_value(settings["rezka_setup"].clone())
         .map_err(|_| PreparationError::Invalid("Katta va Kichik Rezka apparatlarini sozlang"))?;
-    setup.small.max_width_mm = setup.small.max_width_mm.min(RezkaSetup::SMALL_MAX_WIDTH_MM);
+    setup.use_preparation_apparatus();
     let mut remaining: BTreeMap<_, _> = orders
         .iter()
         .map(|order| (order.order_id.as_str(), (order, order.dimensions.lanes)))

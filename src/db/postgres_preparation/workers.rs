@@ -431,7 +431,7 @@ pub(crate) fn configured_rezka(settings: &serde_json::Value) -> Option<crate::co
         return None;
     }
     let mut setup: RezkaSetup = serde_json::from_value(settings["rezka_setup"].clone()).ok()?;
-    setup.small.max_width_mm = setup.small.max_width_mm.min(RezkaSetup::SMALL_MAX_WIDTH_MM);
+    setup.use_preparation_apparatus();
     setup.valid().then_some(setup)
 }
 

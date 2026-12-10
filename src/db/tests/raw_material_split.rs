@@ -537,7 +537,8 @@ async fn verify_guided_rezka(
         production_map::{ProductionMapError, ProductionMapStorePort, RawMaterialAssignment},
     };
     use crate::db::postgres_production_map::PostgresProductionMapStore;
-    use crate::db::postgres_raw_material_split::{GuidedAccess, guided_roll};
+    use crate::core::raw_material_split::guided::RezkaSetup;
+    use crate::db::postgres_raw_material_split::guided_roll;
     use crate::db::postgres_preparation::workers::WorkerApparatus;
 
     let prep = PostgresPreparationStore::new(pool.clone());
@@ -591,26 +592,23 @@ async fn verify_guided_rezka(
         output.length_m = Some("600".into());
     }
     assert!(store.split(actor, cut.clone()).await.is_err());
-    cut.guided_apparatus_id = Some("large".into());
+    cut.guided_apparatus_id = Some(RezkaSetup::LARGE_APPARATUS_ID.into());
     assert!(store.split(actor, cut.clone()).await.is_err());
-    let access = |large| [
-        GuidedAccess { id: "large".into(), name: "Katta".into(), assigned: large,
-            min_width_mm: None, max_width_mm: Some(2500) },
-        GuidedAccess { id: "small".into(), name: "Kichik".into(), assigned: !large,
-            min_width_mm: None, max_width_mm: Some(1600) },
-    ];
     let mut wrong = cut.clone();
     wrong.outputs[0].width_mm = "1250".into();
     wrong.outputs[1].width_mm = "1250".into();
-    assert!(store.split_with_access(actor, wrong, &access(true)).await.is_err());
     prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.unwrap();
     assert!(prep.cutting_queue(&worker.ref_).await.is_err());
     assert!(store.preparation_source(&worker.ref_, "rollback-parent").await.is_err());
-    assert!(matches!(store.split_with_access(&worker, cut.clone(), &access(true)).await,
+    assert!(matches!(store.split(&worker, cut.clone()).await,
         Err(SplitError::Forbidden)));
     prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Large).await.unwrap();
-    let children = store.split_with_access(&worker, cut.clone(), &access(false)).await.unwrap();
-    assert_eq!(store.split_with_access(&worker, cut, &access(false)).await.unwrap(), children);
+    assert!(store.split(&worker, wrong).await.is_err());
+    let mut wrong_machine = cut.clone();
+    wrong_machine.guided_apparatus_id = Some("large".into());
+    assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
+    let children = store.split(&worker, cut.clone()).await.unwrap();
+    assert_eq!(store.split(&worker, cut).await.unwrap(), children);
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["warehouses"], json!(["Raw W"]));
 
     let first = children["outputs"][0]["barcode"].as_str().unwrap();
@@ -641,7 +639,7 @@ async fn verify_guided_rezka(
     cut.expected_width_mm = "1300".into();
     cut.expected_kg = "52".into();
     cut.waste_kg = "0".into();
-    cut.guided_apparatus_id = Some("small".into());
+    cut.guided_apparatus_id = Some(RezkaSetup::SMALL_APPARATUS_ID.into());
     for (output, (order, width, kg)) in cut.outputs.iter_mut().zip([("zakaz-600", 600, 24), ("zakaz-700", 700, 28)]) {
         output.order_id = Some(order.into());
         output.width_mm = width.to_string();
@@ -649,11 +647,11 @@ async fn verify_guided_rezka(
         output.gross_kg = Some((kg + 1).to_string());
         output.length_m = Some("600".into());
     }
-    assert!(store.split_with_access(actor, cut.clone(), &access(true)).await.is_err());
-    assert!(matches!(store.split_with_access(&worker, cut.clone(), &access(false)).await,
+    assert!(store.split(actor, cut.clone()).await.is_err());
+    assert!(matches!(store.split(&worker, cut.clone()).await,
         Err(SplitError::Forbidden)));
     prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.unwrap();
-    let finals = store.split_with_access(&worker, cut, &access(true)).await.unwrap();
+    let finals = store.split(&worker, cut).await.unwrap();
     let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());

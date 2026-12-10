@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RezkaMachine {
+    #[serde(default)]
     pub apparatus_id: String,
     pub max_width_mm: u32,
 }
@@ -16,7 +17,15 @@ pub(crate) struct RezkaSetup {
 }
 
 impl RezkaSetup {
+    pub(crate) const LARGE_APPARATUS_ID: &'static str = "preparation:rezka:large";
+    pub(crate) const SMALL_APPARATUS_ID: &'static str = "preparation:rezka:small";
     pub(crate) const SMALL_MAX_WIDTH_MM: u32 = 1600;
+
+    pub(crate) fn use_preparation_apparatus(&mut self) {
+        self.large.apparatus_id = Self::LARGE_APPARATUS_ID.into();
+        self.small.apparatus_id = Self::SMALL_APPARATUS_ID.into();
+        self.small.max_width_mm = self.small.max_width_mm.min(Self::SMALL_MAX_WIDTH_MM);
+    }
 
     pub fn valid(&self) -> bool {
         [&self.large, &self.small]

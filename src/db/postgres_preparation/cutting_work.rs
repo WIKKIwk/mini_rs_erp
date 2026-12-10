@@ -319,7 +319,8 @@ async fn post_cutting_rolls(
                 return Err(PreparationError::Invalid("Rulon eni tanlangan buyurtmaga mos emas"));
             }
             assignment["order_id"] = json!(id);
-        } else if let Some(layout) = &plan.guided_roll {
+        } else if let Some(mut layout) = plan.guided_roll.clone() {
+            layout.setup.use_preparation_apparatus();
             assignment["guided_roll"] = json!(layout);
         }
         let barcode = epcs.next_epc();

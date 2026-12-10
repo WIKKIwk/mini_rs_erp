@@ -23,10 +23,16 @@ pub(crate) async fn apparatus_settings(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    let settings = store(&state)?
+    let mut settings = store(&state)?
         .apparatus_settings(&actor.ref_)
         .await
         .map_err(error)?;
+    if let Some(settings) = &mut settings
+        && let Ok(mut setup) = serde_json::from_value::<RezkaSetup>(settings["rezka_setup"].clone())
+    {
+        setup.use_preparation_apparatus();
+        settings["rezka_setup"] = json!(setup);
+    }
     Ok(Json(json!({"settings": settings})))
 }
 
@@ -46,7 +52,7 @@ pub(crate) async fn save_apparatus_settings(
 pub(crate) async fn patch_apparatus_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(settings): Json<PreparationApparatusSettingsPatch>,
+    Json(mut settings): Json<PreparationApparatusSettingsPatch>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
     if settings.worker_required.is_none()
@@ -55,20 +61,15 @@ pub(crate) async fn patch_apparatus_settings(
     {
         return Err(error(PreparationError::Invalid("Sozlama yuborilmadi")));
     }
-    if let Some(setup) = &settings.rezka_setup {
-        let machines = state.rezka_apparatus().await.map_err(|_| error(PreparationError::StoreFailed))?;
+    if let Some(setup) = &mut settings.rezka_setup {
         if setup.small.max_width_mm > RezkaSetup::SMALL_MAX_WIDTH_MM {
             return Err(error(PreparationError::Invalid("Kichik Rezkaning maksimal kirish eni 1600 mm.")));
         }
-        if !setup.valid() || ![&setup.large, &setup.small].iter().all(|selected| {
-            machines.iter().any(|machine| {
-                machine.apparatus_id.as_str() == selected.apparatus_id
-                    && machine.lifecycle.state == crate::core::apparatus_standard::LifecycleState::Active
-                    && machine.execution_profile.max_web_width_mm
-                        .is_none_or(|max| selected.max_width_mm <= max)
-            })
-        }) {
-            return Err(error(PreparationError::Invalid("Ikki xil faol Rezka apparati va mos kirish enlarini tanlang")));
+        setup.use_preparation_apparatus();
+        if !setup.valid() {
+            return Err(error(PreparationError::Invalid(
+                "Katta Rezkaning kirish eni Kichik Rezkadan katta bo‘lishi kerak.",
+            )));
         }
     }
     store(&state)?
@@ -83,16 +84,10 @@ pub(crate) async fn rezka_machines(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers).await?;
-    let machines = state.rezka_apparatus().await.map_err(|_| error(PreparationError::StoreFailed))?;
-    let items: Vec<_> = machines.into_iter()
-        .filter(|machine| machine.lifecycle.state == crate::core::apparatus_standard::LifecycleState::Active)
-        .map(|machine| json!({
-            "id": machine.apparatus_id,
-            "name": machine.display.display_name,
-            "max_width_mm": machine.execution_profile.max_web_width_mm,
-        }))
-        .collect();
-    Ok(Json(json!({"items": items})))
+    Ok(Json(json!({"items": [
+        {"id": RezkaSetup::LARGE_APPARATUS_ID, "name": "Katta Rezka", "max_width_mm": null},
+        {"id": RezkaSetup::SMALL_APPARATUS_ID, "name": "Kichik Rezka", "max_width_mm": RezkaSetup::SMALL_MAX_WIDTH_MM}
+    ]})))
 }
 
 #[derive(Deserialize)]
