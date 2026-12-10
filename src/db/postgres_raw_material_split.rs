@@ -1,12 +1,17 @@
 use crate::core::{
-    auth::models::Principal,
+    auth::models::{Principal, PrincipalRole},
     gscale::{epc::GscaleEpcGenerator, ports::EpcSource},
+    inventory_movements::inventory_role_code,
     preparation::PreparationError,
     raw_material_split::*,
 };
 use crate::db::postgres_preparation::paddons::issue_prepared_roll_for_split;
+use crate::db::postgres_preparation::{
+    cutting_work::cutting_team_master,
+    workers::{configured_rezka, lock_worker_membership, locked_apparatus_settings},
+};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 impl From<sqlx::Error> for SplitError {
     fn from(error: sqlx::Error) -> Self {
@@ -50,19 +55,66 @@ const SOURCE_JSON: &str = "jsonb_build_object('stock_id',s.id,'barcode',s.barcod
    AND COALESCE(r.payload_json#>>'{order_assignment,order_id}','')=''), '[]'::jsonb))";
 const SCOPE: &str = "EXISTS(SELECT 1 FROM mini_warehouse_assignments a JOIN mini_warehouses w
  ON lower(w.name)=lower(a.warehouse_name) WHERE a.assignment_kind='warehouse'
- AND a.principal_role='homashyo_rezkachi' AND a.principal_ref=$1
+ AND a.principal_role=$3 AND a.principal_ref=$1
  AND NOT w.is_group AND lower(w.name)=lower(s.warehouse))";
 
 pub(crate) fn guided_roll(source: &Value) -> Result<Option<guided::GuidedRoll>, SplitError> {
     serde_json::from_value(source["guided_roll"].clone()).map_err(|_| SplitError::StoreFailed)
 }
 
+#[derive(Clone)]
 pub(crate) struct GuidedAccess {
     pub id: String,
     pub name: String,
     pub assigned: bool,
     pub min_width_mm: Option<u32>,
     pub max_width_mm: Option<u32>,
+}
+
+pub(crate) struct PreparationRezkaScope {
+    master: String,
+    stage: String,
+    setup: guided::RezkaSetup,
+}
+
+impl PreparationRezkaScope {
+    async fn load(tx: &mut Transaction<'_, Postgres>, worker: &str) -> Result<Self, SplitError> {
+        let (team, stage) = lock_worker_membership(tx, worker).await.map_err(preparation_scope_error)?;
+        let stage = stage.filter(|stage| matches!(stage.as_str(), "large" | "small"))
+            .ok_or(SplitError::Forbidden)?;
+        let master = cutting_team_master(tx, team).await.map_err(preparation_scope_error)?;
+        let settings = locked_apparatus_settings(tx, &master).await.map_err(preparation_scope_error)?;
+        let setup = configured_rezka(&settings).ok_or(SplitError::Forbidden)?;
+        Ok(Self { master, stage, setup })
+    }
+
+    fn check_source(&self, source: &Value) -> Result<(), SplitError> {
+        if source["preparation_owner_ref"].as_str() != Some(self.master.as_str())
+            || source["guided_roll"].is_null()
+        {
+            return Err(SplitError::Forbidden);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn limit_access(&self, cut: &guided::GuidedCut<'_>, access: &mut Vec<GuidedAccess>) {
+        let assigned = if self.stage == "large" { &self.setup.large } else { &self.setup.small };
+        access.retain_mut(|machine| {
+            let Some(configured) = [&self.setup.small, &self.setup.large]
+                .into_iter().find(|configured| configured.apparatus_id == machine.id)
+            else { return false; };
+            machine.assigned = cut.stage == self.stage && machine.id == assigned.apparatus_id;
+            machine.max_width_mm = Some(machine.max_width_mm.unwrap_or(u32::MAX).min(configured.max_width_mm));
+            true
+        });
+    }
+}
+
+fn preparation_scope_error(error: PreparationError) -> SplitError {
+    match error {
+        PreparationError::Forbidden => SplitError::Forbidden,
+        _ => SplitError::StoreFailed,
+    }
 }
 
 pub(crate) fn guided_access_allows(
@@ -119,17 +171,28 @@ impl PostgresRawMaterialSplitStore {
         Self { pool }
     }
     pub async fn snapshot(&self, owner: &str) -> Result<Value, SplitError> {
+        self.read_snapshot(owner, false).await
+    }
+
+    pub(crate) async fn preparation_snapshot(&self, owner: &str) -> Result<Value, SplitError> {
+        self.read_snapshot(owner, true).await
+    }
+
+    async fn read_snapshot(&self, owner: &str, preparation: bool) -> Result<Value, SplitError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
             .await?;
+        let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
+        let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
         let warehouses: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT w.name FROM mini_warehouses w
             JOIN mini_warehouse_assignments a ON lower(a.warehouse_name)=lower(w.name)
-            WHERE a.assignment_kind='warehouse' AND a.principal_role='homashyo_rezkachi'
+            WHERE a.assignment_kind='warehouse' AND a.principal_role=$2
             AND a.principal_ref=$1 AND NOT w.is_group ORDER BY w.name",
         )
-        .bind(owner)
+        .bind(warehouse_owner)
+        .bind(warehouse_role)
         .fetch_all(&mut *tx)
         .await?;
         let history: Vec<Value>=sqlx::query_scalar("SELECT response_json || jsonb_build_object('created_at',created_at)
@@ -146,15 +209,32 @@ impl PostgresRawMaterialSplitStore {
         Ok(json!({"warehouses":warehouses,"history":history,"issues":issues}))
     }
     pub async fn source(&self, owner: &str, barcode: &str) -> Result<Value, SplitError> {
-        sqlx::query_scalar(&format!(
+        self.read_source(owner, barcode, false).await.map(|(source, _)| source)
+    }
+
+    pub(crate) async fn preparation_source(&self, worker: &str, barcode: &str) -> Result<(Value, Option<PreparationRezkaScope>), SplitError> {
+        self.read_source(worker, barcode, true).await
+    }
+
+    async fn read_source(&self, owner: &str, barcode: &str, preparation: bool) -> Result<(Value, Option<PreparationRezkaScope>), SplitError> {
+        let mut tx = self.pool.begin().await?;
+        let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
+        let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
+        let source = sqlx::query_scalar(&format!(
             "SELECT {SOURCE_JSON} FROM mini_raw_material_stock s {PACKED_ROLL}
             WHERE lower(s.barcode)=lower($2) AND {SCOPE} AND {SPLITTABLE}"
         ))
-        .bind(owner)
+        .bind(warehouse_owner)
         .bind(barcode.trim())
-        .fetch_optional(&self.pool)
+        .bind(warehouse_role)
+        .fetch_optional(&mut *tx)
         .await?
-        .ok_or(SplitError::Forbidden)
+        .ok_or(SplitError::Forbidden)?;
+        if let Some(scope) = &scope {
+            scope.check_source(&source)?;
+        }
+        tx.commit().await?;
+        Ok((source, scope))
     }
     pub async fn saved(&self, owner: &str, id: &str) -> Result<Value, SplitError> {
         sqlx::query_scalar(
@@ -177,7 +257,7 @@ impl PostgresRawMaterialSplitStore {
         input: SplitCreate,
         access: &[GuidedAccess],
     ) -> Result<Value, SplitError> {
-        if actor.role != crate::core::auth::models::PrincipalRole::HomashyoRezkachi {
+        if !matches!(actor.role, PrincipalRole::HomashyoRezkachi | PrincipalRole::TayyorlovIshchisi) {
             return Err(SplitError::Forbidden);
         }
         let request = json!(&input);
@@ -199,6 +279,12 @@ impl PostgresRawMaterialSplitStore {
             }
             return Ok(row.try_get("response_json")?);
         }
+        let scope = if actor.role == PrincipalRole::TayyorlovIshchisi {
+            Some(PreparationRezkaScope::load(&mut tx, &actor.ref_).await?)
+        } else {
+            None
+        };
+        let (warehouse_owner, warehouse_role) = warehouse_scope(&actor.ref_, scope.as_ref());
         // Legacy saved commands remain replayable, but every new operation must
         // carry measured gross/core weights and an explicitly entered waste.
         let issue: Option<(SplitIssueCreate, Value)> = if let Some(issue_id) = &input.issue_id {
@@ -229,6 +315,9 @@ impl PostgresRawMaterialSplitStore {
         .await?
         .ok_or(SplitError::Forbidden)?;
         let source: Value = row.try_get("source")?;
+        if let Some(scope) = &scope {
+            scope.check_source(&source)?;
+        }
         let parent = source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?;
         let warehouse = source["warehouse"]
             .as_str()
@@ -236,11 +325,12 @@ impl PostgresRawMaterialSplitStore {
         let authorized: Option<String> = sqlx::query_scalar(
             "SELECT w.name FROM mini_warehouses w
             JOIN mini_warehouse_assignments a ON lower(a.warehouse_name)=lower(w.name)
-            WHERE a.assignment_kind='warehouse' AND a.principal_role='homashyo_rezkachi'
+            WHERE a.assignment_kind='warehouse' AND a.principal_role=$3
             AND a.principal_ref=$1 AND lower(w.name)=lower($2) AND NOT w.is_group FOR SHARE OF w,a",
         )
-        .bind(&actor.ref_)
+        .bind(warehouse_owner)
         .bind(warehouse)
+        .bind(warehouse_role)
         .fetch_optional(&mut *tx)
         .await?;
         if authorized.is_none() {
@@ -270,6 +360,17 @@ impl PostgresRawMaterialSplitStore {
                 return Err(SplitError::Conflict("Tasdiqlangan kesimni mos apparatda qayta skanerlang"));
             }
             let width_units = quantity(width, false)?;
+            let scoped_access;
+            let access = if let Some(scope) = &scope {
+                scoped_access = {
+                    let mut access = access.to_vec();
+                    scope.limit_access(&suggestion, &mut access);
+                    access
+                };
+                scoped_access.as_slice()
+            } else {
+                access
+            };
             if !guided_access_allows(access, layout, &suggestion, width_units) {
                 return Err(SplitError::Forbidden);
             }
@@ -419,7 +520,8 @@ impl PostgresRawMaterialSplitStore {
         let result = json!({"id":id,"warehouse":warehouse,"source":source,"source_kg":decimal_text(source_kg),
             "output_kg":decimal_text(output_kg),"waste_kg":decimal_text(waste),"outputs":outputs,
             "order_id":assignment.as_ref().map(|a| a.get::<String,_>("order_id")),
-            "apparatus":assignment.as_ref().map(|a| a.get::<String,_>("canonical_apparatus_id")),
+            "apparatus":guide.as_ref().map(|cut| cut.apparatus_id.to_owned())
+                .or_else(|| assignment.as_ref().map(|a| a.get::<String,_>("canonical_apparatus_id"))),
             "issue_id":input.issue_id,"issue_note":issue.as_ref().map(|(_, saved)| &saved["note"]),
             "difference_kg":split_issue_decimal(difference),"source_paddon_code":paddon_code});
         sqlx::query("INSERT INTO mini_raw_material_splits
@@ -457,13 +559,13 @@ impl PostgresRawMaterialSplitStore {
                 (event_id,idempotency_key,event_type,warehouse,barcode,item_code,item_name,qty_delta,
                 stock_status_before,stock_status_after,actor_role,actor_ref,actor_display_name,
                 owner_role,owner_ref,owner_display_name,source_type,source_id,source_line_ref,correlation_id,payload_json)
-                VALUES($1,$1,$2,$3,$4,$5,$6,$7::text::numeric,$8,$9,'homashyo_rezkachi',$10,$11,
-                $12,$13,$14,'raw_material_split',$15,$4,$15,$16)")
+                VALUES($1,$1,$2,$3,$4,$5,$6,$7::text::numeric,$8,$9,$10,$11,$12,
+                $13,$14,$15,'raw_material_split',$16,$4,$16,$17)")
                 .bind(format!("raw-split:{id}:{barcode}"))
                 .bind(if consumed {"split_consumed"} else {"split_produced"})
                 .bind(warehouse).bind(barcode).bind(code).bind(entry["item_name"].as_str()).bind(delta)
                 .bind(if consumed {Some("available")} else {None}).bind(if consumed {"consumed"} else {"available"})
-                .bind(&actor.ref_).bind(&actor.display_name)
+                .bind(inventory_role_code(&actor.role)).bind(&actor.ref_).bind(&actor.display_name)
                 .bind(owner["role"].as_str().unwrap_or("")).bind(owner["ref"].as_str().unwrap_or(""))
                 .bind(owner["name"].as_str().unwrap_or("")).bind(&id)
                 .bind(json!({"split_id":id,"parent_stock_id":parent,"waste_kg":decimal_text(waste),
@@ -513,6 +615,7 @@ impl PostgresRawMaterialSplitStore {
         ))
         .bind(&actor.ref_)
         .bind(command.source_barcode.trim())
+        .bind("homashyo_rezkachi")
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(SplitError::Forbidden)?;
@@ -555,5 +658,63 @@ impl PostgresRawMaterialSplitStore {
             .bind(input.note.trim()).bind(request).bind(&result).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(result)
+    }
+}
+
+fn warehouse_scope<'a>(owner: &'a str, scope: Option<&'a PreparationRezkaScope>) -> (&'a str, &'static str) {
+    match scope {
+        Some(scope) => (&scope.master, "tayyorlov_masteri"),
+        None => (owner, "homashyo_rezkachi"),
+    }
+}
+
+#[cfg(test)]
+mod preparation_rezka_tests {
+    use super::*;
+
+    #[test]
+    fn preparation_rezka_checks_assigned_stage_and_current_width() {
+        let settings = json!({
+            "rezka_apparatus_enabled": true,
+            "rezka_setup": {
+                "large": {"apparatus_id": "large", "max_width_mm": 2500},
+                "small": {"apparatus_id": "small", "max_width_mm": 1700}
+            }
+        });
+        let lanes: Vec<_> = [600, 700, 400, 800].into_iter().enumerate().map(|(i, width)| {
+            guided::RezkaLane { order_id: i.to_string(), code: i.to_string(), width_mm: width.to_string() }
+        }).collect();
+        let roll = guided::GuidedRoll {
+            setup: serde_json::from_value(settings["rezka_setup"].clone()).unwrap(),
+            lanes,
+            max_trim_mm: "0".into(),
+        };
+        let mut scope = PreparationRezkaScope {
+            master: "master".into(),
+            stage: "small".into(),
+            setup: configured_rezka(&settings).unwrap(),
+        };
+        let catalog = ["large", "small"].map(|id| GuidedAccess {
+            id: id.into(), name: id.into(), assigned: true, min_width_mm: None, max_width_mm: None,
+        });
+        let can_cut = |roll: &guided::GuidedRoll, raw_width: &str| {
+            let cut = roll.cut(raw_width).unwrap().unwrap();
+            let mut access = catalog.to_vec();
+            scope.limit_access(&cut, &mut access);
+            guided_access_allows(&access, roll, &cut, quantity(raw_width, false).unwrap())
+        };
+        assert!(!can_cut(&roll, "2500"));
+        assert!(can_cut(&roll.child(&roll.lanes[..2]), "1300"));
+        let over_small = roll.child(&[
+            guided::RezkaLane { width_mm: "930".into(), ..roll.lanes[0].clone() },
+            roll.lanes[1].clone(),
+        ]);
+        assert!(!can_cut(&over_small, "1630"));
+
+        scope.stage = "large".into();
+        let cut = roll.cut("2500").unwrap().unwrap();
+        let mut access = catalog.to_vec();
+        scope.limit_access(&cut, &mut access);
+        assert!(guided_access_allows(&access, &roll, &cut, quantity("2500", false).unwrap()));
     }
 }

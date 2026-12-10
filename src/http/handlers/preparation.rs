@@ -22,12 +22,12 @@ mod apparatus_settings;
 mod cutting_work;
 pub(crate) use cutting_work::{
     apply_cutting_action, completed_cutting_work, cutting_daily, cutting_queue, cutting_work_map,
-    cutting_edit_source, cutting_roll_label, edit_cutting_plan, move_cutting_sequence, set_legacy_cutting_warehouse, submit_cutting_job,
+    cutting_edit_source, cutting_roll_label, edit_cutting_plan, move_cutting_sequence, set_legacy_cutting_warehouse, submit_cutting_job, worker_apparatus,
 };
 pub(crate) use apparatus_settings::{
     admin_assign_team_worker, admin_preparation_teams, admin_replace_team_master, apparatus_settings,
     confirm_legacy_rezka_layout, create_worker, legacy_rezka_layout, patch_apparatus_settings,
-    rezka_machines, save_apparatus_settings, update_worker, workers,
+    rezka_machines, save_apparatus_settings, set_worker_apparatus, update_worker, workers,
 };
 mod worker_login;
 pub(crate) use worker_login::{worker_login_profile, change_worker_login};

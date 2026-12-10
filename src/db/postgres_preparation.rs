@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 mod apparatus_settings;
 mod guided_rezka;
 pub(crate) mod cutting_work;
-mod workers;
+pub(crate) mod workers;
 mod worker_credentials;
 pub(crate) use worker_credentials::WorkerLoginChange;
 mod warehouses;

@@ -371,7 +371,8 @@ pub(crate) async fn issue_prepared_roll_for_split(
     // The split creates its own output labels. This entry records the old roll's removal.
     let issue_id = format!("raw-split:{split_id}");
     let request = json!({
-        "raw_material_split_id": split_id, "actor_role": "homashyo_rezkachi",
+        "raw_material_split_id": split_id,
+        "actor_role": crate::core::inventory_movements::inventory_role_code(&actor.role),
         "actor_ref": actor.ref_, "source_barcode": stock.barcode,
     });
     let result = json!({

@@ -3,7 +3,7 @@ use crate::core::{
     preparation::PreparationError,
     workers::{Worker, normalize_level},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 
@@ -16,6 +16,26 @@ pub(crate) struct PreparationMember {
     pub preparation_only: bool,
     #[sqlx(default)]
     pub can_manage_login: bool,
+    #[sqlx(default)]
+    pub apparatus: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WorkerApparatus {
+    Preparation,
+    Large,
+    Small,
+}
+
+impl WorkerApparatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Preparation => "preparation",
+            Self::Large => "large",
+            Self::Small => "small",
+        }
+    }
 }
 
 impl PreparationMember {
@@ -64,7 +84,7 @@ impl PostgresPreparationStore {
         let mut tx = self.pool.begin().await?;
         require_worker_settings(&mut tx, master).await?;
         let rows = sqlx::query_as::<_, PreparationMember>(
-            "SELECT w.id, w.name, COALESCE(c.phone, w.phone, '') AS phone, m.level, w.preparation_only,
+            "SELECT w.id, w.name, COALESCE(c.phone, w.phone, '') AS phone, m.level, w.preparation_only, m.apparatus,
                     w.preparation_only AND (SELECT started_by FROM mini_preparation_team_memberships
                        WHERE worker_id = w.id ORDER BY id LIMIT 1) = $1 AS can_manage_login
              FROM mini_preparation_teams t
@@ -79,6 +99,58 @@ impl PostgresPreparationStore {
         .await?;
         tx.commit().await?;
         Ok(rows)
+    }
+
+    pub(crate) async fn set_worker_apparatus(
+        &self,
+        master: &str,
+        id: &str,
+        apparatus: WorkerApparatus,
+    ) -> Result<(), PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        require_worker_settings(&mut tx, master).await?;
+        let team = lock_master_team(&mut tx, master).await?;
+        lock_active_worker(&mut tx, id).await?;
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT m.apparatus FROM mini_preparation_team_memberships m
+             JOIN mini_workers w ON w.id = m.worker_id AND w.preparation_only
+             WHERE m.team_id=$1 AND m.worker_id=$2 AND m.ended_at IS NULL",
+        )
+        .bind(team)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PreparationError::Forbidden)?;
+        if current.as_deref() == Some(apparatus.as_str()) {
+            return Ok(());
+        }
+        if !matches!(apparatus, WorkerApparatus::Preparation) {
+            let settings = locked_apparatus_settings(&mut tx, master).await?;
+            if configured_rezka(&settings).is_none() {
+                return Err(PreparationError::Invalid("Avval Katta va Kichik Rezka apparatlarini sozlang."));
+            }
+        }
+        if worker_has_active_cutting(&mut tx, id).await? {
+            return Err(PreparationError::Conflict("Avval ishchining boshlangan bichimini tugating."));
+        }
+        sqlx::query(
+            "UPDATE mini_preparation_team_memberships SET apparatus=$3
+             WHERE team_id=$1 AND worker_id=$2 AND ended_at IS NULL",
+        )
+        .bind(team)
+        .bind(id)
+        .bind(apparatus.as_str())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn worker_apparatus(&self, id: &str) -> Result<Option<String>, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let (_, apparatus) = lock_worker_membership(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(apparatus)
     }
 
     pub(crate) async fn create_worker(
@@ -111,7 +183,7 @@ impl PostgresPreparationStore {
         .execute(&mut *tx)
         .await?;
         if inserted.rows_affected() == 1 {
-            add_membership(&mut tx, team, &id, &level, master).await?;
+            add_membership(&mut tx, team, &id, &level, master, None).await?;
         }
         let saved = sqlx::query_as::<_, PreparationMember>(
             "SELECT w.id, w.name, COALESCE(w.phone, '') AS phone, m.level, w.preparation_only
@@ -233,8 +305,8 @@ impl PostgresPreparationStore {
         let mut tx = self.pool.begin().await?;
         let team = team_for_master(&mut tx, master).await?;
         lock_active_worker(&mut tx, id).await?;
-        let current: Option<(i64, String)> = sqlx::query_as(
-            "SELECT team_id, level FROM mini_preparation_team_memberships
+        let current: Option<(i64, String, Option<String>)> = sqlx::query_as(
+            "SELECT team_id, level, apparatus FROM mini_preparation_team_memberships
              WHERE worker_id = $1 AND ended_at IS NULL",
         )
         .bind(id)
@@ -242,7 +314,7 @@ impl PostgresPreparationStore {
         .await?;
         if current
             .as_ref()
-            .is_some_and(|(current_team, current_level)| {
+            .is_some_and(|(current_team, current_level, _)| {
                 *current_team == team && *current_level == level
             })
         {
@@ -253,14 +325,10 @@ impl PostgresPreparationStore {
                 "Ishchining jamoasi o‘zgargan. Ro‘yxatni yangilang",
             ));
         }
+        let retained_apparatus = current.as_ref().filter(|row| row.0 == team)
+            .and_then(|row| row.2.as_deref());
         if current.as_ref().is_some_and(|row| row.0 != team)
-            && sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM mini_preparation_cutting_jobs
-                 WHERE worker_id=$1 AND status IN ('in_progress', 'paused'))",
-            )
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?
+            && worker_has_active_cutting(&mut tx, id).await?
         {
             return Err(PreparationError::Conflict(
                 "Avval ishchining boshlangan bichimini tugating.",
@@ -277,7 +345,7 @@ impl PostgresPreparationStore {
             .execute(&mut *tx)
             .await?;
         }
-        add_membership(&mut tx, team, id, &level, admin).await?;
+        add_membership(&mut tx, team, id, &level, admin, retained_apparatus).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -324,6 +392,47 @@ impl PostgresPreparationStore {
         tx.commit().await?;
         Ok(())
     }
+}
+
+async fn worker_has_active_cutting(tx: &mut Transaction<'_, Postgres>, id: &str) -> Result<bool, PreparationError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM mini_preparation_cutting_jobs
+         WHERE worker_id=$1 AND status IN ('in_progress', 'paused'))",
+    ).bind(id).fetch_one(&mut **tx).await?)
+}
+
+pub(crate) async fn lock_worker_membership(
+    tx: &mut Transaction<'_, Postgres>,
+    id: &str,
+) -> Result<(i64, Option<String>), PreparationError> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT id FROM mini_workers WHERE id=$1 AND active AND preparation_only FOR SHARE",
+    ).bind(id).fetch_optional(&mut **tx).await?.ok_or(PreparationError::Forbidden)?;
+    sqlx::query_as(
+        "SELECT m.team_id, m.apparatus FROM mini_preparation_team_memberships m
+         JOIN mini_preparation_worker_credentials c ON c.worker_id=m.worker_id
+         WHERE m.worker_id=$1 AND m.ended_at IS NULL AND c.credential_hash IS NOT NULL
+         FOR SHARE OF m, c",
+    ).bind(id).fetch_optional(&mut **tx).await?.ok_or(PreparationError::Forbidden)
+}
+
+pub(crate) async fn locked_apparatus_settings(
+    tx: &mut Transaction<'_, Postgres>,
+    master: &str,
+) -> Result<serde_json::Value, PreparationError> {
+    sqlx::query_scalar(
+        "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1 FOR SHARE",
+    ).bind(master).fetch_optional(&mut **tx).await?.ok_or(PreparationError::Forbidden)
+}
+
+pub(crate) fn configured_rezka(settings: &serde_json::Value) -> Option<crate::core::raw_material_split::guided::RezkaSetup> {
+    use crate::core::raw_material_split::guided::RezkaSetup;
+    if settings["rezka_apparatus_enabled"] != true {
+        return None;
+    }
+    let mut setup: RezkaSetup = serde_json::from_value(settings["rezka_setup"].clone()).ok()?;
+    setup.small.max_width_mm = setup.small.max_width_mm.min(RezkaSetup::SMALL_MAX_WIDTH_MM);
+    setup.valid().then_some(setup)
 }
 
 pub(super) async fn require_worker_settings(
@@ -405,15 +514,17 @@ async fn add_membership(
     id: &str,
     level: &str,
     actor: &str,
+    apparatus: Option<&str>,
 ) -> Result<(), PreparationError> {
     sqlx::query(
-        "INSERT INTO mini_preparation_team_memberships (team_id, worker_id, level, started_at, started_by)
-         VALUES ($1, $2, $3, clock_timestamp(), $4)",
+        "INSERT INTO mini_preparation_team_memberships (team_id, worker_id, level, started_at, started_by, apparatus)
+         VALUES ($1, $2, $3, clock_timestamp(), $4, $5)",
     )
     .bind(team)
     .bind(id)
     .bind(level)
     .bind(actor)
+    .bind(apparatus)
     .execute(&mut **tx)
     .await?;
     Ok(())

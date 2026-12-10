@@ -66,6 +66,11 @@ pub(super) fn routes() -> Router<AppState> {
             get(crate::http::handlers::preparation::worker_login_profile)
                 .patch(crate::http::handlers::preparation::change_worker_login),
         )
+        .route(
+            "/v1/mobile/preparation/workers/{worker_id}/apparatus",
+            axum::routing::patch(crate::http::handlers::preparation::set_worker_apparatus),
+        )
+        .route("/v1/mobile/preparation/worker-apparatus", get(crate::http::handlers::preparation::worker_apparatus))
         .route("/v1/mobile/preparation/history", get(crate::http::handlers::preparation::history))
         .route("/v1/mobile/preparation/material-stock", get(crate::http::handlers::preparation::material_stock))
         .route("/v1/mobile/preparation/production/orders", get(crate::http::handlers::preparation::production_orders))

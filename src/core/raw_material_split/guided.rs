@@ -16,6 +16,8 @@ pub(crate) struct RezkaSetup {
 }
 
 impl RezkaSetup {
+    pub(crate) const SMALL_MAX_WIDTH_MM: u32 = 1600;
+
     pub fn valid(&self) -> bool {
         [&self.large, &self.small]
             .iter()

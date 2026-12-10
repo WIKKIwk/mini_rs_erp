@@ -829,27 +829,14 @@ async fn worker_team(
     tx: &mut Transaction<'_, Postgres>,
     worker: &str,
 ) -> Result<i64, PreparationError> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT id FROM mini_workers WHERE id=$1 AND active AND preparation_only FOR SHARE",
-    )
-    .bind(worker)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(PreparationError::Forbidden)?;
-    sqlx::query_scalar(
-        "SELECT m.team_id FROM mini_preparation_team_memberships m
-         JOIN mini_preparation_worker_credentials c ON c.worker_id=m.worker_id
-         WHERE m.worker_id=$1 AND m.ended_at IS NULL
-           AND c.credential_hash IS NOT NULL
-         FOR SHARE OF m, c",
-    )
-    .bind(worker)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(PreparationError::Forbidden)
+    let (team, apparatus) = super::workers::lock_worker_membership(tx, worker).await?;
+    if apparatus.as_deref() != Some("preparation") {
+        return Err(PreparationError::Forbidden);
+    }
+    Ok(team)
 }
 
-async fn cutting_team_master(
+pub(crate) async fn cutting_team_master(
     tx: &mut Transaction<'_, Postgres>,
     team: i64,
 ) -> Result<String, PreparationError> {

@@ -538,6 +538,7 @@ async fn verify_guided_rezka(
     };
     use crate::db::postgres_production_map::PostgresProductionMapStore;
     use crate::db::postgres_raw_material_split::{GuidedAccess, guided_roll};
+    use crate::db::postgres_preparation::workers::WorkerApparatus;
 
     let prep = PostgresPreparationStore::new(pool.clone());
     let order_widths = [("zakaz-600", 600), ("zakaz-700", 700), ("zakaz-400", 400), ("zakaz-800", 800)];
@@ -548,7 +549,7 @@ async fn verify_guided_rezka(
     let plan = json!({"material_id":"CUT-FILM","material_name":"Cut film","warehouse":"Raw W",
         "parent_metres":600,"width_mm":2500,"micron":20,"extra_width_mm":0,"preparation_formula":{},
         "orders":orders,"variants":[]});
-    let setup = json!({"rezka_apparatus_enabled":true,"rezka_setup":{
+    let setup = json!({"worker_required":true,"rezka_apparatus_enabled":true,"rezka_setup":{
         "large":{"apparatus_id":"large","max_width_mm":2500},
         "small":{"apparatus_id":"small","max_width_mm":1600}
     }});
@@ -602,8 +603,15 @@ async fn verify_guided_rezka(
     wrong.outputs[0].width_mm = "1250".into();
     wrong.outputs[1].width_mm = "1250".into();
     assert!(store.split_with_access(actor, wrong, &access(true)).await.is_err());
-    let children = store.split_with_access(actor, cut.clone(), &access(true)).await.unwrap();
-    assert_eq!(store.split_with_access(actor, cut, &access(true)).await.unwrap(), children);
+    prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.unwrap();
+    assert!(prep.cutting_queue(&worker.ref_).await.is_err());
+    assert!(store.preparation_source(&worker.ref_, "rollback-parent").await.is_err());
+    assert!(matches!(store.split_with_access(&worker, cut.clone(), &access(true)).await,
+        Err(SplitError::Forbidden)));
+    prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Large).await.unwrap();
+    let children = store.split_with_access(&worker, cut.clone(), &access(false)).await.unwrap();
+    assert_eq!(store.split_with_access(&worker, cut, &access(false)).await.unwrap(), children);
+    assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["warehouses"], json!(["Raw W"]));
 
     let first = children["outputs"][0]["barcode"].as_str().unwrap();
     let production = PostgresProductionMapStore::new(pool.clone());
@@ -642,7 +650,10 @@ async fn verify_guided_rezka(
         output.length_m = Some("600".into());
     }
     assert!(store.split_with_access(actor, cut.clone(), &access(true)).await.is_err());
-    let finals = store.split_with_access(actor, cut, &access(false)).await.unwrap();
+    assert!(matches!(store.split_with_access(&worker, cut.clone(), &access(false)).await,
+        Err(SplitError::Forbidden)));
+    prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.unwrap();
+    let finals = store.split_with_access(&worker, cut, &access(true)).await.unwrap();
     let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());
@@ -837,8 +848,8 @@ async fn verify_cutting_order_journal(
         INSERT INTO mini_workers(id,name,level,preparation_only) VALUES ('cut-worker','Cut worker','Master',true);
         INSERT INTO mini_preparation_worker_credentials(worker_id,phone,credential_hash)
             VALUES ('cut-worker','901234594','test');
-        INSERT INTO mini_preparation_team_memberships(team_id,worker_id,level,started_by)
-            SELECT id,'cut-worker','Master','cut-master' FROM mini_preparation_teams WHERE master_ref='cut-master';
+        INSERT INTO mini_preparation_team_memberships(team_id,worker_id,level,started_by,apparatus)
+            SELECT id,'cut-worker','Master','cut-master','preparation' FROM mini_preparation_teams WHERE master_ref='cut-master';
         INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
             VALUES ('warehouse','Raw W','Raw W','tayyorlov_masteri','cut-master');
         INSERT INTO mini_item_groups(name,parent_item_group) VALUES ('Rulon','All Item Groups') ON CONFLICT DO NOTHING;

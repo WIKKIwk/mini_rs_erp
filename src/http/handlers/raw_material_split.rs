@@ -25,12 +25,16 @@ async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, A
             Json(json!({"error":"unauthorized"})),
         )
     })?;
-    if actor.role != PrincipalRole::HomashyoRezkachi
-        || !state
+    let allowed = match actor.role {
+        PrincipalRole::HomashyoRezkachi => state
             .admin
             .principal_has_capability(&actor, Capability::RawMaterialSplitAccess)
-            .await
-    {
+            .await,
+        PrincipalRole::TayyorlovIshchisi => state.admin.principal_is_active(&actor).await
+            .map_err(|_| error(SplitError::StoreFailed))?,
+        _ => false,
+    };
+    if !allowed {
         return Err((StatusCode::FORBIDDEN, Json(json!({"error":"forbidden"}))));
     }
     Ok(actor)
@@ -57,11 +61,13 @@ pub async fn snapshot(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    store(&state)?
-        .snapshot(&actor.ref_)
-        .await
-        .map(Json)
-        .map_err(error)
+    let store = store(&state)?;
+    let snapshot = if actor.role == PrincipalRole::TayyorlovIshchisi {
+        store.preparation_snapshot(&actor.ref_).await
+    } else {
+        store.snapshot(&actor.ref_).await
+    };
+    snapshot.map(Json).map_err(error)
 }
 #[derive(Deserialize)]
 pub struct SourceQuery {
@@ -73,15 +79,20 @@ pub async fn source(
     Query(q): Query<SourceQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    let mut source = store(&state)?
-        .source(&actor.ref_, &q.barcode)
-        .await
-        .map_err(error)?;
+    let store = store(&state)?;
+    let (mut source, scope) = if actor.role == PrincipalRole::TayyorlovIshchisi {
+        store.preparation_source(&actor.ref_, &q.barcode).await.map_err(error)?
+    } else {
+        (store.source(&actor.ref_, &q.barcode).await.map_err(error)?, None)
+    };
     if let Some(layout) = guided_roll(&source).map_err(error)? {
         let width = source["width_mm"].as_str().ok_or_else(|| error(SplitError::StoreFailed))?;
         source["guidance"] = match layout.cut(width) {
             Ok(Some(cut)) => {
-                let access = guided_access(&state, &actor).await?;
+                let mut access = guided_access(&state, &actor).await?;
+                if let Some(scope) = &scope {
+                    scope.limit_access(&cut, &mut access);
+                }
                 let width = quantity(width, false).map_err(error)?;
                 let allowed = guided_access_allows(&access, &layout, &cut, width);
                 let name = access.iter().find(|machine| machine.id == cut.apparatus_id)
@@ -98,7 +109,11 @@ pub async fn source(
 }
 
 async fn guided_access(state: &AppState, actor: &Principal) -> Result<Vec<GuidedAccess>, ApiError> {
-    let assigned = state.admin.principal_assigned_apparatus(actor).await;
+    let assigned = if actor.role == PrincipalRole::HomashyoRezkachi {
+        state.admin.principal_assigned_apparatus(actor).await
+    } else {
+        Vec::new()
+    };
     let machines = state.rezka_apparatus().await.map_err(|_| error(SplitError::StoreFailed))?;
     Ok(machines.into_iter().filter_map(|machine| {
         use crate::core::apparatus_standard::LifecycleState;

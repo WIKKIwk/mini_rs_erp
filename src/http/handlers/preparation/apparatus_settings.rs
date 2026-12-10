@@ -1,4 +1,6 @@
 use super::{ApiError, authorize, authorize_admin, error, store};
+use crate::db::postgres_preparation::workers::{WorkerApparatus, configured_rezka};
+use crate::core::raw_material_split::guided::RezkaSetup;
 use crate::{
     app::AppState,
     core::{
@@ -55,6 +57,9 @@ pub(crate) async fn patch_apparatus_settings(
     }
     if let Some(setup) = &settings.rezka_setup {
         let machines = state.rezka_apparatus().await.map_err(|_| error(PreparationError::StoreFailed))?;
+        if setup.small.max_width_mm > RezkaSetup::SMALL_MAX_WIDTH_MM {
+            return Err(error(PreparationError::Invalid("Kichik Rezkaning maksimal kirish eni 1600 mm.")));
+        }
         if !setup.valid() || ![&setup.large, &setup.small].iter().all(|selected| {
             machines.iter().any(|machine| {
                 machine.apparatus_id.as_str() == selected.apparatus_id
@@ -128,10 +133,13 @@ pub(crate) async fn workers(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    let members = store(&state)?
+    let store = store(&state)?;
+    let members = store
         .team_workers(&actor.ref_)
         .await
         .map_err(error)?;
+    let settings = store.apparatus_settings(&actor.ref_).await.map_err(error)?;
+    let rezka_configured = settings.as_ref().and_then(configured_rezka).is_some();
     let workers: Vec<_> = members.iter().map(|member| member.worker()).collect();
     let renameable_worker_ids: Vec<_> = members
         .iter()
@@ -145,7 +153,28 @@ pub(crate) async fn workers(
         "renameable_worker_ids": renameable_worker_ids,
         "login_worker_ids": members.iter().filter(|member| member.can_manage_login)
             .map(|member| &member.id).collect::<Vec<_>>(),
+        "apparatus_by_worker": members.iter().filter(|member| member.preparation_only)
+            .map(|member| (&member.id, &member.apparatus)).collect::<std::collections::BTreeMap<_, _>>(),
+        "rezka_configured": rezka_configured,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkerApparatusUpdate {
+    apparatus: WorkerApparatus,
+}
+
+pub(crate) async fn set_worker_apparatus(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(worker_id): Path<String>,
+    Json(input): Json<WorkerApparatusUpdate>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?.set_worker_apparatus(&actor.ref_, &worker_id, input.apparatus)
+        .await.map_err(error)?;
+    Ok(Json(json!({"apparatus": input.apparatus.as_str()})))
 }
 
 #[derive(Deserialize)]

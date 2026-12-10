@@ -153,6 +153,15 @@ pub(crate) async fn cutting_queue(
     store(&state)?.cutting_queue(&worker.ref_).await.map(Json).map_err(error)
 }
 
+pub(crate) async fn worker_apparatus(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let worker = cutting_worker(&state, &headers).await?;
+    let apparatus = store(&state)?.worker_apparatus(&worker.ref_).await.map_err(error)?;
+    Ok(Json(json!({"apparatus": apparatus})))
+}
+
 #[derive(Deserialize)]
 pub(crate) struct CuttingDay {
     date: Option<String>,
