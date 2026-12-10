@@ -54,7 +54,9 @@ pub(super) async fn enforce_scope(
 fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
     if method == Method::GET {
         return matches!(path,
-            "/v1/mobile/preparation/cutting/queue" | "/v1/mobile/preparation/cutting/daily");
+            "/v1/mobile/preparation/worker-apparatus"
+                | "/v1/mobile/preparation/cutting/queue"
+                | "/v1/mobile/preparation/cutting/daily");
     }
     method == Method::POST && path
         .strip_prefix("/v1/mobile/preparation/cutting/queue/")
@@ -159,6 +161,17 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_worker_can_read_their_apparatus() {
+        let path = "/v1/mobile/preparation/worker-apparatus";
+        assert!(allows_preparation_cutting(&Method::GET, path));
+        assert!(!allows_preparation_cutting(&Method::PATCH, path));
+        assert!(!allows_preparation_cutting(
+            &Method::GET,
+            "/v1/mobile/preparation/workers",
+        ));
+    }
 
     #[test]
     fn brigader_reuses_requested_admin_operations_and_closes_system_administration() {
