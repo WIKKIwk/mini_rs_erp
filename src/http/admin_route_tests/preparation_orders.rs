@@ -302,7 +302,10 @@ async fn material_recipe_is_saved_without_a_product_order() {
 #[tokio::test]
 async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls() {
     let _serial = DATABASE_GATE.lock().await;
-    let fixture = Fixture::create().await;
+    let mut fixture = Fixture::create().await;
+    fixture.state.inventory_movements = crate::core::inventory_movements::InventoryMovementService::new(
+        Arc::new(crate::db::postgres_inventory_movements::PostgresInventoryMovementStore::new(fixture.pool.clone())),
+    );
     sqlx::raw_sql(
         "INSERT INTO mini_item_groups(name,parent_item_group,is_group) VALUES ('Rulon','All Item Groups',true) ON CONFLICT DO NOTHING;
          INSERT INTO mini_items(code,name,uom,item_group) VALUES ('list-film','List film','Kg','Rulon');
