@@ -534,8 +534,10 @@ async fn verify_guided_rezka(
 ) {
     use crate::core::{
         apparatus_standard::ApparatusId,
+        inventory_movements::{InventoryAssetQuery, InventoryMovementStorePort, InventoryStockUse},
         production_map::{ProductionMapError, ProductionMapStorePort, RawMaterialAssignment},
     };
+    use crate::db::postgres_inventory_movements::PostgresInventoryMovementStore;
     use crate::db::postgres_production_map::PostgresProductionMapStore;
     use crate::core::raw_material_split::guided::RezkaSetup;
     use crate::db::postgres_raw_material_split::guided_roll;
@@ -628,6 +630,26 @@ async fn verify_guided_rezka(
     assert!(parent_has_layout);
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["warehouses"], json!(["Raw W"]));
 
+    let inventory = PostgresInventoryMovementStore::new(pool.clone());
+    let master = InventoryActor::new(
+        Principal { role: PrincipalRole::TayyorlovMasteri, ref_: "cut-master".into(), ..actor.clone() },
+        false,
+        ["Raw W".into()],
+    );
+    let prepared_rolls = InventoryAssetQuery {
+        warehouse_id: "split-w".into(),
+        stock_use: Some(InventoryStockUse::PreparedRoll),
+        limit: 10,
+        ..Default::default()
+    };
+    for output in children["outputs"].as_array().unwrap() {
+        let query = InventoryAssetQuery {
+            identifier: output["barcode"].as_str().unwrap().into(),
+            ..prepared_rolls.clone()
+        };
+        assert!(inventory.assets(&master, &query).await.unwrap().is_empty());
+    }
+
     let first = children["outputs"][0]["barcode"].as_str().unwrap();
     let production = PostgresProductionMapStore::new(pool.clone());
     let assignment = RawMaterialAssignment {
@@ -674,6 +696,14 @@ async fn verify_guided_rezka(
     assert!(matches!(store.saved(&worker, small_id).await, Err(SplitError::Forbidden)));
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["history"][0]["id"], large_id);
     assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["history"][0]["id"], small_id);
+    for output in finals["outputs"].as_array().unwrap() {
+        let qr = output["barcode"].as_str().unwrap();
+        let query = InventoryAssetQuery { identifier: qr.into(), ..prepared_rolls.clone() };
+        let rolls = inventory.assets(&master, &query).await.unwrap();
+        assert_eq!(rolls.len(), 1);
+        assert_eq!(rolls[0].identifier, qr);
+        assert_eq!(rolls[0].preparation_qr, Some(false));
+    }
     let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());

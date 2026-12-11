@@ -24,10 +24,16 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
         CASE
             WHEN lower(btrim(item.item_group)) IN (SELECT lower(btrim(name)) FROM seriyo_groups)
                 THEN 'preparation_input'
-            WHEN receipt.name IS NOT NULL OR (stock.payload_json->>'source' = 'gscale_simple' AND EXISTS (
-                SELECT 1 FROM mini_preparation_receipts receipt
-                WHERE receipt.stock_id = stock.id
-            )) THEN 'prepared_roll'
+            WHEN receipt.name IS NOT NULL
+                OR (stock.payload_json->>'source' = 'gscale_simple' AND EXISTS (
+                    SELECT 1 FROM mini_preparation_receipts receipt
+                    WHERE receipt.stock_id = stock.id
+                ))
+                -- A completed split output has its own QR and no receipt for that QR.
+                OR (stock.payload_json->>'requires_rezka' IS DISTINCT FROM 'true' AND EXISTS (
+                    SELECT 1 FROM mini_raw_material_split_outputs split_output
+                    WHERE split_output.stock_id = stock.id
+                )) THEN 'prepared_roll'
             ELSE 'other'
         END AS stock_use,
         (receipt.name IS NOT NULL) AS preparation_qr,
