@@ -32,6 +32,7 @@ async fn read_list(
                     &scope.apparatus_id,
                     scope.all_apparatus,
                     scope.selected_material.as_deref(),
+                    scope.with_cutting(),
                 )
                 .await
                 .map_err(error)?;
@@ -187,7 +188,7 @@ async fn read_list(
                         return None;
                     }
                     let mut row = row(&candidate.map, index + 1);
-                    if scope.selected_material.is_some() {
+                    if scope.with_cutting() {
                         row.cutting = Some(CuttingDimensions {
                             width_mm: candidate.map.width_mm.filter(|v| *v > 0.0),
                             length_m: candidate.map.base_length.filter(|v| *v > 0.0),
@@ -262,15 +263,20 @@ async fn read_list(
             "apparatus":scope.apparatus,"search":query.search,"limit":query.limit,
             "rows":&rows[start..end],"total":rows.len(),
             "next_cursor":next_cursor});
-        if scope.all_apparatus {
-            payload["all_apparatus"] = true.into();
-            payload["materials"] = scope.materials;
-        }
         if let Some(requested) = &query.material_id {
             payload["material_id"] = json!(requested);
             payload["selected_material_id"] = json!(scope.selected_material);
+        }
+        if scope.mixed_cutting {
+            payload["mixed_cutting"] = true.into();
+        }
+        if scope.with_cutting() {
             payload["micron"] = json!(query.micron);
             payload["micron_counts"] = json!(value.micron_counts);
+        }
+        if scope.all_apparatus {
+            payload["all_apparatus"] = true.into();
+            payload["materials"] = scope.materials;
         }
         return Ok(payload);
     }
@@ -288,7 +294,7 @@ async fn read_metadata_stamp(state: &AppState, scope: &ReadScope) -> Result<Stri
         .order_list_metadata_stamp(
             &scope.apparatus_id,
             scope.all_apparatus,
-            scope.selected_material.is_some(),
+            scope.with_cutting(),
         )
         .await
         .map_err(error)

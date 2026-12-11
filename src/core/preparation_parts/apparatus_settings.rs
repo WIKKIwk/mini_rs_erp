@@ -46,6 +46,8 @@ pub(crate) struct PreparationApparatusSettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_required: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpp_apparatus_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rezka_apparatus_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rezka_setup: Option<crate::core::raw_material_split::guided::RezkaSetup>,

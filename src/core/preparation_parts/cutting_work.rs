@@ -12,6 +12,8 @@ const EPS: f64 = 1e-7;
 pub(crate) struct CuttingPlanRequest {
     pub request_id: String,
     pub material_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed_materials: bool,
     pub micron: u32,
     pub width_mm: f64,
     pub parent_metres: f64,
@@ -48,6 +50,8 @@ pub(crate) struct CuttingVariantInput {
 pub(crate) struct CuttingPlan {
     pub material_id: String,
     pub material_name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed_materials: bool,
     pub micron: u32,
     pub width_mm: f64,
     pub parent_metres: f64,
@@ -213,6 +217,7 @@ impl CuttingPlanRequest {
         Ok(CuttingPlan {
             material_id: self.material_id.clone(),
             material_name,
+            mixed_materials: self.mixed_materials,
             micron: self.micron,
             width_mm: self.width_mm,
             parent_metres: self.parent_metres,

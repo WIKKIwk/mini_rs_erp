@@ -205,9 +205,14 @@ async fn resolve_cutting_plan(
     request: &CuttingPlanRequest,
     previous_layout: Option<&crate::core::raw_material_split::guided::GuidedRoll>,
 ) -> Result<CuttingPlan, PreparationError> {
-    let catalog =
-        PostgresPreparationStore::order_list_catalog_tx(tx, master, "", true, Some(&request.material_id))
-            .await?;
+    let settings = super::workers::locked_apparatus_settings(tx, master).await?;
+    if request.mixed_materials && settings["cpp_apparatus_enabled"] != true {
+        return Err(PreparationError::Invalid("Barchasi tabida bichish uchun CPP apparatni yoqing"));
+    }
+    let material = (!request.mixed_materials).then_some(request.material_id.as_str());
+    let catalog = PostgresPreparationStore::order_list_catalog_tx(
+        tx, master, "", true, material, true,
+    ).await?;
     let material_name: String = sqlx::query_scalar(
         "SELECT material_name FROM mini_preparation_material_responsibilities
          WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1 AND material_id=$2 FOR SHARE",
@@ -235,12 +240,6 @@ async fn resolve_cutting_plan(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    let settings: Value = sqlx::query_scalar(
-        "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1",
-    )
-    .bind(master)
-    .fetch_one(&mut **tx)
-    .await?;
     let mut plan = request.resolve(material_name, &candidates, &settings, previous_layout)?;
     if let Some(warehouse) = request.warehouse.as_deref() {
         plan.warehouse = Some(cutting_warehouse(tx, master, Some(warehouse)).await?);
@@ -547,6 +546,9 @@ impl PostgresPreparationStore {
         require_pending_edit(&job)?;
         if job.revision != edit.revision {
             return Err(PreparationError::Conflict("Bichim yangilangan. Tahrirlashni qayta oching."));
+        }
+        if job.plan.mixed_materials != edit.plan.mixed_materials {
+            return Err(changed());
         }
         let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan, job.plan.guided_roll.as_ref()).await?;
         if job.plan.guided_roll.is_some() && plan.guided_roll.is_none() {

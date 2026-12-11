@@ -56,6 +56,7 @@ pub(crate) async fn patch_apparatus_settings(
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
     if settings.worker_required.is_none()
+        && settings.cpp_apparatus_enabled.is_none()
         && settings.rezka_apparatus_enabled.is_none()
         && settings.rezka_setup.is_none()
     {

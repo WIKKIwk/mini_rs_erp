@@ -31,6 +31,8 @@ pub struct OrderListQuery {
     // Omit the parameter for the combined list. An empty parameter selects
     // the first material assigned to the current master.
     material_id: Option<String>,
+    #[serde(default)]
+    cpp_cutting: bool,
     micron: Option<u32>,
     #[serde(default)]
     search: String,
@@ -74,13 +76,14 @@ impl OrderListQuery {
                 .length
                 .is_some_and(|length| !(1..=MAX_LIVE_PREFIX).contains(&length))
             || (self.all_apparatus && !self.apparatus.is_empty())
+            || (self.cpp_cutting && (!self.all_apparatus || self.material_id.is_some()))
             || self
                 .material_id
                 .as_ref()
                 .is_some_and(|id| !self.all_apparatus || id.len() > 256)
             || self
                 .micron
-                .is_some_and(|micron| micron == 0 || self.material_id.is_none())
+                .is_some_and(|micron| micron == 0 || (self.material_id.is_none() && !self.cpp_cutting))
             || (!self.apparatus.is_empty()
                 && !crate::core::apparatus_standard::ApparatusId::is_valid(&self.apparatus))
         {
@@ -157,6 +160,13 @@ struct ReadScope {
     all_apparatus: bool,
     materials: Value,
     selected_material: Option<String>,
+    mixed_cutting: bool,
+}
+
+impl ReadScope {
+    fn with_cutting(&self) -> bool {
+        self.selected_material.is_some() || self.mixed_cutting
+    }
 }
 
 fn selected_material<'a>(materials: &'a Value, requested: &str) -> &'a str {
@@ -203,6 +213,15 @@ async fn read_scope(
         .material_id
         .as_ref()
         .map(|requested| selected_material(&materials, requested).to_owned());
+    let mixed_cutting = query.cpp_cutting
+        && store(state)?
+            .apparatus_settings(&principal.ref_)
+            .await
+            .map_err(error)?
+            .is_some_and(|settings| settings["cpp_apparatus_enabled"] == true);
+    if query.micron.is_some() && selected_material.is_none() && !mixed_cutting {
+        return Err(api_error(StatusCode::BAD_REQUEST, "preparation_orders_invalid"));
+    }
     let assignments = responsibilities(&assignments);
     let mut configurations = if query.all_apparatus {
         Vec::new()
@@ -268,6 +287,8 @@ async fn read_scope(
             &query.search,
             query.limit,
             &materials,
+            mixed_cutting,
+            query.micron,
         ))
     } else {
         digest((
@@ -290,6 +311,7 @@ async fn read_scope(
         all_apparatus: query.all_apparatus,
         materials,
         selected_material,
+        mixed_cutting,
     })
 }
 

@@ -831,6 +831,87 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn preparation_cpp_apparatus_combines_orders_only_in_the_all_tab() {
+    let _serial = DATABASE_GATE.lock().await;
+    let fixture = Fixture::create().await;
+    let film = fixture.seed_order("8981", "list-film", false).await;
+    let foil = fixture.seed_order("8982", "list-foil", false).await;
+    let preparation = fixture.state.preparation.as_ref().unwrap();
+    preparation.assign_responsibility(MaterialResponsibilityAssign {
+        principal_ref: MASTER.into(),
+        material_id: "list-foil".into(),
+    }).await.unwrap();
+    for (id, material) in [(&film, "list-film"), (&foil, "list-foil")] {
+        sqlx::query("UPDATE mini_order_products SET layers_json=$2 WHERE order_id=$1")
+            .bind(id)
+            .bind(json!([{"material_id":material,"micron":"30"}]))
+            .execute(&fixture.pool).await.unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO mini_item_groups(name,parent_item_group,is_group)
+            VALUES ('Rulon','All Item Groups',true) ON CONFLICT DO NOTHING;
+         INSERT INTO mini_items(code,name,uom,item_group) VALUES ('list-foil','List foil','Kg','Rulon');
+         INSERT INTO mini_warehouses(id,name) VALUES ('cpp-ready','CPP ombori');
+         INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
+            VALUES ('warehouse','CPP ombori','CPP ombori','tayyorlov_masteri','preparation-list-master');
+         INSERT INTO mini_preparation_teams(master_ref) VALUES ('preparation-list-master');
+         INSERT INTO mini_preparation_apparatus_settings(owner_ref,settings_json)
+            VALUES ('preparation-list-master','{\"worker_required\":true,\"mouth_width_min_m\":2.1,\"mouth_width_max_m\":2.5}');
+         INSERT INTO mini_preparation_formula_variants(id,owner_ref,product_code,material_id,name)
+            VALUES ('cpp-foil-formula','preparation-list-master','cut-product','list-foil','Foil recipe');
+         INSERT INTO mini_preparation_formulas(variant_id,owner_ref,product_code,material_id,name,lines,share_percent)
+            VALUES ('cpp-foil-formula','preparation-list-master','cut-product','list-foil','A',
+                    '[{\"item_code\":\"FOIL\",\"name\":\"Foil\",\"percent\":\"100\"}]',100);",
+    ).execute(&fixture.pool).await.unwrap();
+    let call = |method: &str, path: &str, body: Value| {
+        let app = build_router(fixture.state.clone());
+        let request = request_with_body(method, path, &fixture.master, &body.to_string());
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            (response.status(), json_body(response).await)
+        }
+    };
+    let all = format!("{LIST}?all_apparatus=true&cpp_cutting=true");
+    let material_tab = format!("{LIST}?all_apparatus=true&material_id=list-foil");
+    let settings = "/v1/mobile/preparation/apparatus-settings";
+    let submit = "/v1/mobile/preparation/cutting/submit";
+    let plan = json!({
+        "request_id":"cpp-mixed-test", "material_id":"list-foil", "mixed_materials":true,
+        "micron":30, "width_mm":2100.0, "parent_metres":10000.0, "warehouse":"CPP ombori",
+        "formula_variant_id":"cpp-foil-formula",
+        "orders":[
+            {"order_id":film,"lanes":2,"width_mm":700.0,"metres":20000.0},
+            {"order_id":foil,"lanes":1,"width_mm":700.0,"metres":10000.0}
+        ]
+    });
+    let (status, disabled) = call("GET", &all, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    assert!(disabled.get("mixed_cutting").is_none());
+    assert_eq!(call("POST", submit, plan.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("PATCH", settings, json!({"cpp_apparatus_enabled":true})).await.0, StatusCode::OK);
+
+    let (status, combined) = call("GET", &all, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{combined}");
+    assert_eq!(combined["mixed_cutting"], true);
+    assert_eq!(combined["micron_counts"], json!({"30":2}));
+    let (_, scoped) = call("GET", &material_tab, Value::Null).await;
+    assert!(scoped.get("mixed_cutting").is_none());
+    assert_eq!(scoped["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["rows"][0]["id"], foil);
+    let mut scoped_plan = plan.clone();
+    scoped_plan.as_object_mut().unwrap().remove("mixed_materials");
+    assert_eq!(call("POST", submit, scoped_plan).await.0, StatusCode::CONFLICT);
+
+    let (status, saved) = call("POST", submit, plan).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let saved = &saved["job"]["plan"];
+    assert_eq!(saved["mixed_materials"], true);
+    assert_eq!(saved["orders"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["preparation_formula"]["variant_id"], "cpp-foil-formula");
+    fixture.close().await;
+}
+
 fn assert_compact(page: &Value) {
     for excluded in [
         "maps",

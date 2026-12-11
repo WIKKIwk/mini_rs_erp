@@ -72,7 +72,10 @@ async fn preparation_order_catalog_filters_each_assigned_material() {
             (Some("mcp"), &["zakaz-shared", "zakaz-mcp"][..]),
             (Some("pet"), &[][..]),
         ] {
-            let catalog = store.order_list_catalog("master", "", true, material).await.unwrap();
+            let catalog = store
+                .order_list_catalog("master", "", true, material, material.is_some())
+                .await
+                .unwrap();
             let allowed = catalog
                 .candidates
                 .iter()

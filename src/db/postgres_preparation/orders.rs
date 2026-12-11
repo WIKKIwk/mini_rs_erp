@@ -72,12 +72,15 @@ impl PostgresPreparationStore {
         apparatus: &str,
         all_apparatus: bool,
         material_id: Option<&str>,
+        with_microns: bool,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
-        let catalog = Self::order_list_catalog_tx(&mut tx, owner, apparatus, all_apparatus, material_id).await?;
+        let catalog = Self::order_list_catalog_tx(
+            &mut tx, owner, apparatus, all_apparatus, material_id, with_microns,
+        ).await?;
         tx.commit().await?;
         Ok(catalog)
     }
@@ -88,6 +91,7 @@ impl PostgresPreparationStore {
         apparatus: &str,
         all_apparatus: bool,
         material_id: Option<&str>,
+        with_microns: bool,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id',material_id,'material_name',material_name)
@@ -202,12 +206,18 @@ impl PostgresPreparationStore {
         {
             candidate.map = map;
         }
-        if let Some(material_id) = material_id
-            && let Some(material) = responsibilities
+        if with_microns {
+            let materials = responsibilities
                 .iter()
-                .find(|row| row["material_id"].as_str() == Some(material_id))
-        {
-            let material_name = material["material_name"].as_str().unwrap_or_default();
+                .filter_map(|row| {
+                    let id = row["material_id"].as_str()?;
+                    if material_id.is_some_and(|selected| selected != id) {
+                        return None;
+                    }
+                    let name = row["material_name"].as_str().unwrap_or_default();
+                    Some((id, crate::core::calculate_materials::normalize_key(name)))
+                })
+                .collect::<Vec<_>>();
             let ids = candidates
                 .iter()
                 .filter(|candidate| candidate.allowed)
@@ -223,7 +233,7 @@ impl PostgresPreparationStore {
             .collect::<BTreeMap<_, _>>();
             for candidate in &mut candidates {
                 if let Some(layers) = specs.remove(&candidate.map.id) {
-                    candidate.microns = planned_order_microns(layers.0, material_id, material_name);
+                    candidate.microns = planned_order_microns(layers.0, &materials);
                 }
             }
         }
@@ -369,10 +379,8 @@ type VecLayerSpecs = sqlx::types::Json<Vec<Vec<Value>>>;
 
 fn planned_order_microns(
     specs: Vec<Vec<Value>>,
-    material_id: &str,
-    material_name: &str,
+    materials: &[(&str, String)],
 ) -> BTreeSet<u32> {
-    let name_key = crate::core::calculate_materials::normalize_key(material_name);
     specs
         .into_iter()
         .flatten()
@@ -384,11 +392,10 @@ fn planned_order_microns(
             let layer: LayerInput = serde_json::from_value(raw).ok()?;
             let id = layer.planned_material_id();
             let matches = if id.is_empty() {
-                !name_key.is_empty()
-                    && crate::core::calculate_materials::normalize_key(&layer.planned_material())
-                        == name_key
+                let name = crate::core::calculate_materials::normalize_key(&layer.planned_material());
+                !name.is_empty() && materials.iter().any(|(_, key)| key == &name)
             } else {
-                id.eq_ignore_ascii_case(material_id)
+                materials.iter().any(|(allowed, _)| id.eq_ignore_ascii_case(allowed))
             };
             let micron = layer.planned_micron_text().parse::<u32>().ok()?;
             (matches && micron > 0).then_some(micron)
