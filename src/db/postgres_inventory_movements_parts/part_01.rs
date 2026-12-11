@@ -30,13 +30,12 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
                     WHERE receipt.stock_id = stock.id
                 ))
                 -- A completed split output has its own QR and no receipt for that QR.
-                OR (stock.payload_json->>'requires_rezka' IS DISTINCT FROM 'true' AND EXISTS (
-                    SELECT 1 FROM mini_raw_material_split_outputs split_output
-                    WHERE split_output.stock_id = stock.id
-                )) THEN 'prepared_roll'
+                OR (stock.payload_json->>'requires_rezka' IS DISTINCT FROM 'true'
+                    AND split_output.stock_id IS NOT NULL) THEN 'prepared_roll'
             ELSE 'other'
         END AS stock_use,
         (receipt.name IS NOT NULL) AS preparation_qr,
+        (split_output.stock_id IS NOT NULL) AS split_output_qr,
         paddon.code AS paddon_code,
         'raw_material'::text AS asset_kind,
         stock.id AS asset_ref,
@@ -54,6 +53,7 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
         COALESCE(stock.payload_json->>'inventory_transfer_id', '') AS transfer_id
     FROM mini_raw_material_stock stock
     LEFT JOIN mini_items item ON item.code = stock.item_code
+    LEFT JOIN mini_raw_material_split_outputs split_output ON split_output.stock_id = stock.id
     LEFT JOIN mini_gscale_receipts receipt ON receipt.name = stock.source_receipt_id
         AND lower(receipt.barcode) = lower(stock.barcode)
         AND {READY_ROLL_RECEIPT_SQL}
@@ -75,6 +75,7 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
     SELECT
         false AS is_metalayzer,
         'other',
+        false,
         false,
         NULL::text,
         'finished_goods'::text,
@@ -102,6 +103,7 @@ WITH RECURSIVE {SERIYO_GROUPS_SQL}, {RULON_GROUPS_SQL}, assets AS (
         false AS is_metalayzer,
         'other',
         false,
+        false,
         NULL::text,
         'qolip'::text,
         stock.id,
@@ -126,6 +128,7 @@ SELECT
     assets.is_metalayzer,
     assets.stock_use,
     assets.preparation_qr,
+    assets.split_output_qr,
     assets.paddon_code,
     assets.asset_kind,
     assets.asset_ref,
@@ -249,6 +252,7 @@ struct InventoryAssetRow {
     is_metalayzer: bool,
     stock_use: String,
     preparation_qr: bool,
+    split_output_qr: bool,
     paddon_code: Option<String>,
     asset_kind: String,
     asset_ref: String,
@@ -368,6 +372,7 @@ fn asset_from_row(row: InventoryAssetRow) -> Result<InventoryAsset, InventoryMov
             _ => InventoryStockUse::Other,
         }),
         preparation_qr: (row.stock_use == "prepared_roll").then_some(row.preparation_qr),
+        split_output_qr: (row.stock_use == "prepared_roll" && row.split_output_qr).then_some(true),
         paddon_code: row.paddon_code,
         kind: InventoryAssetKind::parse(&row.asset_kind)?,
         asset_ref: row.asset_ref,

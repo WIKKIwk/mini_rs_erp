@@ -72,6 +72,7 @@ async fn fixture() -> (AppState, String, Arc<MemoryInventoryMovementStore>) {
         .seed_assets(vec![InventoryAsset {
             stock_use: None,
             preparation_qr: None,
+            split_output_qr: None,
             paddon_code: None,
             is_metalayzer: false,
             kind: InventoryAssetKind::RawMaterial,
@@ -183,6 +184,7 @@ async fn active_material_receipt_lists_unstaged_roll_and_records_delivery_before
         .seed_assets(vec![InventoryAsset {
             stock_use: None,
             preparation_qr: None,
+            split_output_qr: None,
             paddon_code: None,
             is_metalayzer: false,
             kind: InventoryAssetKind::RawMaterial,

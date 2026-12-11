@@ -524,6 +524,7 @@ async fn optional_rulon_policy_requires_scan_once_material_is_assigned() {
                 .map(|barcode| InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,

@@ -31,6 +31,7 @@ async fn preparation_inventory_is_warehouse_scoped_and_transfers_raw_materials()
     let asset = InventoryAsset {
         stock_use: None,
         preparation_qr: None,
+        split_output_qr: None,
         paddon_code: None,
         is_metalayzer: false,
         kind: InventoryAssetKind::RawMaterial,
@@ -108,6 +109,7 @@ async fn assigned_warehouse_users_complete_bilateral_inventory_transfer() {
         .seed_assets(vec![InventoryAsset {
             stock_use: None,
             preparation_qr: None,
+            split_output_qr: None,
             paddon_code: None,
             is_metalayzer: false,
             kind: InventoryAssetKind::RawMaterial,
@@ -237,6 +239,7 @@ async fn state_relocation_preserves_custody_and_quantity() {
         .seed_assets(vec![InventoryAsset {
             stock_use: None,
             preparation_qr: None,
+            split_output_qr: None,
             paddon_code: None,
             is_metalayzer: false,
             kind: InventoryAssetKind::FinishedGoods,

@@ -145,6 +145,9 @@ pub struct InventoryAsset {
     pub stock_use: Option<InventoryStockUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preparation_qr: Option<bool>,
+    /// A label assigned by a saved cut, independent of preparation receipt eligibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_output_qr: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paddon_code: Option<String>,
     pub kind: InventoryAssetKind,

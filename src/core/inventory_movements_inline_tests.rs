@@ -49,6 +49,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -68,6 +69,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -135,6 +137,7 @@ mod tests {
             .seed_assets(vec![InventoryAsset {
                 stock_use: None,
                 preparation_qr: None,
+                split_output_qr: None,
                 paddon_code: None,
                 is_metalayzer: false,
                 kind: InventoryAssetKind::RawMaterial,
@@ -293,6 +296,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -312,6 +316,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -404,6 +409,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -423,6 +429,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -488,6 +495,7 @@ mod tests {
             .seed_assets(vec![InventoryAsset {
                 stock_use: None,
                 preparation_qr: None,
+                split_output_qr: None,
                 paddon_code: None,
                 is_metalayzer: false,
                 kind: InventoryAssetKind::RawMaterial,
@@ -541,6 +549,7 @@ mod tests {
             .seed_assets(vec![InventoryAsset {
                 stock_use: None,
                 preparation_qr: None,
+                split_output_qr: None,
                 paddon_code: None,
                 is_metalayzer: false,
                 kind: InventoryAssetKind::Qolip,
@@ -658,6 +667,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -677,6 +687,7 @@ mod tests {
                 InventoryAsset {
                     stock_use: None,
                     preparation_qr: None,
+                    split_output_qr: None,
                     paddon_code: None,
                     is_metalayzer: false,
                     kind: InventoryAssetKind::RawMaterial,
@@ -734,6 +745,7 @@ mod tests {
             .seed_assets(vec![InventoryAsset {
                 stock_use: None,
                 preparation_qr: None,
+                split_output_qr: None,
                 paddon_code: None,
                 is_metalayzer: false,
                 kind: InventoryAssetKind::RawMaterial,
@@ -809,6 +821,7 @@ mod tests {
             .seed_assets(vec![InventoryAsset {
                 stock_use: None,
                 preparation_qr: None,
+                split_output_qr: None,
                 paddon_code: None,
                 is_metalayzer: false,
                 kind: InventoryAssetKind::RawMaterial,
@@ -895,6 +908,7 @@ mod tests {
             .seed_assets(vec![InventoryAsset {
                 stock_use: None,
                 preparation_qr: None,
+                split_output_qr: None,
                 paddon_code: None,
                 is_metalayzer: false,
                 kind: InventoryAssetKind::FinishedGoods,

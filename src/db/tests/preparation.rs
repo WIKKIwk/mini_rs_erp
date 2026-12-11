@@ -1027,6 +1027,7 @@ async fn preparation_snapshot_lists_shared_raw_catalog_and_balances() {
     assert_eq!(rolls.len(), 1);
     assert_eq!(rolls[0].item_code, "SNAP-RULON");
     assert_eq!(rolls[0].preparation_qr, Some(false));
+    assert_eq!(rolls[0].split_output_qr, None);
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM mini_preparation_receipts WHERE item_code = 'SNAP-RULON'",

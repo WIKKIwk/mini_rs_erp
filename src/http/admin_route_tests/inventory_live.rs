@@ -121,6 +121,7 @@ fn asset(id: &str, name: &str, location: &InventoryLocation) -> InventoryAsset {
     InventoryAsset {
         stock_use: None,
         preparation_qr: None,
+        split_output_qr: None,
         paddon_code: None,
         is_metalayzer: false,
         kind: InventoryAssetKind::RawMaterial,

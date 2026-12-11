@@ -703,6 +703,7 @@ async fn verify_guided_rezka(
         assert_eq!(rolls.len(), 1);
         assert_eq!(rolls[0].identifier, qr);
         assert_eq!(rolls[0].preparation_qr, Some(false));
+        assert_eq!(rolls[0].split_output_qr, Some(true));
     }
     let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
