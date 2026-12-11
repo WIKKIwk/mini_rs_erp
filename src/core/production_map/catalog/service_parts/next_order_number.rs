@@ -290,8 +290,7 @@ impl ProductionMapService {
         }
         let Some(previous) = previous else { return Ok(()); };
         if !next.id.starts_with("template-")
-            && previous.nodes.iter().find(|node| node.flexo_lak).map(|node| &node.id)
-                != next.nodes.iter().find(|node| node.flexo_lak).map(|node| &node.id)
+            && super::flexo_lak::map_connections_changed(&previous, next)
         {
             return Err(ProductionMapError::InvalidFlexoLakRoute);
         }

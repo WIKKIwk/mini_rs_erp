@@ -263,6 +263,85 @@ async fn flexo_lak_claims_bosma_roll_and_sends_output_to_rezka() {
 }
 
 #[tokio::test]
+async fn flexo_lak_map_placement_uses_the_selected_predecessor_qr() {
+    for (source, destination) in [("apparatus", LAMINATION_1_ID), ("second", REZKA_ID)] {
+        let store = Arc::new(MemoryProductionMapStore::new());
+        let (service, apparatus) =
+            service_with_apparatus_store(store, &[(FLOW_PECHAT_ID, "Bosma")]).await;
+        let catalog = apparatus.list_runtime_configurations().await.unwrap();
+        let order = "zakaz-flexo-lak-placement";
+        let mut direct = three_stage_map(order, FLOW_PECHAT_ID, LAMINATION_1_ID, REZKA_ID, 1);
+        direct.width_mm = Some(650.0);
+        let (map, batches) = crate::core::production_map::flexo_lak::plan_selection(
+            &direct, &Default::default(), &catalog, &Default::default(), None, Some(source), None,
+        ).unwrap();
+        assert!(batches.is_empty());
+        let stage = map.nodes.iter().find(|node| node.flexo_lak).unwrap();
+        assert!(map.edges.iter().any(|edge| edge.from == source && edge.to == stage.id));
+        service.upsert_map(map).await.unwrap();
+
+        let print_order = "zakaz-flexo-ordinary-print";
+        service.upsert_map(canonical_apparatus_stage_map(print_order, FLEXO_ID, "Flexo pechat"))
+            .await.unwrap();
+        service.set_apparatus_sequence(FLEXO_ID, vec![print_order.into(), order.into()])
+            .await.unwrap();
+        let actor = QueueActionActor {
+            role: "aparatchi".into(),
+            ref_: "lak-worker".into(),
+            display_name: "Lak worker".into(),
+        };
+        let printed = pause_first_stage_batch(&service, order, FLOW_PECHAT_ID, &actor, 20.0)
+            .await.unwrap();
+        let assert_rejected = |qr_payload: String| {
+            let service = &service;
+            let actor = actor.clone();
+            async move {
+                service.apply_apparatus_queue_action_with_progress(
+                    FLEXO_ID, order, A::Start, &[FLEXO_ID.into()], actor,
+                    QueueProgressInput { qr_payload, ..Default::default() },
+                ).await
+            }
+        };
+        assert!(matches!(assert_rejected(String::new()).await, Err(ProductionMapError::ProgressQrRequired)));
+        let input = if source == "second" {
+            assert!(assert_rejected(printed.qr_payload.clone()).await.is_err());
+            service.apply_apparatus_queue_action_with_progress(
+                LAMINATION_1_ID, order, A::Start, &[LAMINATION_1_ID.into()], actor.clone(),
+                QueueProgressInput { qr_payload: printed.qr_payload, ..Default::default() },
+            ).await.unwrap();
+            service.apply_apparatus_queue_action_with_progress(
+                LAMINATION_1_ID, order, A::Pause, &[LAMINATION_1_ID.into()], actor.clone(),
+                QueueProgressInput { produced_qty: Some(20.0), uom: "kg".into(), ..Default::default() },
+            ).await.unwrap().progress_batch.unwrap()
+        } else {
+            printed
+        };
+        assert_eq!(input.next_apparatus, FLEXO_ID);
+        let control = &service.queue_action_controls().await.unwrap()[FLEXO_ID][order];
+        assert_eq!(control.interaction.previous_wip_mode, ApparatusQueuePreviousWipMode::ScanRequired);
+        assert_eq!(control.interaction.start_materials_mode, ApparatusQueueStartMaterialsMode::Hidden);
+        service.apply_apparatus_queue_action_with_material_scan_and_progress(MaterialScanProgressAction {
+            apparatus: FLEXO_ID, order_id: order, action: A::Start, assigned_apparatus: &[FLEXO_ID.into()],
+            actor: actor.clone(), material_barcodes: &[], state_material_barcodes: &[],
+            qolip_validation: None,
+            progress: QueueProgressInput { qr_payload: input.qr_payload, ..Default::default() },
+        }).await.unwrap();
+        let output = service.apply_apparatus_queue_action_with_progress(
+            FLEXO_ID, order, A::Complete, &[FLEXO_ID.into()], actor,
+            QueueProgressInput {
+                produced_qty: Some(20.0), finished_goods_kg: Some(20.0), finished_goods_meter: Some(100.0),
+                lamination_print_leftover_rolls: Some(0.0), total_waste: Some(0.0),
+                force_full_completion_metrics: true, ..Default::default()
+            },
+        ).await.unwrap().progress_batch.unwrap();
+        assert_eq!(output.parent_batch_id, input.batch_id);
+        assert_eq!(output.next_apparatus, destination);
+        assert_eq!(output.payload_json["flexo_lak_coated"], true);
+        assert_eq!(output.lamination_film_leftover_rolls, None);
+    }
+}
+
+#[tokio::test]
 async fn flexo_lak_edit_preserves_qr_and_existing_rezka_route() {
     let store = Arc::new(MemoryProductionMapStore::new());
     let (service, apparatus) =

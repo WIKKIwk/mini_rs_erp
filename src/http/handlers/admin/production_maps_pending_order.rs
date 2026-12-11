@@ -33,9 +33,9 @@ async fn complete_pending_order(
         template.image_size_bytes = image.image_size_bytes;
     }
     validate_multi_product_customer(state, &template).await?;
-    validate_template(&template).map_err(calculate_order_error)?;
-    crate::core::production_map::flexo_lak::validate_template_route(&input.map, &template)
+    crate::core::production_map::flexo_lak::sync_template_route(&input.map, &mut template)
         .map_err(production_map_error)?;
+    validate_template(&template).map_err(calculate_order_error)?;
     input.map.id = pending.id.clone();
     input.map.code = template.order_number.clone();
     input.map.order_number = template.order_number.clone();

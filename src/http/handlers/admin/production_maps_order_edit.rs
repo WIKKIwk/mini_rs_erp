@@ -12,6 +12,7 @@ pub struct OpenedOrderEditQuery {
 struct EnableFlexoLak {
     enabled: Option<bool>,
     confirmation_token: Option<String>,
+    map_edit: Option<crate::core::production_map::flexo_lak::MapEdit>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +116,51 @@ pub async fn production_map_order_edit(
     Query(query): Query<OpenedOrderEditQuery>,
     body: Bytes,
 ) -> Result<Response, AdminError> {
+    if method != Method::GET && method != Method::PUT {
+        return Err(method_not_allowed());
+    }
+    if query.flexo_lak {
+        let save = method == Method::PUT;
+        let input: EnableFlexoLak = if save && !body.is_empty() {
+            parse_json(&body)?
+        } else {
+            EnableFlexoLak::default()
+        };
+        let capabilities = if input.map_edit.is_some() {
+            &[
+                Capability::AdminAccess,
+                Capability::ProductionMapManage,
+                Capability::ProductionMapEdit,
+                Capability::ProductionOrderEdit,
+            ][..]
+        } else {
+            ORDER_DOCUMENT_NUMBER_CAPABILITIES
+        };
+        let principal = authorize_any_capability(&state, &headers, capabilities).await?;
+        let _guard = state.production_maps.queue_action_guard().await;
+        let catalog = state.apparatus.list_runtime_configurations().await
+            .map_err(canonical_apparatus_error)?;
+        let actor = queue_action_actor(&principal);
+        let status = state.production_orders.edit_flexo_lak_on_map(
+            query.id.trim(), &catalog, input.enabled.unwrap_or(true),
+            input.confirmation_token.as_deref(), save.then_some(&actor), input.map_edit.as_ref(),
+        ).await.map_err(opened_order_edit_error)?;
+        if status.confirmation_token.is_some() && !query.roll_confirmation {
+            return Err(conflict("Keyingi bosqich boshlangan. Qolgan rulonlarni tasdiqlash uchun ilovani yangilang."));
+        }
+        if save && status.source.is_some() {
+            state.production_maps.notify_live();
+        }
+        let revision = status.source.as_ref().map(|source|
+            crate::core::production_map::wip_route::production_map_fingerprint(&source.map));
+        let mut response = serde_json::to_value(status)
+            .map_err(|_| server_error("Flexo lak natijasi tayyorlanmadi"))?;
+        if let Some(revision) = revision {
+            response["map_revision"] = serde_json::json!(revision);
+        }
+        return Ok(json_response(response));
+    }
+
     let principal = authorize_any_capability(
         &state,
         &headers,
@@ -125,32 +171,7 @@ pub async fn production_map_order_edit(
         ],
     )
     .await?;
-    if method != Method::GET && method != Method::PUT {
-        return Err(method_not_allowed());
-    }
     let _guard = state.production_maps.queue_action_guard().await;
-    if query.flexo_lak {
-        let catalog = state.apparatus.list_runtime_configurations().await
-            .map_err(canonical_apparatus_error)?;
-        let actor = queue_action_actor(&principal);
-        let save = method == Method::PUT;
-        let input: EnableFlexoLak = if save && !body.is_empty() {
-            parse_json(&body)?
-        } else {
-            EnableFlexoLak::default()
-        };
-        let status = state.production_orders.edit_flexo_lak(
-            query.id.trim(), &catalog, input.enabled.unwrap_or(true), input.confirmation_token.as_deref(), save.then_some(&actor),
-        ).await.map_err(opened_order_edit_error)?;
-        if status.confirmation_token.is_some() && !query.roll_confirmation {
-            return Err(conflict("Keyingi bosqich boshlangan. Qolgan rulonlarni tasdiqlash uchun ilovani yangilang."));
-        }
-        if save && status.source.is_some() {
-            state.production_maps.notify_live();
-        }
-        return Ok(json_response(status));
-    }
-
     let current = state
         .production_orders
         .order_edit_source(query.id.trim())

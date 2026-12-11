@@ -29,6 +29,25 @@ pub(crate) fn selected_roll_stage(map: &ProductionMapDefinition) -> Option<&str>
         .map(|e| e.to.as_str())
 }
 
+pub(super) fn map_connections_changed(
+    previous: &ProductionMapDefinition,
+    next: &ProductionMapDefinition,
+) -> bool {
+    fn layout(
+        map: &ProductionMapDefinition,
+    ) -> Option<(&str, std::collections::BTreeSet<(&str, &str, &str)>)> {
+        let lak = map.nodes.iter().find(|node| node.flexo_lak)?;
+        let edges = map
+            .edges
+            .iter()
+            .filter(|edge| edge.from == lak.id || edge.to == lak.id)
+            .map(|edge| (edge.from.as_str(), edge.to.as_str(), edge.branch.as_str()))
+            .collect();
+        Some((&lak.id, edges))
+    }
+    layout(previous) != layout(next)
+}
+
 pub(crate) fn selection_token(
     map: &ProductionMapDefinition,
     revision: i64,
@@ -48,7 +67,7 @@ pub(crate) fn selection_token(
 
 mod edit;
 mod removal;
-pub(crate) use edit::{EditStatus, plan_enable};
+pub(crate) use edit::{EditStatus, MapEdit, plan_enable, plan_selection};
 pub(crate) use removal::{direct_map, plan_disable, plan_reenable, retained_map};
 
 pub(super) fn strict_queue(
@@ -69,6 +88,11 @@ pub(super) fn strict_queue(
         .filter(|id| !lacquer.contains(id.as_str()))
         .cloned()
         .collect()
+}
+
+fn is_metal_print(apparatus: &RuntimeApparatusConfiguration) -> bool {
+    super::pechat::is_pechat_apparatus(apparatus)
+        && apparatus.runtime.execution_profile.technology == ProcessTechnology::Rotogravure
 }
 
 pub(super) fn supports(apparatus: &RuntimeApparatusConfiguration) -> bool {
@@ -108,14 +132,30 @@ pub(super) fn is_lak_workflow(apparatus: &RuntimeApparatusConfiguration) -> bool
         && profile.technology == ProcessTechnology::Flexographic
 }
 
-pub(crate) fn validate_template_route(
+pub(crate) fn sync_template_route(
     map: &ProductionMapDefinition,
-    template: &CalculateOrderTemplate,
+    template: &mut CalculateOrderTemplate,
 ) -> Result<(), ProductionMapError> {
     if history_retained(map) {
         return Err(ProductionMapError::InvalidFlexoLakRoute);
     }
-    validate_edited_template_route(map, template)
+    let enabled = map.nodes.iter().any(|node| node.flexo_lak);
+    if enabled && template.production_options.is_none() {
+        template.production_options = Some(super::automatic::OrderProductionOptions {
+            print_method: if template.status.trim().eq_ignore_ascii_case("flexo") {
+                super::automatic::PrintMethod::Flexo
+            } else {
+                super::automatic::PrintMethod::Metal
+            },
+            cold_glue: false,
+            flexo_lak: enabled,
+            diameter_mm: None,
+        });
+    }
+    if let Some(options) = &mut template.production_options {
+        options.flexo_lak = enabled;
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_edited_template_route(
@@ -158,16 +198,12 @@ pub(super) fn validate_route(
     {
         return Err(invalid);
     }
-    let is_metal_print = |id: &str| {
+    let source_config = |id: &str| {
         map.nodes
             .iter()
             .find(|node| node.id == id && node.kind == ProductionMapNodeKind::Apparatus)
             .and_then(|node| node.base_apparatus_id())
             .and_then(|id| apparatus.get(&id))
-            .is_some_and(|a| {
-                super::pechat::is_pechat_apparatus(a)
-                    && a.runtime.execution_profile.technology == ProcessTechnology::Rotogravure
-            })
     };
     let partial = selected_roll_stage(map).is_some();
     let marker = if history_retained(map) {
@@ -199,19 +235,24 @@ pub(super) fn validate_route(
     {
         return Err(invalid);
     }
-    let mut incoming = map.edges.iter().filter(|edge| edge.to == lak.id).peekable();
-    if incoming.peek().is_none()
-        || incoming.any(|edge| !is_metal_print(&edge.from))
-        || map.edges.iter().any(|edge| {
-            is_metal_print(&edge.from)
-                && edge.to != lak.id
-                && !(partial
-                    && returns.contains(edge.to.as_str())
-                    && map
-                        .edges
-                        .iter()
-                        .any(|e| e.from == edge.from && e.to == lak.id))
+    let incoming: Vec<_> = map.edges.iter().filter(|edge| edge.to == lak.id).collect();
+    if incoming.is_empty()
+        || incoming.iter().any(|edge| {
+            !source_config(&edge.from).is_some_and(|a| {
+                is_metal_print(a)
+                    || a.runtime.execution_profile.operation == ExecutionOperation::Laminate
+            })
         })
+        || incoming.iter().any(|edge| {
+            !super::chain::stage_node_ids_match_for_map(map, &incoming[0].from, &edge.from)
+        })
+        || (!partial
+            && map.edges.iter().any(|edge| {
+                edge.to != lak.id
+                    && incoming.iter().any(|input| {
+                        super::chain::stage_node_ids_match_for_map(map, &input.from, &edge.from)
+                    })
+            }))
         || map.nodes.iter().any(|node| {
             node.kind == ProductionMapNodeKind::Apparatus
                 && !node.flexo_lak

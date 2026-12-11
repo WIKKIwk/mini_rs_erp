@@ -462,6 +462,106 @@ async fn postgres_flexo_lak_confirms_only_current_rolls_once() {
 }
 
 #[tokio::test]
+#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL for an isolated database"]
+async fn postgres_flexo_lak_map_edit_moves_unused_stage_and_retains_claimed_roll() {
+    use crate::core::mini_orders::MiniOrderSink;
+    use crate::core::production_map::flexo_lak::{APPARATUS_ID, MapEdit};
+    use crate::core::production_map::wip_route::production_map_fingerprint;
+    use crate::db::postgres_mini_order::PostgresMiniOrderSink;
+
+    let (pool, store, admin, name) = fixture().await;
+    let task_pool = pool.clone();
+    let task_store = store.clone();
+    let result = tokio::spawn(async move {
+        let sink = PostgresMiniOrderSink::new(task_pool.clone());
+        let canonical = CanonicalApparatusService::new(Arc::new(
+            PostgresCanonicalApparatusRepository::new(task_pool),
+        ));
+        let flexo = TestApparatusSpec::print(
+            APPARATUS_ID, "Flexo",
+            crate::core::apparatus_standard::ProcessTechnology::Flexographic, None,
+        );
+        canonical.seed_for_test(
+            ApparatusId::new(APPARATUS_ID).unwrap(), canonical_draft(&flexo),
+        ).await.unwrap();
+        let catalog = canonical.list_runtime_configurations().await.unwrap();
+        let mut map = old_map();
+        map.width_mm = Some(650.0);
+        map.order_number = "0004".into();
+        let mut print = map.nodes[1].clone();
+        print.id = "print".into();
+        print.apparatus_id = "apparatus:default:bosma_9".into();
+        map.nodes.insert(1, print);
+        map.edges[0].to = "print".into();
+        map.edges.push(ProductionMapEdge {
+            from: "print".into(), to: "lamination_1".into(), branch: String::new(),
+        });
+        task_store.put_map(map.clone()).await.unwrap();
+        sink.save_order(
+            &map,
+            &crate::core::calculate_orders::CalculateOrderTemplate {
+                product: "Roll".into(), kg: 50.0, ..Default::default()
+            },
+        ).await.unwrap();
+        let actor = QueueActionActor::default();
+
+        for after in ["print", "lamination_1"] {
+            let edit = MapEdit {
+                expected_revision: production_map_fingerprint(&map),
+                after_node_id: Some(after.into()),
+            };
+            let preview = sink.edit_flexo_lak_on_map(
+                ORDER, &catalog, true, None, Some(&actor), Some(&edit),
+            ).await.unwrap();
+            assert!(preview.source.is_none());
+            assert_eq!(preview.partial_count, Some(0));
+            let saved = sink.edit_flexo_lak_on_map(
+                ORDER, &catalog, true, preview.confirmation_token.as_deref(), Some(&actor), Some(&edit),
+            ).await.unwrap();
+            map = saved.source.unwrap().map;
+            let lak = map.nodes.iter().find(|node| node.flexo_lak).unwrap();
+            assert!(map.edges.iter().any(|edge| edge.from == after && edge.to == lak.id));
+        }
+        assert_eq!(task_store.apparatus_sequences().await.unwrap()[APPARATUS_ID], [ORDER]);
+        let lak = &map.nodes.iter().find(|node| node.flexo_lak).unwrap().id;
+        let mut waiting = original_batch();
+        waiting.next_apparatus = APPARATUS_ID.into();
+        waiting.payload_json["next_stage_node_id"] = serde_json::json!(lak);
+        task_store.put_order_progress_batch(waiting.clone()).await.unwrap();
+        let mut claimed = waiting.clone();
+        claimed.batch_id = "lak-claimed".into();
+        claimed.qr_payload = "lak-claimed-qr".into();
+        task_store.put_order_progress_batch(claimed.clone()).await.unwrap();
+        let claimed = task_store.progress_batch(&claimed.batch_id).await.unwrap().unwrap();
+        let claim = claim_for_apparatus(&map, &claimed, APPARATUS_ID, lak, "lak-map-session", "lak-map-start");
+        task_store.put_apparatus_queue_states_with_event_and_progress(&claim).await.unwrap();
+        let mounted = task_store.progress_batch(&claimed.batch_id).await.unwrap().unwrap();
+
+        let remove = MapEdit {
+            expected_revision: production_map_fingerprint(&map),
+            after_node_id: None,
+        };
+        let preview = sink.edit_flexo_lak_on_map(
+            ORDER, &catalog, false, None, Some(&actor), Some(&remove),
+        ).await.unwrap();
+        assert_eq!(preview.partial_count, Some(1));
+        assert!(preview.history_retained);
+        let saved = sink.edit_flexo_lak_on_map(
+            ORDER, &catalog, false, preview.confirmation_token.as_deref(), Some(&actor), Some(&remove),
+        ).await.unwrap();
+        let map = saved.source.unwrap().map;
+        assert!(saved.history_retained);
+        assert!(map.edges.iter().any(|edge| edge.from == "lamination_1" && edge.to == "rezka_5"));
+        assert_eq!(task_store.progress_batch(&claimed.batch_id).await.unwrap().unwrap(), mounted);
+        let restored = task_store.progress_batch(&waiting.batch_id).await.unwrap().unwrap();
+        assert_eq!(restored.next_apparatus, CUT);
+        assert_eq!(restored.qr_payload, waiting.qr_payload);
+    }).await;
+    cleanup(pool, store, admin, name).await;
+    result.unwrap();
+}
+
+#[tokio::test]
 async fn postgres_parallel_alternative_claims_have_one_owner_and_replay_is_safe() {
     let (pool, store, admin, name) = fixture().await;
     let map = alternative_map();

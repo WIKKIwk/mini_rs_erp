@@ -27,7 +27,7 @@ pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMa
         ProductionMapError::InvalidOrderQty => bad_request("invalid_order_qty"),
         ProductionMapError::InvalidPrintValSize => bad_request("invalid_print_val_size"),
         ProductionMapError::InvalidFlexoLakRoute =>
-            bad_request("Flexo lak bosma apparatidan keyin majburiy ulanadi"),
+            bad_request("Flexo lak ulanishi ishlab chiqarish mapiga mos kelmadi"),
         ProductionMapError::InvalidNodeQty(_) => bad_request("invalid_node_qty"),
         ProductionMapError::InvalidLocation(_) => bad_request("invalid_location"),
         ProductionMapError::UnknownFormulaVariable(_) => bad_request("unknown_formula_variable"),

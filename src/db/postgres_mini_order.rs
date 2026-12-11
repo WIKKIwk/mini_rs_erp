@@ -493,15 +493,16 @@ impl MiniOrderSink for PostgresMiniOrderSink {
         Ok(source.template)
     }
 
-    async fn edit_flexo_lak(
+    async fn edit_flexo_lak_on_map(
         &self,
         order_id: &str,
         catalog: &[crate::core::apparatus_standard::RuntimeApparatusConfiguration],
         enabled: bool,
         confirmation_token: Option<&str>,
         actor: Option<&QueueActionActor>,
+        edit: Option<&crate::core::production_map::flexo_lak::MapEdit>,
     ) -> Result<crate::core::production_map::flexo_lak::EditStatus, crate::core::order_edit::OrderEditError> {
-        order_edit::edit_flexo_lak(&self.pool, order_id, catalog, enabled, confirmation_token, actor).await
+        order_edit::edit_flexo_lak(&self.pool, order_id, catalog, enabled, confirmation_token, actor, edit).await
     }
 
     async fn order_edit_source(

@@ -414,6 +414,11 @@ pub async fn production_map_auto_open(
     if !template.products.is_empty() {
         template = crate::core::calculate_orders::hydrate_template_dimensions(template);
     }
+    if !template.source_map_id.trim().is_empty()
+        && template.production_options.as_ref().is_some_and(|options| options.flexo_lak)
+    {
+        return Err(bad_request("Flexo lak joylashuvini saqlash uchun buyurtmani biriktirilgan mapdan oching."));
+    }
     // Automatic opening always creates a new order from the current Calculate
     // fields; never mutate or clone the reusable template identity supplied by
     // the client.

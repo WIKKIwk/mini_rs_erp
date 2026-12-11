@@ -178,27 +178,31 @@ pub(crate) fn plan_disable(
     let (excluded, unknown_until) =
         edit::handled_rolls(facts, &BTreeSet::from([APPARATUS_ID.into()]), handled)?;
     let full = selected_roll_stage(map).is_none();
-    let printers: BTreeSet<_> = map
+    let sources: Vec<_> = map
         .edges
         .iter()
         .filter(|e| &e.to == stage)
-        .filter_map(|e| {
-            map.nodes
-                .iter()
-                .find(|n| n.id == e.from)?
-                .canonical_apparatus_id()
-        })
-        .map(|id| id.to_string())
+        .map(|edge| edge.from.as_str())
         .collect();
     let mut rerouted = Vec::new();
     let mut retained = Vec::new();
     for batch in &facts.batches {
         let route = wip_route::resolve_wip_input_route(map, batch);
-        let aimed =
-            (full && printers.contains(&batch.apparatus) && batch.action.records_progress_output())
-                || batch.next_apparatus == APPARATUS_ID
-                || batch.payload_json["next_stage_node_id"].as_str() == Some(stage)
-                || route.as_ref().is_ok_and(|r| &r.stage_node_id == stage);
+        let aimed = (full
+            && batch.action.records_progress_output()
+            && map.nodes.iter().any(|node| {
+                node.canonical_apparatus_id()
+                    .is_some_and(|id| id.as_str() == batch.apparatus)
+                    && batch.payload_json["stage_node_id"]
+                        .as_str()
+                        .is_none_or(|id| id == node.id)
+                    && sources
+                        .iter()
+                        .any(|source| chain::stage_node_ids_match_for_map(map, source, &node.id))
+            }))
+            || batch.next_apparatus == APPARATUS_ID
+            || batch.payload_json["next_stage_node_id"].as_str() == Some(stage)
+            || route.as_ref().is_ok_and(|r| &r.stage_node_id == stage);
         if aimed {
             if wip_route::actionable_wip(batch)
                 && !excluded.contains(&batch.batch_id)
@@ -272,6 +276,11 @@ pub(crate) fn plan_reenable(
         catalog,
         handled,
         Some(stage),
+        map.edges
+            .iter()
+            .find(|edge| edge.to == stage)
+            .map(|edge| edge.from.as_str()),
+        None,
     )?;
     let mut next = map.clone();
     for edge in &mut next.edges {

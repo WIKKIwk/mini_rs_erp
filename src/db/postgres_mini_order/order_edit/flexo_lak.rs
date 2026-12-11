@@ -2,8 +2,8 @@ use super::*;
 use crate::core::apparatus_standard::RuntimeApparatusConfiguration;
 use crate::core::production_map::automatic::{OrderProductionOptions, PrintMethod};
 use crate::core::production_map::flexo_lak::{
-    APPARATUS_ID, EditStatus, history_retained, plan_disable, plan_enable, plan_reenable,
-    selected_roll_stage,
+    APPARATUS_ID, EditStatus, MapEdit, history_retained, plan_disable, plan_enable, plan_reenable,
+    plan_selection, selected_roll_stage,
 };
 use crate::db::postgres_production_map as maps_db;
 
@@ -14,6 +14,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     enabled: bool,
     confirmation_token: Option<&str>,
     actor: Option<&QueueActionActor>,
+    edit: Option<&MapEdit>,
 ) -> Result<EditStatus, Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL lock_timeout = '5s'")
@@ -21,9 +22,20 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
         .await?;
     maps_db::lock_flexo_lak_edit_tx(&mut tx, id, APPARATUS_ID).await?;
     let current = load_source(&mut tx, id).await?;
+    let placement = edit.and_then(|edit| edit.after_node_id.as_deref());
+    if let Some(edit) = edit {
+        if crate::core::production_map::wip_route::production_map_fingerprint(&current.map)
+            != edit.expected_revision
+        {
+            return Err(Error::Conflict);
+        }
+        if enabled != placement.is_some() {
+            return Err(Error::Locked("Flexo lak ulanadigan bosqichni tanlang"));
+        }
+    }
     let retained = history_retained(&current.map);
     let was_enabled = current.map.nodes.iter().any(|node| node.flexo_lak) && !retained;
-    if was_enabled == enabled {
+    if was_enabled == enabled && placement.is_none() {
         let partial_count = if enabled && selected_roll_stage(&current.map).is_some() {
             sqlx::query_scalar::<_, i32>(
                 "SELECT jsonb_array_length(entry->'roll_ids')
@@ -41,6 +53,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
             confirmation_token: None,
             enabled,
             history_retained: retained,
+            selected_rolls_only: enabled && selected_roll_stage(&current.map).is_some(),
             blocked_reason: None,
             source: actor.map(|_| current),
         });
@@ -64,6 +77,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
             EXISTS (SELECT 1 FROM mini_order_control_states WHERE order_id = $1 AND (state <> 'active' OR early_close IS NOT NULL))
          FROM mini_production_maps WHERE id = $1 FOR UPDATE",
     ).bind(id).fetch_one(&mut *tx).await?;
+    let mut before_placement = None;
     let plan = if options.print_method != PrintMethod::Metal {
         Err(Error::Locked(
             "Flexo lak faqat Temir bosmali buyurtmaga qo‘shiladi",
@@ -77,7 +91,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
             "Buyurtma faol holatda emas. Flexo lakni o‘zgartirib bo‘lmaydi",
         ))
     } else {
-        let facts = maps_db::flexo_lak_edit_facts(&mut tx, id).await?;
+        let mut facts = maps_db::flexo_lak_edit_facts(&mut tx, id).await?;
         let handled = sqlx::query_scalar::<_, String>(
             "SELECT batch_id FROM mini_scanned_wip_inputs WHERE order_id=$1 AND source_kind='progress_batch'
              UNION SELECT input.id FROM (
@@ -97,23 +111,35 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
                OR EXISTS (SELECT 1 FROM mini_finished_goods_stock s WHERE s.order_id=b.order_id
                           AND (s.id='finished:' || b.batch_id OR s.payload_json->>'batch_id'=b.batch_id)))"
         ).bind(id).fetch_all(&mut *tx).await?.into_iter().collect();
-        if !enabled {
-            let original_edges = if selected_roll_stage(&current.map).is_none() {
-                sqlx::query_scalar::<_, Option<sqlx::types::Json<Vec<crate::core::production_map::ProductionMapEdge>>>>(
+        let original_edges = if (!enabled || was_enabled && placement.is_some())
+            && selected_roll_stage(&current.map).is_none()
+        {
+            sqlx::query_scalar::<_, Option<sqlx::types::Json<Vec<crate::core::production_map::ProductionMapEdge>>>>(
                     "SELECT entry->'direct_edges' FROM mini_orders,
                      jsonb_array_elements(calculation_edit_log) WITH ORDINALITY log(entry, n)
                      WHERE id=$1 AND entry->>'change' IN ('flexo_lak_enabled','flexo_lak_selected_rolls','flexo_lak_disabled')
                      ORDER BY n DESC LIMIT 1",
                 ).bind(id).fetch_optional(&mut *tx).await?.flatten().map(|edges| edges.0)
-            } else {
-                None
-            };
+        } else {
+            None
+        };
+        if !enabled {
             plan_disable(
                 &current.map,
                 &facts,
                 catalog,
                 &handled,
                 original_edges.as_deref(),
+            )
+        } else if let Some(after) = placement {
+            place_on_map(
+                &current.map,
+                &mut facts,
+                catalog,
+                &handled,
+                after,
+                original_edges.as_deref(),
+                &mut before_placement,
             )
         } else if retained {
             plan_reenable(&current.map, &facts, catalog, &handled)
@@ -124,6 +150,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     let mut status = EditStatus {
         enabled: was_enabled,
         history_retained: retained,
+        selected_rolls_only: false,
         blocked_reason: None,
         source: None,
         partial_count: None,
@@ -139,14 +166,20 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     };
     let partial = selected_roll_stage(&map).is_some();
     status.history_retained = history_retained(&map);
-    if partial || !enabled {
+    status.selected_rolls_only = enabled && partial;
+    if edit.is_some() || partial || !enabled {
         status.partial_count = Some(batches.len());
         let token = crate::core::production_map::flexo_lak::selection_token(
             &current.map,
             current.revision,
             &batches,
         );
-        let token = if enabled {
+        let token = if edit.is_some() {
+            format!(
+                "map:{}:{token}",
+                crate::core::production_map::wip_route::production_map_fingerprint(&map)
+            )
+        } else if enabled {
             token
         } else {
             format!("disable:{}:{token}", status.history_retained)
@@ -181,6 +214,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
         "revision": current.revision + 1, "change": "flexo_lak_enabled",
     });
     if enabled && !partial {
+        let before = before_placement.as_ref().unwrap_or(&current.map);
         let printers = map
             .edges
             .iter()
@@ -188,8 +222,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
             .map(|e| &e.from)
             .collect::<BTreeSet<_>>();
         audit["direct_edges"] = serde_json::json!(
-            current
-                .map
+            before
                 .edges
                 .iter()
                 .filter(|e| printers.contains(&e.from))
@@ -208,7 +241,7 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
     sqlx::query("UPDATE mini_orders SET calculation_json = $2, calculation_revision = calculation_revision + 1,
         calculation_edit_log = calculation_edit_log || jsonb_build_array($3::jsonb || jsonb_build_object('at', now())) WHERE id = $1")
         .bind(id).bind(payload).bind(audit).execute(&mut *tx).await?;
-    if enabled && !retained {
+    if enabled && !was_enabled && !retained {
         append_to_flexo_queue(&mut tx, id).await?;
     } else if !enabled && !status.history_retained {
         let remaining = sqlx::query_scalar::<_, sqlx::types::Json<Vec<String>>>(
@@ -233,6 +266,71 @@ pub(in crate::db::postgres_mini_order) async fn edit_flexo_lak(
         source: Some(source),
         ..status
     })
+}
+
+fn place_on_map(
+    current: &ProductionMapDefinition,
+    facts: &mut crate::core::production_map::map_edit::MapEditFacts,
+    catalog: &[RuntimeApparatusConfiguration],
+    handled: &BTreeSet<String>,
+    after: &str,
+    original_edges: Option<&[crate::core::production_map::ProductionMapEdge]>,
+    before_placement: &mut Option<ProductionMapDefinition>,
+) -> Result<
+    (
+        ProductionMapDefinition,
+        Vec<crate::core::production_map::OrderProgressBatch>,
+    ),
+    Error,
+> {
+    let Some(lak) = current.nodes.iter().find(|node| node.flexo_lak) else {
+        return plan_selection(current, facts, catalog, handled, None, Some(after), None);
+    };
+    let same_position = current.edges.iter().any(|edge| {
+        edge.to == lak.id
+            && crate::core::production_map::chain::stage_node_ids_match_for_map(
+                current, &edge.from, after,
+            )
+    });
+    if same_position {
+        return if history_retained(current) {
+            plan_reenable(current, facts, catalog, handled)
+        } else {
+            Err(Error::Locked("Flexo lak shu joyda ulangan"))
+        };
+    }
+    if history_retained(current) {
+        return Err(Error::Locked(
+            "Ishlangan Flexo lak bosqichining joyini o‘zgartirib bo‘lmaydi",
+        ));
+    }
+    let (direct, restored) = plan_disable(current, facts, catalog, handled, original_edges)?;
+    if history_retained(&direct) {
+        return Err(Error::Locked(
+            "Ishlangan Flexo lak bosqichining joyini o‘zgartirib bo‘lmaydi",
+        ));
+    }
+    let mut changed: BTreeMap<_, _> = restored
+        .into_iter()
+        .map(|b| (b.batch_id.clone(), b))
+        .collect();
+    for batch in &mut facts.batches {
+        if let Some(restored) = changed.get(&batch.batch_id) {
+            *batch = restored.clone();
+        }
+    }
+    let (next, routed) = plan_selection(
+        &direct,
+        facts,
+        catalog,
+        handled,
+        None,
+        Some(after),
+        Some(&lak.id),
+    )?;
+    *before_placement = Some(direct);
+    changed.extend(routed.into_iter().map(|b| (b.batch_id.clone(), b)));
+    Ok((next, changed.into_values().collect()))
 }
 
 async fn append_to_flexo_queue(tx: &mut Transaction<'_, Postgres>, id: &str) -> Result<(), Error> {

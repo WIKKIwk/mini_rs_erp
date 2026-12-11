@@ -1,7 +1,7 @@
 use super::*;
 use crate::core::order_edit::OrderEditError;
 use crate::core::production_map::{
-    OrderProgressBatch, ProductionMapEdge, ProductionMapNode,
+    OrderProgressBatch, ProductionMapEdge, ProductionMapNode, chain,
     map_edit::{MapEditFacts, validate_locked_stages},
     wip_route,
 };
@@ -13,9 +13,17 @@ pub struct EditStatus {
     pub confirmation_token: Option<String>,
     pub enabled: bool,
     pub history_retained: bool,
+    pub selected_rolls_only: bool,
     pub blocked_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::core::order_edit::OrderEditSource>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MapEdit {
+    pub expected_revision: String,
+    pub after_node_id: Option<String>,
 }
 
 pub(crate) fn plan_enable(
@@ -24,15 +32,17 @@ pub(crate) fn plan_enable(
     catalog: &[RuntimeApparatusConfiguration],
     handled: &BTreeSet<String>,
 ) -> Result<(ProductionMapDefinition, Vec<OrderProgressBatch>), OrderEditError> {
-    plan_selection(previous, facts, catalog, handled, None)
+    plan_selection(previous, facts, catalog, handled, None, None, None)
 }
 
-pub(super) fn plan_selection(
+pub(crate) fn plan_selection(
     previous: &ProductionMapDefinition,
     facts: &MapEditFacts,
     catalog: &[RuntimeApparatusConfiguration],
     handled: &BTreeSet<String>,
     existing_stage: Option<&str>,
+    after_node: Option<&str>,
+    replaced_stage: Option<&str>,
 ) -> Result<(ProductionMapDefinition, Vec<OrderProgressBatch>), OrderEditError> {
     let invalid = |reason: &'static str| OrderEditError::Locked(reason);
     let configurations: BTreeMap<_, _> = catalog
@@ -42,40 +52,29 @@ pub(super) fn plan_selection(
     let Some(flexo) = catalog.iter().find(|a| supports(a)) else {
         return Err(invalid("Flexo apparati faol yoki sozlangan holatda emas"));
     };
-    if !previous.width_mm.is_some_and(|width| {
-        width.is_finite()
-            && width > 0.0
-            && super::super::pechat::apparatus_profile_can_handle_order(flexo, None, Some(width))
-    }) {
-        return Err(invalid(
-            "Bosma rulonining eni Flexo apparatiga mos kelmaydi yoki aniqlanmagan",
-        ));
-    }
-    let printers: BTreeSet<_> = previous
+    let sources: BTreeSet<_> = previous
         .nodes
         .iter()
         .filter(|node| {
             node.kind == ProductionMapNodeKind::Apparatus
-                && node
-                    .base_apparatus_id()
-                    .and_then(|id| configurations.get(&id))
-                    .is_some_and(|a| {
-                        a.runtime.execution_profile.operation == ExecutionOperation::Print
-                            && a.runtime.execution_profile.technology
-                                == ProcessTechnology::Rotogravure
-                    })
+                && !node.flexo_lak
+                && if let Some(after) = after_node {
+                    chain::stage_node_ids_match_for_map(previous, after, &node.id)
+                } else {
+                    node.base_apparatus_id()
+                        .and_then(|id| configurations.get(&id))
+                        .is_some_and(|a| is_metal_print(a))
+                }
         })
         .map(|node| node.id.as_str())
         .collect();
-    if printers.is_empty() {
-        return Err(invalid(
-            "Mapda Temir bosma topilmadi. Flexo lakni qo‘shib bo‘lmaydi",
-        ));
+    if sources.is_empty() {
+        return Err(invalid("Flexo lak ulanadigan bosqich topilmadi"));
     }
-    let print_groups: BTreeSet<_> = previous
+    let source_groups: BTreeSet<_> = previous
         .nodes
         .iter()
-        .filter(|node| printers.contains(node.id.as_str()))
+        .filter(|node| sources.contains(node.id.as_str()))
         .map(|node| {
             if node.alternative_group_id.is_empty() {
                 (false, node.id.as_str())
@@ -84,27 +83,25 @@ pub(super) fn plan_selection(
             }
         })
         .collect();
-    if print_groups.len() != 1 {
-        return Err(invalid(
-            "Mapda bir nechta mustaqil Temir bosma yo‘nalishi bor. Flexo lakni xavfsiz ulab bo‘lmaydi",
-        ));
+    if source_groups.len() != 1 {
+        return Err(invalid("Flexo lakni ulash uchun bitta yo‘nalishni tanlang"));
     }
     let outgoing: Vec<_> = previous
         .edges
         .iter()
-        .filter(|edge| printers.contains(edge.from.as_str()))
+        .filter(|edge| sources.contains(edge.from.as_str()))
         .collect();
     let destinations: BTreeSet<_> = outgoing.iter().map(|edge| edge.to.as_str()).collect();
     if destinations.is_empty() || outgoing.iter().any(|edge| !edge.branch.is_empty()) {
         return Err(invalid(
-            "Temir bosmadan keyingi yo‘nalish aniq emas. Mapni tekshiring",
+            "Tanlangan bosqichdan keyingi yo‘nalish aniq emas. Mapni tekshiring",
         ));
     }
     if previous.edges.iter().any(|edge| {
-        destinations.contains(edge.to.as_str()) && !printers.contains(edge.from.as_str())
+        destinations.contains(edge.to.as_str()) && !sources.contains(edge.from.as_str())
     }) {
         return Err(invalid(
-            "Bosmadan keyingi bosqich boshqa yo‘ldan ham oziqlanadi. Flexo lakni xavfsiz ulab bo‘lmaydi",
+            "Keyingi bosqichga boshqa yo‘l ham ulangan. Flexo lakni bu joyga ulab bo‘lmaydi",
         ));
     }
     let mut downstream = BTreeSet::new();
@@ -120,32 +117,40 @@ pub(super) fn plan_selection(
             );
         }
     }
-    if downstream.iter().any(|id| printers.contains(id)) {
-        return Err(invalid(
-            "Mapda ketma-ket bir nechta Temir bosma bosqichi bor. Flexo lak uchun yo‘nalish aniq emas",
-        ));
+    if downstream.iter().any(|id| sources.contains(id)) {
+        return Err(invalid("Flexo lak uchun yo‘nalish aniq emas"));
     }
     if facts.controls.iter().any(|c| {
         downstream.contains(c.stage_node_id.as_str())
             && (c.state != super::super::OrderControlState::Active || c.early_close.is_some())
     }) {
-        return Err(invalid(
-            "Bosmadan keyingi bosqich to‘xtatilgan yoki yopilgan.",
-        ));
+        return Err(invalid("Keyingi bosqich to‘xtatilgan yoki yopilgan."));
     }
     let locked = facts.locked_nodes(previous, false);
     let producer_ids: BTreeSet<_> = previous
         .nodes
         .iter()
-        .filter(|node| printers.contains(node.id.as_str()))
-        .filter_map(ProductionMapNode::base_apparatus_id)
+        .filter(|node| sources.contains(node.id.as_str()))
+        .flat_map(|node| {
+            [node.base_apparatus_id(), node.canonical_apparatus_id()]
+                .into_iter()
+                .flatten()
+        })
         .collect();
 
+    let from_source = |batch: &OrderProgressBatch| {
+        if !producer_ids.iter().any(|id| id.as_str() == batch.apparatus) {
+            return false;
+        }
+        let stage = batch.payload_json["stage_node_id"]
+            .as_str()
+            .unwrap_or_default();
+        stage.is_empty() || sources.contains(stage)
+    };
     let partial = existing_stage.is_some()
         || downstream.iter().any(|id| locked.contains(*id))
         || facts.batches.iter().any(|b| {
-            producer_ids.iter().any(|id| id.as_str() == b.apparatus)
-                && (handled.contains(&b.batch_id) || !wip_route::actionable_wip(b))
+            from_source(b) && (handled.contains(&b.batch_id) || !wip_route::actionable_wip(b))
         });
     let (excluded, unattributed_until) = if partial {
         let mut downstream_apparatuses: BTreeSet<_> = previous
@@ -166,7 +171,9 @@ pub(super) fn plan_selection(
     let mut next = previous.clone();
     let mut stage_id = "flexo_lak".to_string();
     let mut index = 1;
-    while next.nodes.iter().any(|node| node.id == stage_id) {
+    while replaced_stage == Some(stage_id.as_str())
+        || next.nodes.iter().any(|node| node.id == stage_id)
+    {
         stage_id = format!("flexo_lak_{index}");
         index += 1;
     }
@@ -176,10 +183,27 @@ pub(super) fn plan_selection(
     let last = next
         .nodes
         .iter()
-        .filter(|node| printers.contains(node.id.as_str()))
+        .filter(|node| sources.contains(node.id.as_str()))
         .max_by(|a, b| a.y.total_cmp(&b.y))
         .expect("printing node");
-    let (x, y) = (last.x + if partial { 250.0 } else { 0.0 }, last.y + 164.0);
+    let (mut x, y) = (
+        last.x
+            + if partial || after_node.is_some() {
+                350.0
+            } else {
+                0.0
+            },
+        last.y + 132.0,
+    );
+    if after_node.is_some() {
+        while next
+            .nodes
+            .iter()
+            .any(|node| (node.x - x).abs() < 330.0 && (node.y - y).abs() < 95.0)
+        {
+            x += 350.0;
+        }
+    }
     let first_downstream_y = next
         .nodes
         .iter()
@@ -189,7 +213,7 @@ pub(super) fn plan_selection(
         .unwrap_or(y + 164.0);
     let shift = (y + 164.0 - first_downstream_y).max(0.0);
     for node in &mut next.nodes {
-        if !partial && downstream.contains(node.id.as_str()) {
+        if !partial && after_node.is_none() && downstream.contains(node.id.as_str()) {
             node.y += shift;
         }
     }
@@ -201,20 +225,20 @@ pub(super) fn plan_selection(
     let index = next
         .nodes
         .iter()
-        .rposition(|node| printers.contains(node.id.as_str()))
+        .rposition(|node| sources.contains(node.id.as_str()))
         .unwrap()
         + 1;
     next.nodes.insert(index, stage);
     if !partial {
         next.edges
-            .retain(|edge| !printers.contains(edge.from.as_str()));
+            .retain(|edge| !sources.contains(edge.from.as_str()));
     }
     // Alternative presses may share one representative edge. Keep exactly
     // those original branches for the partial route.
     let lacquer_inputs: BTreeSet<_> = if partial {
         outgoing.iter().map(|edge| edge.from.as_str()).collect()
     } else {
-        printers.clone()
+        sources.clone()
     };
     next.edges
         .extend(lacquer_inputs.iter().map(|id| ProductionMapEdge {
@@ -242,6 +266,27 @@ pub(super) fn plan_selection(
         .map(|a| (a.runtime.apparatus_id.clone(), Arc::new(a.clone())))
         .collect();
     validate_route(&next, &owned)?;
+    let cut_ids = catalog
+        .iter()
+        .filter(|a| a.runtime.execution_profile.operation == ExecutionOperation::Cut)
+        .map(|a| a.runtime.apparatus_id.clone())
+        .collect();
+    let widths = super::super::automatic::stage_input_widths(&next, &stage_id, &cut_ids);
+    if widths.is_empty()
+        || widths.iter().any(|width| {
+            !width.is_finite()
+                || *width <= 0.0
+                || !super::super::pechat::apparatus_profile_can_handle_order(
+                    flexo,
+                    None,
+                    Some(*width),
+                )
+        })
+    {
+        return Err(invalid(
+            "Rulon eni Flexo apparatiga mos kelmaydi yoki aniqlanmagan",
+        ));
+    }
     super::super::compile_map(&next)?;
     let successors = super::super::chain::next_work_stages_for_node(&next, &stage_id);
     if partial
@@ -274,10 +319,7 @@ pub(super) fn plan_selection(
 
     let mut rerouted = Vec::new();
     for batch in &facts.batches {
-        let Some(apparatus) = ApparatusId::new(batch.apparatus.clone()).ok() else {
-            continue;
-        };
-        if !producer_ids.contains(&apparatus) {
+        if !from_source(batch) || !batch.action.records_progress_output() {
             continue;
         }
         if partial
@@ -300,7 +342,7 @@ pub(super) fn plan_selection(
         }
         if !wip_route::actionable_wip(batch) {
             return Err(invalid(
-                "Bosmadan chiqqan rulon allaqachon olingan yoki ishlatilgan. Flexo lakni qo‘shib bo‘lmaydi",
+                "Rulon allaqachon olingan yoki ishlatilgan. Flexo lakni qo‘shib bo‘lmaydi",
             ));
         }
         let mut updated = batch.clone();
@@ -322,13 +364,11 @@ pub(super) fn plan_selection(
                 .to_string()
         } else {
             return Err(invalid(
-                "Bosma rulonining avvalgi yo‘nalishi aniqlanmadi. QR tarixini tekshiring",
+                "Rulonning avvalgi yo‘nalishi aniqlanmadi. QR tarixini tekshiring",
             ));
         };
-        if !printers.contains(source.as_str()) {
-            return Err(invalid(
-                "Bosma rulonining qaysi bosqichdan chiqqani aniqlanmadi",
-            ));
+        if !sources.contains(source.as_str()) {
+            return Err(invalid("Rulonning qaysi bosqichdan chiqqani aniqlanmadi"));
         }
         let original_route = wip_route::resolve_wip_input_route(previous, batch).ok();
         updated.payload_json["flexo_lak_return_route"] = serde_json::json!({
