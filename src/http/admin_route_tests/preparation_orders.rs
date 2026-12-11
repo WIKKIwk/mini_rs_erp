@@ -361,6 +361,9 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     for (i, owner) in [MASTER, MASTER, OTHER_MASTER].into_iter().enumerate() {
         let worker = store.create_worker(owner, &format!("cut-worker-{i}"), "Cut worker", "Master")
             .await.unwrap();
+        store.set_worker_apparatus(
+            owner, &worker.id, crate::db::postgres_preparation::workers::WorkerApparatus::Preparation,
+        ).await.unwrap();
         sqlx::query("INSERT INTO mini_preparation_worker_credentials(worker_id, phone, credential_hash)
             VALUES ($1,$2,'fixture-hash')")
             .bind(&worker.id).bind(format!("+99890123000{i}"))
