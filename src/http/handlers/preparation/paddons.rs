@@ -41,6 +41,13 @@ async fn inventory_material_actor(
     headers: &HeaderMap,
 ) -> Result<(Principal, Vec<String>), ApiError> {
     let actor = paddon_actor(state, headers, false).await?;
+    inventory_material_scope(state, actor).await
+}
+
+async fn inventory_material_scope(
+    state: &AppState,
+    actor: Principal,
+) -> Result<(Principal, Vec<String>), ApiError> {
     if actor.role != PrincipalRole::MaterialTaminotchi
         || !state.admin.principal_has_capability(&actor, Capability::InventoryMovementManage).await
     {
@@ -54,7 +61,11 @@ async fn inventory_paddon_actor(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<(Principal, Vec<String>), ApiError> {
-    let (actor, item_groups) = inventory_material_actor(state, headers).await?;
+    let actor = paddon_actor(state, headers, false).await?;
+    if actor.role == PrincipalRole::TayyorlovMasteri {
+        return Ok((actor, Vec::new()));
+    }
+    let (actor, item_groups) = inventory_material_scope(state, actor).await?;
     if !state.admin.principal_has_capability(&actor, Capability::MaterialPaddonPack).await {
         return Err(error(PreparationError::Forbidden));
     }

@@ -710,6 +710,54 @@ async fn verify_guided_rezka(
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());
     let row = prep.production_journal_order("cut-master", "zakaz-600", 0, 30).await.unwrap().unwrap();
     assert_eq!(row["order"]["roll_count"], 1);
+
+    let paddon_code = "XP-C0FFEE0100000002";
+    sqlx::query(
+        "INSERT INTO mini_raw_material_paddons
+            (id,code,owner_role,owner_ref,warehouse_id,request_id,request_json)
+         VALUES ('guided-paddon',$1,'tayyorlov_masteri','cut-master','split-w','guided-paddon','{}')",
+    )
+    .bind(paddon_code)
+    .execute(pool)
+    .await
+    .unwrap();
+    let master = master.principal;
+    let final_outputs = finals["outputs"].as_array().unwrap();
+    let mut final_ids: Vec<_> = final_outputs
+        .iter()
+        .map(|output| output["stock_id"].as_str().unwrap())
+        .collect();
+    final_ids.sort_unstable();
+    let options = |ids: &[&str]| serde_json::from_value(json!({"asset_refs": ids})).unwrap();
+    let candidates = prep.inventory_paddon_options(&master, &[], options(&final_ids)).await.unwrap();
+    assert_eq!(candidates["paddons"][0]["paddon_code"], paddon_code);
+    let intermediate = children["outputs"][1]["stock_id"].as_str().unwrap();
+    assert!(matches!(prep.inventory_paddon_options(&master, &[], options(&[intermediate])).await,
+        Err(PreparationError::Conflict(_))));
+    let other_master = Principal { ref_: "split-2".into(), ..master.clone() };
+    assert!(matches!(prep.inventory_paddon_options(&other_master, &[], options(&final_ids)).await,
+        Err(PreparationError::Conflict(_))));
+
+    let attach = || serde_json::from_value(json!({
+        "asset_refs": final_ids, "code": paddon_code, "request_id": "guided-attach-finals",
+    })).unwrap();
+    let packed = prep.attach_inventory_rolls(&master, &[], attach()).await.unwrap();
+    assert_eq!(packed["asset_refs"], json!(final_ids));
+    assert_eq!(prep.attach_inventory_rolls(&master, &[], attach()).await.unwrap(), packed);
+    let contents: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT s.barcode, s.status, u.unit_kg::text FROM mini_raw_material_paddon_units u
+         JOIN mini_raw_material_stock s ON s.id = u.stock_id WHERE u.paddon_id = 'guided-paddon'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(contents.len(), 2);
+    for output in final_outputs {
+        let barcode = output["barcode"].as_str().unwrap();
+        let (_, status, kg) = contents.iter().find(|(qr, _, _)| qr == barcode).unwrap();
+        assert_eq!(status, "on_paddon");
+        assert_eq!(quantity(kg, false).unwrap(), quantity(output["kg"].as_str().unwrap(), false).unwrap());
+    }
 }
 
 async fn verify_packed_roll_split(
