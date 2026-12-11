@@ -18,6 +18,7 @@ mod tests {
             has_qolip_spec: false,
             is_in_use: false,
             unavailable_reason: String::new(),
+            in_use_source: String::new(),
         }
     }
 

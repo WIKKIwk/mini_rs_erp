@@ -160,6 +160,7 @@ async fn batch_product_spec_save_is_atomic() {
             has_qolip_spec: false,
             is_in_use: false,
             unavailable_reason: String::new(),
+            in_use_source: String::new(),
         }])
         .await;
     let service = QolipService::new(store);
@@ -240,6 +241,7 @@ async fn order_start_accepts_slash_code_without_inventing_checkout() {
             has_qolip_spec: false,
             is_in_use: false,
             unavailable_reason: String::new(),
+            in_use_source: String::new(),
         }])
         .await;
     let service = QolipService::new(store);
@@ -302,6 +304,7 @@ async fn legacy_stocked_qolip_can_be_promoted_to_colored_spec() {
             has_qolip_spec: false,
             is_in_use: false,
             unavailable_reason: String::new(),
+            in_use_source: String::new(),
         }])
         .await;
     let service = QolipService::new(store.clone());
@@ -368,6 +371,7 @@ async fn order_start_accepts_existing_checkout_for_same_worker() {
             has_qolip_spec: false,
             is_in_use: false,
             unavailable_reason: String::new(),
+            in_use_source: String::new(),
         }])
         .await;
     let service = QolipService::new(store);
@@ -499,6 +503,7 @@ async fn order_start_rejects_qolip_from_another_finished_product_group() {
             has_qolip_spec: false,
             is_in_use: false,
             unavailable_reason: String::new(),
+            in_use_source: String::new(),
         }])
         .await;
     let service = QolipService::new(store);
@@ -572,6 +577,7 @@ async fn order_start_rejects_another_products_qolip_from_same_group() {
                 has_qolip_spec: false,
                 is_in_use: false,
                 unavailable_reason: String::new(),
+                in_use_source: String::new(),
             },
             QolipProduct {
                 is_extension: false,
@@ -588,6 +594,7 @@ async fn order_start_rejects_another_products_qolip_from_same_group() {
                 has_qolip_spec: false,
                 is_in_use: false,
                 unavailable_reason: String::new(),
+                in_use_source: String::new(),
             },
         ])
         .await;

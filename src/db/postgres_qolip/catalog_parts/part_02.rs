@@ -148,7 +148,8 @@ pub(super) async fn load_products_inner(
             FROM legacy_checkouts checkout
         ),
         visible_sources AS (
-            SELECT source.*, COALESCE(unavailable.reason, '') AS unavailable_reason
+            SELECT source.*, COALESCE(unavailable.reason, '') AS unavailable_reason,
+                   COALESCE(unavailable.in_use_source, '') AS in_use_source
             FROM qolip_sources source
             LEFT JOIN unavailable_molds unavailable ON unavailable.code_key = lower(btrim(source.qolip_code))
             WHERE ($5::text[] IS NULL OR lower(btrim(source.warehouse)) = ANY($5))
@@ -191,6 +192,7 @@ pub(super) async fn load_products_inner(
                 source.warehouse,
                 source.color,
                 COALESCE(source.unavailable_reason, '') AS unavailable_reason,
+                COALESCE(source.in_use_source, '') AS in_use_source,
                 COALESCE(source.is_extension, false) AS is_extension,
                 source.qolip_code IS NOT NULL AS has_qolip_spec
             FROM eligible_items items
@@ -225,7 +227,8 @@ pub(super) async fn load_products_inner(
             product.has_qolip_spec,
             product.is_extension,
             product.unavailable_reason = 'qolip_in_use' AS is_in_use,
-            product.unavailable_reason
+            product.unavailable_reason,
+            product.in_use_source
         FROM product_rows product
         LEFT JOIN mini_qolip_product_specs set_spec ON lower(set_spec.qolip_code) = lower(product.qolip_code)
         LEFT JOIN customers_per_item customers ON customers.item_code = lower(product.code)
@@ -269,6 +272,7 @@ pub(super) async fn load_products_inner(
             has_qolip_spec: row.has_qolip_spec,
             is_in_use: row.is_in_use,
             unavailable_reason: row.unavailable_reason,
+            in_use_source: row.in_use_source,
         })
         .collect())
 }

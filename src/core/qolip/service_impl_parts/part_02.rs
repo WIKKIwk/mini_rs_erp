@@ -151,6 +151,19 @@ impl QolipService {
             .await
     }
 
+    pub(crate) async fn checkout_product_names(
+        &self,
+        checkouts: &[QolipCheckout],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>, QolipError> {
+        let codes = checkouts
+            .iter()
+            .map(|checkout| checkout.qolip_code.trim().to_lowercase())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.store.checkout_product_names(&codes).await
+    }
+
     pub async fn open_checkouts_for_worker(
         &self,
         worker_refs: &[String],

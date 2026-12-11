@@ -43,6 +43,7 @@ impl MemoryQolipStore {
                 has_qolip_spec: true,
                 is_in_use: false,
                 unavailable_reason: String::new(),
+                in_use_source: String::new(),
             });
         }
         Ok(spec)
@@ -97,6 +98,7 @@ impl MemoryQolipStore {
                     has_qolip_spec: true,
                     is_in_use: false,
                     unavailable_reason: String::new(),
+                    in_use_source: String::new(),
                 });
             }
         }

@@ -228,11 +228,8 @@ async fn verify_http_catalog(pool: &sqlx::PgPool) {
     );
 }
 
-#[tokio::test]
-#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL; creates an isolated database"]
-async fn qolip_catalog_postgres_pages_match_visible_inventory_and_details_are_unbounded() {
+async fn postgres_catalog_fixture() -> (sqlx::PgPool, sqlx::PgPool, String) {
     use mini_rs_erp::db::postgres::apply_postgres_migrations_through_version;
-    use mini_rs_erp::db::postgres_qolip::PostgresQolipStore;
     let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL")
         .expect("isolated PostgreSQL test admin URL");
     let database = format!("qolip_catalog_{:032x}", rand::random::<u128>());
@@ -309,6 +306,14 @@ async fn qolip_catalog_postgres_pages_match_visible_inventory_and_details_are_un
         VALUES ('locked', 'unused', 'A', 'Molds A', 'ITEM-000', 'Duplicate name',
             'ITEM-000-MOLD-1', 40, 1, 'worker', 'Worker', 'qolipchi', 'owner-a');
     "#).execute(&pool).await.unwrap();
+    (admin, pool, database)
+}
+
+#[tokio::test]
+#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL; creates an isolated database"]
+async fn qolip_catalog_postgres_pages_match_visible_inventory_and_details_are_unbounded() {
+    use mini_rs_erp::db::postgres_qolip::PostgresQolipStore;
+    let (admin, pool, database) = postgres_catalog_fixture().await;
     let store = PostgresQolipStore::new(pool.clone());
     for allowed in [
         None,
@@ -405,6 +410,87 @@ async fn qolip_catalog_postgres_pages_match_visible_inventory_and_details_are_un
     );
     verify_http_catalog(&pool).await;
     verify_archive_availability(&pool).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE \"{database}\" WITH (FORCE)"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL; creates an isolated database"]
+async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use mini_rs_erp::db::postgres::canonical_apparatus_service;
+    use mini_rs_erp::db::postgres_qolip::PostgresQolipStore;
+
+    let (admin, pool, database) = postgres_catalog_fixture().await;
+    canonical_apparatus_service(pool.clone())
+        .bootstrap_factory_defaults()
+        .await
+        .unwrap();
+    for migration in [
+        include_str!("../migrations/postgres/0225_item_cover_images.sql"),
+        include_str!("../migrations/postgres/0236_manual_item_cover_images.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+    }
+    sqlx::raw_sql(r#"
+        INSERT INTO mini_warehouses (id, name, parent_warehouse)
+        VALUES ('catalog-block-a', 'A', 'Molds A');
+        INSERT INTO mini_qolip_set_products
+            (set_id, item_code, created_by_role, created_by_ref, created_by_name)
+        VALUES ('set-ITEM-000', 'ITEM-002', 'admin', 'admin', 'Admin');
+        INSERT INTO mini_order_run_sessions
+            (session_id, apparatus, canonical_apparatus_id, order_id, status, payload_json)
+        VALUES ('catalog-qolip-run', 'apparatus:default:bosma_8', 'apparatus:default:bosma_8',
+            'catalog-order-image', 'active',
+            '{"qolip_lock_owner":true,"qolip_codes":["ITEM-000-MOLD-1","ITEM-000-MOLD-2"]}');
+    "#)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    {
+        let (mut state, _files) = test_state();
+        state.qolip = QolipService::new(Arc::new(PostgresQolipStore::new(pool.clone())));
+        let token = session_for(&state, PrincipalRole::Qolipchi, "owner-a").await;
+        let app = build_router(state);
+
+        for item in ["ITEM-000", "ITEM-002"] {
+            let id = URL_SAFE_NO_PAD.encode(item);
+            let uri = format!("/v1/mobile/qolip/products/detail?id=qp1.{id}");
+            let response = app.clone().oneshot(request("GET", &uri, &token)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = json_body(response).await;
+            let molds = body["products"].as_array().unwrap();
+            for (code, source) in [
+                ("ITEM-000-MOLD-1", "checkout"),
+                ("ITEM-000-MOLD-2", "apparatus"),
+            ] {
+                let mold = molds.iter().find(|mold| mold["qolip_code"] == code).unwrap();
+                assert_eq!(mold["is_in_use"], true);
+                assert_eq!(mold["unavailable_reason"], "qolip_in_use");
+                assert_eq!(mold["in_use_source"], source);
+            }
+        }
+
+        let response = app
+            .oneshot(request("GET", "/v1/mobile/qolip/checkouts", &token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        assert_eq!(body["checkouts"].as_array().unwrap().len(), 1);
+        let debt = &body["checkouts"][0];
+        assert_eq!(debt["id"], "locked");
+        assert_eq!(debt["item_name"], "Duplicate name");
+        assert_eq!(
+            debt["compatible_product_names"],
+            serde_json::json!(["Duplicate name", "Product 002"])
+        );
+    }
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE \"{database}\" WITH (FORCE)"))
         .execute(&admin)

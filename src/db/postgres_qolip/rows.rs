@@ -23,6 +23,7 @@ pub(super) struct QolipProductRow {
     pub(super) has_qolip_spec: bool,
     pub(super) is_in_use: bool,
     pub(super) unavailable_reason: String,
+    pub(super) in_use_source: String,
 }
 
 #[derive(sqlx::FromRow)]

@@ -342,6 +342,13 @@ impl QolipStorePort for PostgresQolipStore {
         load_checkouts(&self.pool, block, allowed_blocks, status, limit).await
     }
 
+    async fn checkout_product_names(
+        &self,
+        mold_codes: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>, QolipError> {
+        checkouts::load_checkout_product_names(&self.pool, mold_codes).await
+    }
+
     async fn open_checkouts_for_worker(
         &self,
         worker_refs: &[String],

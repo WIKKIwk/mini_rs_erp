@@ -274,6 +274,27 @@ pub(super) async fn load_checkouts(
     Ok(rows.into_iter().map(row_to_checkout).collect())
 }
 
+pub(super) async fn load_checkout_product_names(
+    pool: &PgPool,
+    mold_codes: &[String],
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, QolipError> {
+    if mold_codes.is_empty() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let rows = sqlx::query_as::<_, (String, Vec<String>)>(
+        "SELECT link.qolip_code_key, array_agg(DISTINCT btrim(item.name) ORDER BY btrim(item.name))
+         FROM mini_qolip_effective_product_molds link
+         JOIN mini_items item ON item.code = link.item_code
+         WHERE link.qolip_code_key = ANY($1) AND btrim(item.name) <> ''
+         GROUP BY link.qolip_code_key",
+    )
+    .bind(mold_codes)
+    .fetch_all(pool)
+    .await
+    .map_err(super::reworks::storage_error)?;
+    Ok(rows.into_iter().collect())
+}
+
 pub(super) async fn load_open_checkout_by_qolip_code(
     pool: &PgPool,
     qolip_code: &str,

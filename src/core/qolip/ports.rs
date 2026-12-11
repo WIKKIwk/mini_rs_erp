@@ -297,6 +297,12 @@ pub trait QolipStorePort: Send + Sync {
         status: &str,
         limit: usize,
     ) -> Result<Vec<QolipCheckout>, QolipError>;
+    async fn checkout_product_names(
+        &self,
+        _mold_codes: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>, QolipError> {
+        Ok(std::collections::BTreeMap::new())
+    }
     async fn open_checkouts_for_worker(
         &self,
         worker_refs: &[String],

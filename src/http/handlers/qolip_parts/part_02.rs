@@ -1,4 +1,12 @@
 
+#[derive(Serialize)]
+struct QolipCheckoutResponse<'a> {
+    #[serde(flatten)]
+    checkout: &'a crate::core::qolip::QolipCheckout,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    compatible_product_names: &'a [String],
+}
+
 pub async fn checkouts(
     State(state): State<AppState>,
     method: Method,
@@ -41,9 +49,20 @@ pub async fn checkouts(
                     visible.push(checkout);
                 }
             }
+            let product_names = state.qolip.checkout_product_names(&visible).await.map_err(qolip_error)?;
+            let checkouts = visible
+                .iter()
+                .map(|checkout| QolipCheckoutResponse {
+                    checkout,
+                    compatible_product_names: product_names
+                        .get(&checkout.qolip_code.trim().to_lowercase())
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                })
+                .collect::<Vec<_>>();
             Ok(Json(serde_json::json!({
                 "ok": true,
-                "checkouts": visible,
+                "checkouts": checkouts,
             })))
         }
         Method::POST => {

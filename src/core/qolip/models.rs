@@ -30,6 +30,8 @@ pub struct QolipProduct {
     pub is_in_use: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unavailable_reason: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub in_use_source: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
