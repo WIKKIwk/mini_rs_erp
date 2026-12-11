@@ -688,19 +688,19 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     .execute(&fixture.pool)
     .await
     .unwrap();
-    let first_day = "/v1/mobile/waste/daily?date=2026-12-08";
-    let next_day = "/v1/mobile/waste/daily?date=2026-12-09";
-    for (path, expected) in [(first_day, 125.0), (next_day, 20.5)] {
-        let (status, report) = call("GET", path, token, Value::Null).await;
-        assert_eq!(status, StatusCode::OK, "{report}");
-        assert_eq!(report["unit"], "m");
-        assert_eq!(report["entries"].as_array().unwrap().len(), 1);
-        assert_eq!(report["entries"][0]["quantity"].as_f64(), Some(expected));
+    // The worker's scoped cutting routes do not include the general waste
+    // endpoint. Verify the same per-worker and business-date bounds in its store.
+    for (day, expected) in [(8, 125.0), (9, 20.5)] {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        let entries = store.daily_cutting_remainders(&workers[winner].1, date).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["quantity"].as_f64(), Some(expected));
+        assert!(store.daily_cutting_remainders(&workers[1-winner].1, date)
+            .await.unwrap().is_empty());
     }
-    let (status, other_report) = call("GET", first_day, &workers[1-winner].0, Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{other_report}");
-    assert_eq!(other_report["entries"], json!([]));
-    assert_eq!(call("GET", first_day, &fixture.master, Value::Null).await.0, StatusCode::FORBIDDEN);
+    let waste = "/v1/mobile/waste/daily?date=2026-12-08";
+    assert_eq!(call("GET", waste, token, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call("GET", waste, &fixture.master, Value::Null).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call("GET", &format!("{CUT}/daily"), &workers[1-winner].0, Value::Null)
         .await.1["jobs"], json!([]));
     let (_, next) = call("GET", &queue, token, Value::Null).await;
