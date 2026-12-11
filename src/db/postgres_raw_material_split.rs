@@ -2,7 +2,7 @@ use crate::core::{
     auth::models::{Principal, PrincipalRole},
     gscale::{epc::GscaleEpcGenerator, ports::EpcSource},
     inventory_movements::inventory_role_code,
-    preparation::PreparationError,
+    preparation::{PreparationError, cutting_work::{CuttingPlan, automatic_guided_roll}},
     raw_material_split::*,
 };
 use crate::db::postgres_preparation::paddons::issue_prepared_roll_for_split;
@@ -11,7 +11,7 @@ use crate::db::postgres_preparation::{
     workers::{configured_rezka, lock_worker_membership, locked_apparatus_settings},
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 
 impl From<sqlx::Error> for SplitError {
     fn from(error: sqlx::Error) -> Self {
@@ -86,13 +86,49 @@ impl PreparationRezkaScope {
         Ok(Self { master, stage, setup })
     }
 
-    fn check_source(&self, source: &Value) -> Result<(), SplitError> {
-        if source["preparation_owner_ref"].as_str() != Some(self.master.as_str())
-            || source["guided_roll"].is_null()
-        {
+    async fn resolve_source(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        source: &mut Value,
+    ) -> Result<bool, SplitError> {
+        if source["preparation_owner_ref"].as_str() != Some(self.master.as_str()) {
             return Err(SplitError::Forbidden);
         }
-        Ok(())
+        if !source["guided_roll"].is_null() {
+            return Ok(false);
+        }
+
+        // Rolls posted before automatic layouts can use their original cutting job.
+        let plan: Option<Json<CuttingPlan>> = sqlx::query_scalar(
+            "SELECT j.plan FROM mini_raw_material_stock s
+             JOIN mini_gscale_receipts r ON r.name=s.source_receipt_id AND r.barcode=s.barcode
+             JOIN mini_preparation_cutting_jobs j ON j.id::text=r.payload_json->>'cutting_job_id'
+             WHERE s.id=$1 AND r.status='submitted' AND r.payload_json->>'actor_role'='tayyorlov_masteri'
+             AND r.payload_json->>'actor_ref'=$2 AND j.submitted_by=$2
+             AND COALESCE(r.payload_json#>>'{order_assignment,order_id}','')=''",
+        )
+        .bind(source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?)
+        .bind(&self.master)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let missing = SplitError::Invalid("Bu rulon uchun avtomatik Rezka sxemasi mavjud emas");
+        let Some(Json(plan)) = plan else { return Err(missing) };
+        let layout = match plan.guided_roll {
+            Some(layout) => layout,
+            None => {
+                let width = source["width_mm"].as_str().and_then(|value| value.parse().ok())
+                    .ok_or(SplitError::StoreFailed)?;
+                automatic_guided_roll(self.setup.clone(), &plan.orders, &plan.variants,
+                    plan.extra_width_mm, width, None)
+                    .map_err(|error| match error {
+                        PreparationError::Invalid(message) => SplitError::Invalid(message),
+                        _ => SplitError::StoreFailed,
+                    })?
+                    .ok_or(missing)?
+            }
+        };
+        source["guided_roll"] = json!(layout);
+        Ok(true)
     }
 
     pub(crate) fn allows_cut(&self, cut: &guided::GuidedCut<'_>, input_width: i64) -> bool {
@@ -201,7 +237,7 @@ impl PostgresRawMaterialSplitStore {
         let mut tx = self.pool.begin().await?;
         let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
         let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
-        let source = sqlx::query_scalar(&format!(
+        let mut source = sqlx::query_scalar(&format!(
             "SELECT {SOURCE_JSON} FROM mini_raw_material_stock s {PACKED_ROLL}
             WHERE lower(s.barcode)=lower($2) AND {SCOPE} AND {SPLITTABLE}"
         ))
@@ -212,7 +248,7 @@ impl PostgresRawMaterialSplitStore {
         .await?
         .ok_or(SplitError::Forbidden)?;
         if let Some(scope) = &scope {
-            scope.check_source(&source)?;
+            scope.resolve_source(&mut tx, &mut source).await?;
         }
         tx.commit().await?;
         Ok((source, scope))
@@ -278,21 +314,16 @@ impl PostgresRawMaterialSplitStore {
         let difference = source_kg as i128 - output_kg as i128 - waste as i128;
         // Lock before testing availability so concurrent consumers see the latest committed state.
         let row = sqlx::query(&format!(
-            "SELECT {SOURCE_JSON} AS source,s.source_receipt_id,s.payload_json
+            "SELECT {SOURCE_JSON} AS source,s.id,s.warehouse,s.source_receipt_id,s.payload_json
             FROM mini_raw_material_stock s WHERE lower(s.barcode)=lower($1) FOR UPDATE OF s"
         ))
         .bind(input.source_barcode.trim())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(SplitError::Forbidden)?;
-        let source: Value = row.try_get("source")?;
-        if let Some(scope) = &scope {
-            scope.check_source(&source)?;
-        }
-        let parent = source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?;
-        let warehouse = source["warehouse"]
-            .as_str()
-            .ok_or(SplitError::StoreFailed)?;
+        let mut source: Value = row.try_get("source")?;
+        let parent: &str = row.try_get("id")?;
+        let warehouse: &str = row.try_get("warehouse")?;
         let authorized: Option<String> = sqlx::query_scalar(
             "SELECT w.name FROM mini_warehouses w
             JOIN mini_warehouse_assignments a ON lower(a.warehouse_name)=lower(w.name)
@@ -317,6 +348,11 @@ impl PostgresRawMaterialSplitStore {
         .ok_or(SplitError::Conflict(
             "Rulon band, ko‘chirilmoqda yoki allaqachon ishlatilgan",
         ))?;
+        let recovered_layout = if let Some(scope) = &scope {
+            scope.resolve_source(&mut tx, &mut source).await?
+        } else {
+            false
+        };
         // Assignment and stock consumers all lock the source stock first. Keep
         // the preparation commitment while replacing its physical roll.
         let assignment = sqlx::query("SELECT order_id,apparatus,canonical_apparatus_id,item_group,payload_json
@@ -407,9 +443,13 @@ impl PostgresRawMaterialSplitStore {
         let owner: Value=sqlx::query_scalar("SELECT jsonb_build_object('role',owner_role,'ref',owner_ref,'name',owner_display_name)
             FROM mini_raw_material_events WHERE lower(barcode)=lower($1) AND owner_ref<>'' ORDER BY id DESC LIMIT 1")
             .bind(&input.source_barcode).fetch_optional(&mut *tx).await?.unwrap_or(json!({}));
+        let mut parent_update = json!({"raw_material_split_id":id});
+        if recovered_layout {
+            parent_update["guided_roll"] = source["guided_roll"].clone();
+        }
         sqlx::query("UPDATE mini_raw_material_stock SET qty=0,status='consumed',
-            payload_json=payload_json || jsonb_build_object('raw_material_split_id',$2::text),updated_at=now() WHERE id=$1")
-            .bind(parent).bind(&id).execute(&mut *tx).await?;
+            payload_json=payload_json || $2::jsonb,updated_at=now() WHERE id=$1")
+            .bind(parent).bind(parent_update).execute(&mut *tx).await?;
         let epcs = GscaleEpcGenerator::new();
         let mut outputs = Vec::new();
         for (index, (line, requested)) in quantities.iter().zip(&input.outputs).enumerate() {

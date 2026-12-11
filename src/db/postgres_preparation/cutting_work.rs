@@ -203,6 +203,7 @@ async fn resolve_cutting_plan(
     tx: &mut Transaction<'_, Postgres>,
     master: &str,
     request: &CuttingPlanRequest,
+    previous_layout: Option<&crate::core::raw_material_split::guided::GuidedRoll>,
 ) -> Result<CuttingPlan, PreparationError> {
     let catalog =
         PostgresPreparationStore::order_list_catalog_tx(tx, master, "", true, Some(&request.material_id))
@@ -240,7 +241,7 @@ async fn resolve_cutting_plan(
     .bind(master)
     .fetch_one(&mut **tx)
     .await?;
-    let mut plan = request.resolve(material_name, &candidates, &settings)?;
+    let mut plan = request.resolve(material_name, &candidates, &settings, previous_layout)?;
     if let Some(warehouse) = request.warehouse.as_deref() {
         plan.warehouse = Some(cutting_warehouse(tx, master, Some(warehouse)).await?);
         cutting_receipt_item(tx, &plan).await?;
@@ -475,7 +476,7 @@ impl PostgresPreparationStore {
         } else {
             None
         };
-        let mut plan = resolve_cutting_plan(&mut tx, master, &request).await?;
+        let mut plan = resolve_cutting_plan(&mut tx, master, &request, None).await?;
         plan.preparation_formula =
             Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?);
 
@@ -547,10 +548,10 @@ impl PostgresPreparationStore {
         if job.revision != edit.revision {
             return Err(PreparationError::Conflict("Bichim yangilangan. Tahrirlashni qayta oching."));
         }
-        if job.plan.guided_roll.is_some() && edit.plan.lane_order.is_empty() {
-            return Err(PreparationError::Invalid("Mavjud Rezka kadr tartibini tasdiqlang"));
+        let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan, job.plan.guided_roll.as_ref()).await?;
+        if job.plan.guided_roll.is_some() && plan.guided_roll.is_none() {
+            return Err(PreparationError::Invalid("Mavjud Rezka sxemasi kamida ikkita kadr va variantsiz bichim talab qiladi"));
         }
-        let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan).await?;
         plan.preparation_formula = match edit.plan.formula_variant_id.as_deref() {
             Some(variant) => Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?),
             None if plan.material_id == job.plan.material_id => job.plan.preparation_formula.clone(),

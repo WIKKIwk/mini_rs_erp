@@ -572,9 +572,9 @@ async fn verify_guided_rezka(
     assert!(prep.legacy_rezka_layout("split-2", &barcode, Some((revision, &order_ids))).await.is_err());
     assert!(prep.legacy_rezka_layout("cut-master", &barcode, Some(("stale", &order_ids))).await.is_err());
     assert!(prep.legacy_rezka_layout("cut-master", &barcode, Some((revision, &order_ids[..3]))).await.is_err());
-    prep.legacy_rezka_layout("cut-master", &barcode, Some((revision, &order_ids))).await.unwrap();
 
-    let source = store.source(&actor.ref_, &barcode).await.unwrap();
+    prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Large).await.unwrap();
+    let (source, _) = store.preparation_source(&worker.ref_, &barcode).await.unwrap();
     let layout = guided_roll(&source).unwrap().unwrap();
     let suggestion = layout.cut("2500").unwrap().unwrap();
     assert_eq!(suggestion.cut_positions_mm.iter().map(|s| quantity(s, false).unwrap()).collect::<Vec<_>>(), [1_300_000_000]);
@@ -609,6 +609,10 @@ async fn verify_guided_rezka(
     assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
     let children = store.split(&worker, cut.clone()).await.unwrap();
     assert_eq!(store.split(&worker, cut).await.unwrap(), children);
+    let parent_has_layout: bool = sqlx::query_scalar(
+        "SELECT payload_json ? 'guided_roll' FROM mini_raw_material_stock WHERE barcode=$1",
+    ).bind(&barcode).fetch_one(pool).await.unwrap();
+    assert!(parent_has_layout);
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["warehouses"], json!(["Raw W"]));
 
     let first = children["outputs"][0]["barcode"].as_str().unwrap();

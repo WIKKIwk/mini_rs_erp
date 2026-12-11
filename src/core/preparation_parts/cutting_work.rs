@@ -143,6 +143,7 @@ impl CuttingPlanRequest {
         material_name: String,
         candidates: &BTreeMap<String, CuttingCandidate>,
         settings: &Value,
+        previous_layout: Option<&GuidedRoll>,
     ) -> Result<CuttingPlan, PreparationError> {
         let changed = || PreparationError::Conflict("Bichim o‘zgargan. Qayta hisoblang.");
         let (min, max, extra, budget) = limits(settings, self.micron)?;
@@ -208,7 +209,7 @@ impl CuttingPlanRequest {
         if width < min - EPS || width > max + EPS || !same(width, self.width_mm) {
             return Err(changed());
         }
-        let guided_roll = self.guided_roll(settings, &orders, extra)?;
+        let guided_roll = self.guided_roll(settings, &orders, extra, previous_layout)?;
         Ok(CuttingPlan {
             material_id: self.material_id.clone(),
             material_name,
@@ -229,14 +230,63 @@ impl CuttingPlanRequest {
         settings: &Value,
         orders: &[CuttingPlanOrder],
         extra: f64,
+        previous_layout: Option<&GuidedRoll>,
     ) -> Result<Option<GuidedRoll>, PreparationError> {
-        if self.lane_order.is_empty() {
+        if !self.lane_order.is_empty() {
+            return build_guided_roll(
+                settings, orders, &self.variants, &self.lane_order, extra, self.width_mm,
+            ).map(Some);
+        }
+        if settings["rezka_apparatus_enabled"] != true || !needs_rezka(orders, &self.variants) {
             return Ok(None);
         }
-        Ok(Some(build_guided_roll(
-            settings, orders, &self.variants, &self.lane_order, extra, self.width_mm,
-        )?))
+        automatic_guided_roll(rezka_setup(settings)?, orders, &self.variants, extra,
+            self.width_mm, previous_layout)
     }
+}
+
+fn needs_rezka(orders: &[CuttingPlanOrder], variants: &[CuttingVariantInput]) -> bool {
+    variants.is_empty() && orders.iter().map(|order| u64::from(order.dimensions.lanes)).sum::<u64>() >= 2
+}
+
+pub(crate) fn automatic_guided_roll(
+    setup: RezkaSetup,
+    orders: &[CuttingPlanOrder],
+    variants: &[CuttingVariantInput],
+    extra: f64,
+    width: f64,
+    previous_layout: Option<&GuidedRoll>,
+) -> Result<Option<GuidedRoll>, PreparationError> {
+    if !needs_rezka(orders, variants) {
+        return Ok(None);
+    }
+    let count: u64 = orders.iter().map(|order| u64::from(order.dimensions.lanes)).sum();
+    if count > 100 {
+        return Err(PreparationError::Invalid("Rezka sxemasida ko‘pi bilan 100 ta kadr bo‘lishi mumkin"));
+    }
+    let mut remaining: BTreeMap<_, _> = orders
+        .iter()
+        .map(|order| (order.order_id.as_str(), order.dimensions.lanes))
+        .collect();
+    let mut lane_order = Vec::with_capacity(count as usize);
+    // Keep the existing layout of a pending job while retaining its surviving lanes.
+    if let Some(previous) = previous_layout {
+        for lane in &previous.lanes {
+            if let Some(left) = remaining.get_mut(lane.order_id.as_str())
+                && *left > 0
+            {
+                lane_order.push(lane.order_id.as_str());
+                *left -= 1;
+            }
+        }
+    }
+    for order in orders {
+        lane_order.extend(std::iter::repeat_n(
+            order.order_id.as_str(),
+            remaining[order.order_id.as_str()] as usize,
+        ));
+    }
+    guided_roll_for_order(setup, orders, &lane_order, extra, width).map(Some)
 }
 
 pub(crate) fn build_guided_roll(
@@ -252,14 +302,29 @@ pub(crate) fn build_guided_roll(
             "Rezka yo‘nalishi uchun apparat va variantsiz bichim kerak",
         ));
     }
-    if !(2..=100).contains(&lane_order.len()) {
-        return Err(PreparationError::Invalid(
-            "Rezka uchun 2–100 ta kadr tartibini tasdiqlang",
-        ));
-    }
+    let lane_order: Vec<_> = lane_order.iter().map(String::as_str).collect();
+    guided_roll_for_order(rezka_setup(settings)?, orders, &lane_order, extra, width)
+}
+
+fn rezka_setup(settings: &Value) -> Result<RezkaSetup, PreparationError> {
     let mut setup: RezkaSetup = serde_json::from_value(settings["rezka_setup"].clone())
         .map_err(|_| PreparationError::Invalid("Katta va Kichik Rezka apparatlarini sozlang"))?;
     setup.use_preparation_apparatus();
+    Ok(setup)
+}
+
+fn guided_roll_for_order(
+    setup: RezkaSetup,
+    orders: &[CuttingPlanOrder],
+    lane_order: &[&str],
+    extra: f64,
+    width: f64,
+) -> Result<GuidedRoll, PreparationError> {
+    if !(2..=100).contains(&lane_order.len()) {
+        return Err(PreparationError::Invalid(
+            "Rezka sxemasida 2–100 ta kadr bo‘lishi kerak",
+        ));
+    }
     let mut remaining: BTreeMap<_, _> = orders
         .iter()
         .map(|order| (order.order_id.as_str(), (order, order.dimensions.lanes)))
@@ -268,7 +333,7 @@ pub(crate) fn build_guided_roll(
     let invalid =
         || PreparationError::Invalid("Kadrlar tartibi bichimdagi buyurtma va sonlarga mos emas");
     for id in lane_order {
-        let (order, count) = remaining.get_mut(id.as_str()).ok_or_else(invalid)?;
+        let (order, count) = remaining.get_mut(id).ok_or_else(invalid)?;
         *count = count.checked_sub(1).ok_or_else(invalid)?;
         let width = crate::core::quantity::erp_quantity_to_units(order.dimensions.width_mm)
             .filter(|n| *n > 0)
@@ -468,8 +533,51 @@ impl CuttingCommand {
 
 #[cfg(test)]
 mod tests {
-    use super::CuttingCommand;
+    use super::{CuttingCandidate, CuttingCommand, CuttingPlanRequest, PreparationError};
     use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn rezka_layout_is_saved_without_lane_confirmation_and_selects_the_machine() {
+        let settings = json!({
+            "mouth_width_min_m": 1.0, "mouth_width_max_m": 2.52,
+            "rezka_apparatus_enabled": true,
+            "rezka_setup": {"small":{"max_width_mm":1600}, "large":{"max_width_mm":2500}}
+        });
+        let plan = |widths: &[u32], enabled: bool| {
+            let mut orders = Vec::new();
+            let mut candidates = BTreeMap::new();
+            for (i, &width_mm) in widths.iter().enumerate() {
+                let id = format!("zakaz-{i}");
+                orders.push(json!({"order_id":id,"width_mm":width_mm,"lanes":1,"metres":100}));
+                candidates.insert(id.clone(), CuttingCandidate {
+                    code: id, title: String::new(), width_mm: f64::from(width_mm), metres: 100.0,
+                });
+            }
+            let request: CuttingPlanRequest = serde_json::from_value(json!({
+                "request_id":"auto-rezka", "material_id":"film", "micron":20,
+                "width_mm":widths.iter().sum::<u32>(), "parent_metres":100, "orders":orders
+            })).unwrap();
+            let mut settings = settings.clone();
+            settings["rezka_apparatus_enabled"] = json!(enabled);
+            request.validate().unwrap();
+            request.resolve("Film".into(), &candidates, &settings, None)
+        };
+
+        let small = plan(&[700, 900], true).unwrap().guided_roll.unwrap();
+        let cut = small.cut("1600").unwrap().unwrap();
+        assert_eq!(cut.stage, "small");
+        assert_eq!(cut.cut_positions_mm, ["700.000000"]);
+
+        let large = plan(&[600, 700, 400, 800], true).unwrap().guided_roll.unwrap();
+        let cut = large.cut("2500").unwrap().unwrap();
+        assert_eq!(cut.stage, "large");
+        assert_eq!(cut.cut_positions_mm, ["1300.000000"]);
+        assert_eq!(large.child(cut.outputs[0].lanes).cut("1300").unwrap().unwrap().stage, "small");
+        assert!(matches!(plan(&[1020, 750, 750], true),
+            Err(PreparationError::Invalid("Rulon Katta Rezkaning kirish enidan oshadi"))));
+        assert!(plan(&[700, 900], false).unwrap().guided_roll.is_none());
+    }
 
     #[test]
     fn bluetooth_print_requires_one_roll_and_supported_printer() {
