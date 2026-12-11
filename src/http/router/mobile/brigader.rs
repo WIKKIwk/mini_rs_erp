@@ -57,12 +57,16 @@ fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
             "/v1/mobile/preparation/worker-apparatus"
                 | "/v1/mobile/preparation/cutting/queue"
                 | "/v1/mobile/preparation/cutting/daily"
-                | "/v1/mobile/preparation/cutting/history");
+                | "/v1/mobile/preparation/cutting/history"
+                | "/v1/mobile/raw-material-split/snapshot"
+                | "/v1/mobile/raw-material-split/source");
     }
-    method == Method::POST && path
-        .strip_prefix("/v1/mobile/preparation/cutting/queue/")
-        .and_then(|value| value.strip_suffix("/action").or_else(|| value.strip_suffix("/label")))
-        .is_some_and(|id| id.parse::<i64>().is_ok_and(|id| id > 0))
+    method == Method::POST
+        && (matches!(path, "/v1/mobile/raw-material-split/split" | "/v1/mobile/raw-material-split/print")
+            || path
+                .strip_prefix("/v1/mobile/preparation/cutting/queue/")
+                .and_then(|value| value.strip_suffix("/action").or_else(|| value.strip_suffix("/label")))
+                .is_some_and(|id| id.parse::<i64>().is_ok_and(|id| id > 0)))
 }
 
 fn under(path: &str, root: &str) -> bool {
@@ -182,6 +186,28 @@ mod tests {
         assert!(!allows_preparation_cutting(
             &Method::GET,
             "/v1/mobile/preparation/cutting/work-map/completed",
+        ));
+    }
+
+    #[test]
+    fn preparation_rezka_workers_can_read_save_and_print_guided_cuts() {
+        for path in [
+            "/v1/mobile/raw-material-split/snapshot",
+            "/v1/mobile/raw-material-split/source",
+        ] {
+            assert!(allows_preparation_cutting(&Method::GET, path));
+            assert!(!allows_preparation_cutting(&Method::POST, path));
+        }
+        for path in [
+            "/v1/mobile/raw-material-split/split",
+            "/v1/mobile/raw-material-split/print",
+        ] {
+            assert!(allows_preparation_cutting(&Method::POST, path));
+            assert!(!allows_preparation_cutting(&Method::GET, path));
+        }
+        assert!(!allows_preparation_cutting(
+            &Method::POST,
+            "/v1/mobile/raw-material-split/issues",
         ));
     }
 
