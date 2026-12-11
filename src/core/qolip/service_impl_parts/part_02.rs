@@ -175,6 +175,16 @@ impl QolipService {
             .await
     }
 
+    pub(crate) async fn checkout_return_preview(
+        &self,
+        code: &str,
+    ) -> Result<(Option<QolipCheckout>, super::QolipReturnHolds), QolipError> {
+        tokio::try_join!(
+            self.store.open_checkout_by_qolip_code(code),
+            self.store.return_holds(code),
+        )
+    }
+
     pub async fn checkout_by_id(
         &self,
         checkout_id: &str,

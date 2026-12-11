@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::core::apparatus_standard::RuntimeApparatusConfiguration;
 use crate::core::production_map::{
@@ -10,6 +10,45 @@ use crate::core::production_map::{
 use crate::core::qolip::QolipError;
 
 type Candidate = (String, String, String);
+
+pub(crate) async fn qolip_return_holds(
+    pool: &PgPool,
+    code: &str,
+) -> Result<crate::core::qolip::QolipReturnHolds, QolipError> {
+    let mut tx = pool.begin().await.map_err(|_| QolipError::StoreFailed)?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| QolipError::StoreFailed)?;
+    let current = candidates(&mut tx, code).await?;
+    let sessions = return_sessions_tx(&mut tx, &current).await?;
+    let ids = sessions.iter().map(|s| s.apparatus.clone()).collect::<Vec<_>>();
+    let apparatus_names = if ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(
+            "SELECT DISTINCT COALESCE(NULLIF(btrim(a.name), ''), ids.id) AS name
+             FROM unnest($1::text[]) ids(id) LEFT JOIN mini_apparatus a ON a.id = ids.id
+             ORDER BY name",
+        )
+        .bind(ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| QolipError::StoreFailed)?
+    };
+    let mut blocked = false;
+    for session in &sessions {
+        if blocks_return(&mut tx, session).await? {
+            blocked = true;
+            break;
+        }
+    }
+    tx.commit().await.map_err(|_| QolipError::StoreFailed)?;
+    Ok(crate::core::qolip::QolipReturnHolds {
+        apparatus_names,
+        blocked,
+    })
+}
 
 /// A Resume can have been prepared before the physical return acquired the
 /// order/apparatus locks. Never let that stale command restore tooling ownership.
@@ -126,6 +165,20 @@ pub(crate) async fn prepare_qolip_return_tx(
         .collect::<Vec<_>>();
     sqlx::query("SELECT session_id FROM mini_order_run_sessions WHERE session_id = ANY($1) ORDER BY session_id FOR UPDATE")
         .bind(&ids).fetch_all(&mut **tx).await.map_err(|_| QolipError::StoreFailed)?;
+    let sessions = return_sessions_tx(tx, &current).await?;
+    for session in &sessions {
+        if blocks_return(tx, session).await? {
+            return Err(QolipError::QolipInUse);
+        }
+    }
+    Ok(Some(sessions))
+}
+
+async fn return_sessions_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    current: &[Candidate],
+) -> Result<Vec<OrderRunSession>, QolipError> {
+    let ids = current.iter().map(|(id, _, _)| id.as_str()).collect::<BTreeSet<_>>();
     let mut sessions = Vec::new();
     for order in current
         .iter()
@@ -137,15 +190,10 @@ pub(crate) async fn prepare_qolip_return_tx(
                 .await
                 .map_err(|_| QolipError::StoreFailed)?
                 .into_iter()
-                .filter(|s| ids.contains(&s.session_id)),
+                .filter(|s| ids.contains(s.session_id.as_str())),
         );
     }
-    for session in &sessions {
-        if blocks_return(tx, session).await? {
-            return Err(QolipError::QolipInUse);
-        }
-    }
-    Ok(Some(sessions))
+    Ok(sessions)
 }
 
 async fn blocks_return(

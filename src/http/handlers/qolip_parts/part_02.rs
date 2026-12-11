@@ -110,6 +110,41 @@ pub async fn checkouts(
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct QolipReturnPreviewQuery {
+    qolip_code: String,
+}
+
+pub async fn checkout_return_preview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<QolipReturnPreviewQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<QolipErrorResponse>)> {
+    let principal = authenticated_principal(&state, &headers).await?;
+    ensure_qolip_access(&state, &principal).await?;
+    let code = query.qolip_code.trim();
+    if code.is_empty() {
+        return Err(bad_request("qolip_code_required"));
+    }
+    if !qolip_code_is_accessible(&state, &principal, code).await? {
+        return Err(forbidden());
+    }
+    let (checkout, holds) = state
+        .qolip
+        .checkout_return_preview(code)
+        .await
+        .map_err(qolip_error)?;
+    if let Some(checkout) = &checkout {
+        accessible_qolip_block(&state, &principal, &checkout.block).await?;
+    }
+    let can_return = checkout.is_some() && !holds.blocked;
+    Ok(Json(serde_json::json!({
+        "checkout": checkout,
+        "apparatus_names": holds.apparatus_names,
+        "can_return": can_return,
+    })))
+}
+
 pub async fn checkout_return(
     State(state): State<AppState>,
     method: Method,

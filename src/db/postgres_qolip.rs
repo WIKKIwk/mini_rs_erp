@@ -342,6 +342,13 @@ impl QolipStorePort for PostgresQolipStore {
         load_checkouts(&self.pool, block, allowed_blocks, status, limit).await
     }
 
+    async fn return_holds(
+        &self,
+        code: &str,
+    ) -> Result<crate::core::qolip::QolipReturnHolds, QolipError> {
+        crate::db::postgres_production_map::qolip_return_holds(&self.pool, code).await
+    }
+
     async fn checkout_product_names(
         &self,
         mold_codes: &[String],

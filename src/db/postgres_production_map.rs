@@ -86,7 +86,7 @@ mod output_paddon_assignment;
 mod qolip_session_helpers;
 #[path = "postgres_production_map/qolip/returns.rs"]
 mod qolip_returns;
-pub(crate) use qolip_returns::{prepare_qolip_return_tx, release_returned_qolips_tx};
+pub(crate) use qolip_returns::{prepare_qolip_return_tx, qolip_return_holds, release_returned_qolips_tx};
 #[path = "postgres_production_map/qolip/rework_availability.rs"]
 mod qolip_rework_availability;
 #[path = "postgres_production_map/queue/helpers.rs"]

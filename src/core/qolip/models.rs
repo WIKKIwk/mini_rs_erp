@@ -177,6 +177,12 @@ pub struct QolipCheckout {
     pub issued_at: String,
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct QolipReturnHolds {
+    pub apparatus_names: Vec<String>,
+    pub blocked: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QolipOrderStartPreparation {
     pub spec: QolipProductSpec,

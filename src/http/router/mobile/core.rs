@@ -353,6 +353,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/qolip/workers", any(qolip::workers))
         .route("/v1/mobile/qolip/checkouts", any(qolip::checkouts))
         .route(
+            "/v1/mobile/qolip/checkouts/return-preview",
+            get(qolip::checkout_return_preview),
+        )
+        .route(
             "/v1/mobile/qolip/checkouts/return",
             any(qolip::checkout_return),
         )

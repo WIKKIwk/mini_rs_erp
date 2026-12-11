@@ -431,6 +431,8 @@ async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
         .await
         .unwrap();
     for migration in [
+        include_str!("../migrations/postgres/0156_production_live_invalidation.sql"),
+        include_str!("../migrations/postgres/0162_stage_order_controls.sql"),
         include_str!("../migrations/postgres/0225_item_cover_images.sql"),
         include_str!("../migrations/postgres/0236_manual_item_cover_images.sql"),
     ] {
@@ -475,6 +477,40 @@ async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
                 assert_eq!(mold["in_use_source"], source);
             }
         }
+
+        let preview = |code: &str| {
+            app.clone().oneshot(request(
+                "GET",
+                &format!("/v1/mobile/qolip/checkouts/return-preview?qolip_code={code}"),
+                &token,
+            ))
+        };
+        let expected_name: String = sqlx::query_scalar(
+            "SELECT name FROM mini_apparatus WHERE id = 'apparatus:default:bosma_8'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        for (code, checkout_id) in [("item-000-mold-1", Some("locked")), ("ITEM-000-MOLD-2", None)] {
+            let response = preview(code).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = json_body(response).await;
+            assert_eq!(body["checkout"]["id"].as_str(), checkout_id);
+            assert_eq!(body["apparatus_names"], serde_json::json!([expected_name]));
+            assert_eq!(body["can_return"], false);
+        }
+        assert_eq!(preview("SECRET-MOLD").await.unwrap().status(), StatusCode::FORBIDDEN);
+        sqlx::query("UPDATE mini_order_run_sessions SET status = 'completed' WHERE session_id = 'catalog-qolip-run'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let response = preview("ITEM-000-MOLD-1").await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        assert_eq!(body["checkout"]["id"], "locked");
+        assert_eq!(body["checkout"]["status"], "open");
+        assert_eq!(body["apparatus_names"], serde_json::json!([]));
+        assert_eq!(body["can_return"], true);
 
         let response = app
             .oneshot(request("GET", "/v1/mobile/qolip/checkouts", &token))

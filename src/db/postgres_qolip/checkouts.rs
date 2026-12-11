@@ -306,7 +306,7 @@ pub(super) async fn load_open_checkout_by_qolip_code(
                 issued_by_role, issued_by_ref, issued_by_name,
                 to_char(issued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS issued_at
          FROM mini_qolip_checkouts
-         WHERE lower(qolip_code) = lower($1)
+         WHERE lower(btrim(qolip_code)) = lower($1)
            AND lower(status) = 'open'
          ORDER BY issued_at DESC
          LIMIT 1",

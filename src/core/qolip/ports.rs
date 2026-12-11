@@ -297,6 +297,9 @@ pub trait QolipStorePort: Send + Sync {
         status: &str,
         limit: usize,
     ) -> Result<Vec<QolipCheckout>, QolipError>;
+    async fn return_holds(&self, _code: &str) -> Result<super::QolipReturnHolds, QolipError> {
+        Ok(super::QolipReturnHolds::default())
+    }
     async fn checkout_product_names(
         &self,
         _mold_codes: &[String],
