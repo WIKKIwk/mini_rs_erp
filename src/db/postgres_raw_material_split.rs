@@ -202,6 +202,11 @@ impl PostgresRawMaterialSplitStore {
             .await?;
         let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
         let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
+        let owner_role = inventory_role_code(&if preparation {
+            PrincipalRole::TayyorlovIshchisi
+        } else {
+            PrincipalRole::HomashyoRezkachi
+        });
         let warehouses: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT w.name FROM mini_warehouses w
             JOIN mini_warehouse_assignments a ON lower(a.warehouse_name)=lower(w.name)
@@ -213,15 +218,20 @@ impl PostgresRawMaterialSplitStore {
         .fetch_all(&mut *tx)
         .await?;
         let history: Vec<Value>=sqlx::query_scalar("SELECT response_json || jsonb_build_object('created_at',created_at)
-            FROM mini_raw_material_splits WHERE owner_ref=$1 ORDER BY created_at DESC,id DESC LIMIT 100")
-            .bind(owner).fetch_all(&mut *tx).await?;
-        let issues: Vec<Value> = sqlx::query_scalar(
-            "SELECT response_json FROM mini_raw_material_split_issues
-            WHERE owner_ref=$1 ORDER BY created_at DESC,id DESC LIMIT 100",
-        )
-        .bind(owner)
-        .fetch_all(&mut *tx)
-        .await?;
+            FROM mini_raw_material_splits WHERE owner_ref=$1 AND owner_role=$2
+            ORDER BY created_at DESC,id DESC LIMIT 100")
+            .bind(owner).bind(owner_role).fetch_all(&mut *tx).await?;
+        let issues: Vec<Value> = if preparation {
+            Vec::new()
+        } else {
+            sqlx::query_scalar(
+                "SELECT response_json FROM mini_raw_material_split_issues
+                WHERE owner_ref=$1 ORDER BY created_at DESC,id DESC LIMIT 100",
+            )
+            .bind(owner)
+            .fetch_all(&mut *tx)
+            .await?
+        };
         tx.commit().await?;
         Ok(json!({"warehouses":warehouses,"history":history,"issues":issues}))
     }
@@ -253,11 +263,13 @@ impl PostgresRawMaterialSplitStore {
         tx.commit().await?;
         Ok((source, scope))
     }
-    pub async fn saved(&self, owner: &str, id: &str) -> Result<Value, SplitError> {
+    pub async fn saved(&self, actor: &Principal, id: &str) -> Result<Value, SplitError> {
         sqlx::query_scalar(
-            "SELECT response_json FROM mini_raw_material_splits WHERE owner_ref=$1 AND id=$2",
+            "SELECT response_json FROM mini_raw_material_splits
+             WHERE owner_ref=$1 AND owner_role=$2 AND id=$3",
         )
-        .bind(owner)
+        .bind(&actor.ref_)
+        .bind(inventory_role_code(&actor.role))
         .bind(id)
         .fetch_optional(&self.pool)
         .await?
@@ -267,6 +279,10 @@ impl PostgresRawMaterialSplitStore {
         if !matches!(actor.role, PrincipalRole::HomashyoRezkachi | PrincipalRole::TayyorlovIshchisi) {
             return Err(SplitError::Forbidden);
         }
+        if actor.role == PrincipalRole::TayyorlovIshchisi && input.issue_id.is_some() {
+            return Err(SplitError::Forbidden);
+        }
+        let owner_role = inventory_role_code(&actor.role);
         let request = json!(&input);
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET LOCAL lock_timeout='5s'")
@@ -279,8 +295,9 @@ impl PostgresRawMaterialSplitStore {
             ))
             .execute(&mut *tx)
             .await?;
-        if let Some(row)=sqlx::query("SELECT request_json,response_json FROM mini_raw_material_splits WHERE owner_ref=$1 AND request_id=$2")
-            .bind(&actor.ref_).bind(&input.request_id).fetch_optional(&mut *tx).await? {
+        if let Some(row)=sqlx::query("SELECT request_json,response_json FROM mini_raw_material_splits
+            WHERE owner_ref=$1 AND owner_role=$2 AND request_id=$3")
+            .bind(&actor.ref_).bind(owner_role).bind(&input.request_id).fetch_optional(&mut *tx).await? {
             if row.try_get::<Value,_>("request_json")? != request {
                 return Err(SplitError::Conflict("So‘rov raqami boshqa operatsiyada ishlatilgan"));
             }
@@ -526,11 +543,11 @@ impl PostgresRawMaterialSplitStore {
             "issue_id":input.issue_id,"issue_note":issue.as_ref().map(|(_, saved)| &saved["note"]),
             "difference_kg":split_issue_decimal(difference),"source_paddon_code":paddon_code});
         sqlx::query("INSERT INTO mini_raw_material_splits
-            (id,owner_ref,request_id,parent_stock_id,source_kg,output_kg,waste_kg,request_json,response_json,issue_id,difference_kg)
-            VALUES($1,$2,$3,$4,$5::text::numeric,$6::text::numeric,$7::text::numeric,$8,$9,$10,$11::text::numeric)")
+            (id,owner_ref,request_id,parent_stock_id,source_kg,output_kg,waste_kg,request_json,response_json,issue_id,difference_kg,owner_role)
+            VALUES($1,$2,$3,$4,$5::text::numeric,$6::text::numeric,$7::text::numeric,$8,$9,$10,$11::text::numeric,$12)")
             .bind(&id).bind(&actor.ref_).bind(&input.request_id).bind(parent).bind(decimal_text(source_kg))
             .bind(decimal_text(output_kg)).bind(decimal_text(waste)).bind(request).bind(&result)
-            .bind(&input.issue_id).bind(split_issue_decimal(difference)).execute(&mut *tx).await?;
+            .bind(&input.issue_id).bind(split_issue_decimal(difference)).bind(owner_role).execute(&mut *tx).await?;
         for (line, output) in quantities.iter().zip(outputs.iter()) {
             sqlx::query(
                 "INSERT INTO mini_raw_material_split_outputs(split_id,stock_id,kg,width_mm,gross_kg,bobina_kg,length_m)

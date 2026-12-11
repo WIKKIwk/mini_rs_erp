@@ -207,7 +207,7 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
     );
     assert!(
         store
-            .saved("split-1", report["id"].as_str().unwrap())
+            .saved(&actor, report["id"].as_str().unwrap())
             .await
             .is_err()
     ); // Cannot print an issue.
@@ -288,9 +288,9 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
     assert_eq!(events, (3, "-2".into()));
     let id = result["id"].as_str().unwrap();
     for _ in 0..3 {
-        assert_eq!(store.saved("split-1", id).await.unwrap(), result);
+        assert_eq!(store.saved(&actor, id).await.unwrap(), result);
     }
-    assert!(store.saved("split-2", id).await.is_err());
+    assert!(store.saved(&other, id).await.is_err());
     assert!(store.source("split-1", "parent").await.is_err());
     assert!(
         store
@@ -345,7 +345,7 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
         length_m: Some("950".into()),
     }];
     store.split(&actor, next).await.unwrap();
-    assert_eq!(store.saved("split-1", id).await.unwrap(), result); // historical 39, not current zero
+    assert_eq!(store.saved(&actor, id).await.unwrap(), result); // historical 39, not current zero
 
     // Different devices with different keys can consume a parent only once.
     seed(&pool, "race", "Raw W", "FILM").await;
@@ -479,7 +479,7 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
         assert_eq!(saved["issue_id"], report["id"]);
         assert_eq!(
             store
-                .saved("split-1", saved["id"].as_str().unwrap())
+                .saved(&actor, saved["id"].as_str().unwrap())
                 .await
                 .unwrap(),
             saved
@@ -556,12 +556,20 @@ async fn verify_guided_rezka(
     }});
     sqlx::query("INSERT INTO mini_preparation_apparatus_settings(owner_ref,settings_json) VALUES('cut-master',$1)")
         .bind(&setup).execute(pool).await.unwrap();
+    sqlx::raw_sql("INSERT INTO mini_workers(id,name,level,preparation_only)
+        VALUES ('cut-small','Small cutter','Master',true);
+        INSERT INTO mini_preparation_worker_credentials(worker_id,phone,credential_hash)
+        VALUES ('cut-small','901234595','test');
+        INSERT INTO mini_preparation_team_memberships(team_id,worker_id,level,started_by,apparatus)
+        SELECT id,'cut-small','Master','cut-master','small' FROM mini_preparation_teams WHERE master_ref='cut-master';")
+        .execute(pool).await.unwrap();
 
     let job: i64 = sqlx::query_scalar("INSERT INTO mini_preparation_cutting_jobs
         (team_id,submitted_by,request_id,request_json,plan)
         SELECT id,'cut-master','guided-legacy','{}',$1 FROM mini_preparation_teams WHERE master_ref='cut-master' RETURNING id")
         .bind(&plan).fetch_one(pool).await.unwrap();
     let worker = Principal { role: PrincipalRole::TayyorlovIshchisi, ref_: "cut-worker".into(), ..actor.clone() };
+    let small_worker = Principal { ref_: "cut-small".into(), ..worker.clone() };
     let act = |data| prep.apply_cutting_command(&worker, job, serde_json::from_value(data).unwrap());
     act(json!({"request_id":"guided-start","revision":0,"action":"start"})).await.unwrap();
     let result = act(json!({"request_id":"guided-finish","revision":1,"action":"complete",
@@ -609,6 +617,11 @@ async fn verify_guided_rezka(
     assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
     let children = store.split(&worker, cut.clone()).await.unwrap();
     assert_eq!(store.split(&worker, cut).await.unwrap(), children);
+    let large_id = children["id"].as_str().unwrap();
+    assert_eq!(store.saved(&worker, large_id).await.unwrap(), children);
+    assert!(matches!(store.saved(&small_worker, large_id).await, Err(SplitError::Forbidden)));
+    let same_ref_other_role = Principal { ref_: worker.ref_.clone(), ..actor.clone() };
+    assert!(matches!(store.saved(&same_ref_other_role, large_id).await, Err(SplitError::Forbidden)));
     let parent_has_layout: bool = sqlx::query_scalar(
         "SELECT payload_json ? 'guided_roll' FROM mini_raw_material_stock WHERE barcode=$1",
     ).bind(&barcode).fetch_one(pool).await.unwrap();
@@ -654,8 +667,13 @@ async fn verify_guided_rezka(
     assert!(store.split(actor, cut.clone()).await.is_err());
     assert!(matches!(store.split(&worker, cut.clone()).await,
         Err(SplitError::Forbidden)));
-    prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.unwrap();
-    let finals = store.split(&worker, cut).await.unwrap();
+    let finals = store.split(&small_worker, cut.clone()).await.unwrap();
+    assert_eq!(store.split(&small_worker, cut).await.unwrap(), finals);
+    let small_id = finals["id"].as_str().unwrap();
+    assert_eq!(store.saved(&small_worker, small_id).await.unwrap(), finals);
+    assert!(matches!(store.saved(&worker, small_id).await, Err(SplitError::Forbidden)));
+    assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["history"][0]["id"], large_id);
+    assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["history"][0]["id"], small_id);
     let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());

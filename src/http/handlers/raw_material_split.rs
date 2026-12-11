@@ -149,7 +149,7 @@ pub async fn print(
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
     let saved = store(&state)?
-        .saved(&actor.ref_, &input.split_id)
+        .saved(&actor, &input.split_id)
         .await
         .map_err(error)?;
     let output = saved["outputs"]
