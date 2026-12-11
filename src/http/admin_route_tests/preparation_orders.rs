@@ -304,7 +304,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let _serial = DATABASE_GATE.lock().await;
     let fixture = Fixture::create().await;
     sqlx::raw_sql(
-        "INSERT INTO mini_item_groups(name,is_group) VALUES ('Rulon',true) ON CONFLICT DO NOTHING;
+        "INSERT INTO mini_item_groups(name,parent_item_group,is_group) VALUES ('Rulon','All Item Groups',true) ON CONFLICT DO NOTHING;
          INSERT INTO mini_items(code,name,uom,item_group) VALUES ('list-film','List film','Kg','Rulon');
          INSERT INTO mini_warehouses(id,name) VALUES ('cut-ready','Tayyor rulon ombori'),
              ('cut-selected','Ishchi tanlagan ombor'),('cut-foreign','Boshqa master ombori');
