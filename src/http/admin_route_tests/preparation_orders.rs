@@ -591,7 +591,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let saved_rolls = detached["job"]["detached_rolls"].clone();
     let barcode = saved_rolls[0]["barcode"].as_str().unwrap();
     assert_eq!(saved_rolls[0]["width_mm"], 2096.0);
-    assert!(saved_rolls[0].get("order_id").is_none());
+    assert!(saved_rolls[0]["order_id"].is_null());
     assert!(saved_rolls[0].get("variant_index").is_none());
     assert_eq!(saved_rolls[0]["metres"], 750.0);
     assert_eq!(saved_rolls[0]["kg"], 23.4);
