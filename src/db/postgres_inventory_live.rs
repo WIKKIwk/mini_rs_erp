@@ -3,7 +3,9 @@
 //! view because PostgreSQL notifications are deliberately not a durable log.
 use crate::core::warehouse_events::WarehouseEventHub;
 use sqlx::{PgPool, postgres::PgListener};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
+
+const CUTTING_CHANNEL: &str = "mini_preparation_cutting_live";
 
 pub(crate) fn start_listener(
     pool: PgPool,
@@ -41,26 +43,48 @@ pub(crate) fn start_listener(
 
 async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Error> {
     let mut listener = PgListener::connect_with(pool).await?;
-    listener.listen("mini_inventory_live").await?;
+    listener.listen_all(["mini_inventory_live", CUTTING_CHANNEL]).await?;
     hub.invalidate_inventory();
+    hub.invalidate_preparation_cutting(None);
     loop {
         // try_recv reports the reconnect boundary; recv would hide a gap.
-        let notification = listener.try_recv().await?;
-        if notification.is_none() {
+        let Some(first) = listener.try_recv().await? else {
             hub.invalidate_inventory();
+            hub.invalidate_preparation_cutting(None);
             continue;
-        }
-        // Coalesce transaction bursts before broadcasting to subscribers.
+        };
         let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+        let mut inventory = false;
+        let mut cutting = BTreeSet::new();
+        let mut accept = |notification: sqlx::postgres::PgNotification| {
+            if notification.channel() == CUTTING_CHANNEL {
+                if let Ok(team) = notification.payload().parse::<i64>() {
+                    cutting.insert(team);
+                }
+            } else {
+                inventory = true;
+            }
+        };
+        accept(first);
+        let mut gap = false;
         for _ in 0..127 {
             match tokio::time::timeout_at(deadline, listener.try_recv()).await {
-                Ok(Ok(Some(_))) => {}
-                Ok(Ok(None)) => break,
+                Ok(Ok(Some(notification))) => accept(notification),
+                Ok(Ok(None)) => { gap = true; break; }
                 Ok(Err(error)) => return Err(error),
                 Err(_) => break,
             }
         }
-        hub.invalidate_inventory();
+        if inventory || gap {
+            hub.invalidate_inventory();
+        }
+        if gap {
+            hub.invalidate_preparation_cutting(None);
+        } else {
+            for team in cutting {
+                hub.invalidate_preparation_cutting(Some(team));
+            }
+        }
     }
 }
 

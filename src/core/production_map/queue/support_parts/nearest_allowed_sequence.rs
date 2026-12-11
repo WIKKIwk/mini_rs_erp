@@ -1,4 +1,4 @@
-pub(super) fn nearest_allowed_sequence(
+pub(crate) fn nearest_allowed_sequence(
     current_sequence: &[String],
     requested_sequence: &[String],
     moved_order_id: &str,

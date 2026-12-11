@@ -15,6 +15,7 @@ pub struct WarehouseEventHub {
     tx: broadcast::Sender<WarehouseEvent>,
     inventory_tx: broadcast::Sender<()>,
     preparation_journal_tx: broadcast::Sender<String>,
+    preparation_cutting_tx: broadcast::Sender<Option<i64>>,
 }
 
 impl Default for WarehouseEventHub {
@@ -28,7 +29,8 @@ impl WarehouseEventHub {
         let (tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
         let (inventory_tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
         let (preparation_journal_tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
-        Self { tx, inventory_tx, preparation_journal_tx }
+        let (preparation_cutting_tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
+        Self { tx, inventory_tx, preparation_journal_tx, preparation_cutting_tx }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<WarehouseEvent> {
@@ -41,6 +43,14 @@ impl WarehouseEventHub {
 
     pub fn invalidate_inventory(&self) {
         let _ = self.inventory_tx.send(());
+    }
+
+    pub(crate) fn subscribe_preparation_cutting(&self) -> broadcast::Receiver<Option<i64>> {
+        self.preparation_cutting_tx.subscribe()
+    }
+
+    pub(crate) fn invalidate_preparation_cutting(&self, team: Option<i64>) {
+        let _ = self.preparation_cutting_tx.send(team);
     }
 
     pub(crate) fn subscribe_preparation_journal(&self) -> broadcast::Receiver<String> {

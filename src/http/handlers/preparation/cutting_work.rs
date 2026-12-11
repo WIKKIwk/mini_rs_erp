@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use crate::db::postgres_preparation::cutting_work::{
-    CompletedCuttingPage, CuttingPlanEdit, CuttingQueue, CuttingSequenceMove, CuttingWorkMap,
+    CompletedCuttingPage, CuttingControl, CuttingPlanEdit, CuttingQueue, CuttingSequenceMove, CuttingSeriyoEdit, CuttingWorkMap,
 };
 use axum::{
     Json,
@@ -29,6 +29,10 @@ async fn cutting_worker(state: &AppState, headers: &HeaderMap) -> Result<Princip
             Json(json!({"error":"unauthorized"})),
         )
     })?;
+    require_cutting_worker(state, principal).await
+}
+
+async fn require_cutting_worker(state: &AppState, principal: Principal) -> Result<Principal, ApiError> {
     if principal.role != PrincipalRole::TayyorlovIshchisi
         || !state
             .admin
@@ -42,7 +46,10 @@ async fn cutting_worker(state: &AppState, headers: &HeaderMap) -> Result<Princip
 }
 
 async fn cutting_master(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
-    let master = authorize(state, headers).await?;
+    require_active_master(state, authorize(state, headers).await?).await
+}
+
+async fn require_active_master(state: &AppState, master: Principal) -> Result<Principal, ApiError> {
     if !state
         .admin
         .principal_is_active(&master)
@@ -123,6 +130,122 @@ pub(crate) async fn move_cutting_sequence(
 ) -> Result<Json<CuttingWorkMap>, ApiError> {
     let master = cutting_master(&state, &headers).await?;
     store(&state)?.move_cutting_sequence(&master.ref_, command).await.map(Json).map_err(error)
+}
+
+pub(crate) async fn replace_cutting_seriyo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(edit): Json<CuttingSeriyoEdit>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    let job = store(&state)?.replace_cutting_seriyo(&master.ref_, id, edit).await.map_err(error)?;
+    Ok(Json(json!({"job":job})))
+}
+
+pub(crate) async fn control_cutting_job(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(command): Json<CuttingControl>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    let job = store(&state)?.control_cutting_job(&master.ref_, id, command).await.map_err(error)?;
+    Ok(Json(json!({"job":job})))
+}
+
+async fn cutting_team(state: &AppState, actor: Principal) -> Result<i64, ApiError> {
+    let worker = actor.role == PrincipalRole::TayyorlovIshchisi;
+    let actor = if worker {
+        require_cutting_worker(state, actor).await?
+    } else {
+        require_active_master(state, super::require_preparation_access(state, actor).await?).await?
+    };
+    store(state)?.cutting_live_team(&actor.ref_, worker).await.map_err(error)
+}
+
+pub(crate) async fn cutting_live(
+    State(state): State<AppState>,
+    axum::Extension(session): axum::Extension<crate::http::router::LiveSession>,
+    ws: crate::http::ws::WebSocketUpgrade,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let updates = state.warehouse_events.subscribe_preparation_cutting();
+    let team = cutting_team(&state, session.principal.clone()).await?;
+    let store = store(&state)?.clone();
+    let ws = session.protect(ws, &state, move |state, actor| async move {
+        cutting_team(&state, actor).await.is_ok_and(|current| current == team)
+    }).with_denial_notices(
+        Some(r#"{"type":"error","status":401}"#),
+        Some(r#"{"type":"error","status":403}"#),
+    );
+    Ok(ws.on_upgrade(move |socket| stream_cutting(socket, store, team, updates)).into_response())
+}
+
+async fn stream_cutting(
+    mut socket: crate::http::ws::WebSocket,
+    store: crate::db::postgres_preparation::PostgresPreparationStore,
+    team: i64,
+    mut updates: tokio::sync::broadcast::Receiver<Option<i64>>,
+) {
+    use crate::http::ws::Message;
+    use std::{collections::BTreeMap, time::Duration};
+    use tokio::{sync::broadcast::error::RecvError, time::timeout};
+    const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+    let mut previous = Vec::new();
+    let mut revision = 0u64;
+    loop {
+        let Ok(Ok(map)) = timeout(IO_TIMEOUT, store.cutting_live_map(team)).await else {
+            break;
+        };
+        let current = map.jobs.iter().map(|job| (job.id, job.revision)).collect::<Vec<_>>();
+        if revision == 0 || previous != current {
+            let frame = if revision == 0 {
+                json!({"type":"snapshot","revision":1,"jobs":map.jobs,"sequence_version":map.sequence_version})
+            } else {
+                let known = previous.iter().copied().collect::<BTreeMap<_, _>>();
+                let changed = map.jobs.iter().filter(|job| known.get(&job.id) != Some(&job.revision)).collect::<Vec<_>>();
+                let mut frame = json!({"type":"delta","base_revision":revision,"revision":revision + 1,
+                    "jobs":changed,"sequence_version":map.sequence_version});
+                if !previous.iter().map(|(id, _)| id).eq(current.iter().map(|(id, _)| id)) {
+                    let before = previous.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>();
+                    let after = current.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>();
+                    let edit = crate::http::handlers::admin::production_maps::sequence_delta::sequence_edit(&before, &after);
+                    if let Some(edit) = edit {
+                        frame["sequence_edit"] = edit;
+                    } else {
+                        frame["ids"] = json!(after);
+                    }
+                }
+                frame
+            };
+            let message = Message::Text(crate::http::json_research::value_to_string(&frame).into());
+            if !timeout(IO_TIMEOUT, socket.send(message)).await.is_ok_and(|result| result.is_ok()) {
+                break;
+            }
+            revision += 1;
+            previous = current;
+        }
+        loop {
+            tokio::select! {
+                updated = updates.recv() => match updated {
+                    Ok(Some(changed)) if changed != team => continue,
+                    Ok(_) | Err(RecvError::Lagged(_)) => break,
+                    Err(RecvError::Closed) => return,
+                },
+                message = socket.recv() => match message {
+                    Some(Ok(Message::Ping(bytes))) => {
+                        if !timeout(IO_TIMEOUT, socket.send(Message::Pong(bytes))).await.is_ok_and(|result| result.is_ok()) {
+                            return;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]

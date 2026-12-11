@@ -92,6 +92,7 @@ pub(crate) use service_paddon_receive::{validate_receipt_retry, paddon_snapshot_
 mod service_qolip;
 #[path = "queue/support.rs"]
 mod service_queue_support;
+pub(crate) use service_queue_support::nearest_allowed_sequence;
 #[path = "transfer/service.rs"]
 mod service_transfer;
 #[path = "wip/service.rs"]

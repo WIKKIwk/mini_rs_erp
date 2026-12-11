@@ -28,16 +28,13 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
         FROM mini_preparation_cutting_events e WHERE e.job_id=j.id AND e.action='remainder'), 0)
         AS reported_remainder_m,
     outputs.detached_rolls,
-    (j.status = 'paused' AND COALESCE((
-        SELECT e.action = 'pause' AND e.command->>'action' = 'detach_roll'
-        FROM mini_preparation_cutting_events e
-        WHERE e.job_id=j.id AND e.action IN ('start', 'pause', 'resume')
-        ORDER BY e.revision DESC LIMIT 1
-    ), false)) AS roll_detached,
-    (SELECT (e.command || jsonb_build_object(
+    j.roll_detached, j.control_state, j.control_note,
+    CASE WHEN j.control_state = 'early_closed' THEN
+        jsonb_build_object('rolls', outputs.detached_rolls, 'note', j.control_note, 'remainder_m', 0)
+    ELSE (SELECT (e.command || jsonb_build_object(
         'rolls', outputs.detached_rolls || COALESCE(e.command->'recorded_rolls', e.command->'rolls'))) - 'recorded_rolls'
         FROM mini_preparation_cutting_events e
-        WHERE e.job_id=j.id AND e.action='complete') AS completion";
+        WHERE e.job_id=j.id AND e.action='complete') END AS completion";
 
 const JOB_TABLE: &str = "mini_preparation_cutting_jobs j
     CROSS JOIN LATERAL (
@@ -49,15 +46,17 @@ const JOB_TABLE: &str = "mini_preparation_cutting_jobs j
         WHERE e.job_id=j.id AND e.action='pause' AND e.command->>'action'='detach_roll'
     ) outputs";
 
-const QUEUE_ORDER: &str = "(j.status = 'pending' AND j.plan->>'preparation_formula' IS NULL),
-    (j.status = 'pending'), j.queue_position NULLS LAST, j.id";
+const QUEUE_ORDER: &str = "CASE
+    WHEN j.status = 'in_progress' OR j.control_state IN ('freeze_requested','early_close_requested') THEN 0
+    WHEN j.control_state = 'active' AND j.plan->>'preparation_formula' IS NOT NULL THEN 1
+    ELSE 2 END, j.queue_position NULLS LAST, j.id";
 
 #[derive(Serialize, sqlx::FromRow)]
 pub(crate) struct CuttingJob {
     pub id: i64,
     status: String,
     worker_id: Option<String>,
-    revision: i64,
+    pub(crate) revision: i64,
     plan: Json<CuttingPlan>,
     submitted_at: i64,
     started_at: Option<i64>,
@@ -65,6 +64,8 @@ pub(crate) struct CuttingJob {
     reported_remainder_m: f64,
     detached_rolls: Json<Vec<Value>>,
     roll_detached: bool,
+    control_state: String,
+    control_note: String,
     completion: Option<Json<Value>>,
 }
 
@@ -76,8 +77,8 @@ pub(crate) struct AppliedCuttingCommand {
 
 #[derive(Serialize)]
 pub(crate) struct CuttingWorkMap {
-    jobs: Vec<CuttingJob>,
-    sequence_version: String,
+    pub(crate) jobs: Vec<CuttingJob>,
+    pub(crate) sequence_version: String,
 }
 
 #[derive(Deserialize)]
@@ -95,33 +96,72 @@ pub(crate) struct CuttingPlanEdit {
     pub plan: CuttingPlanRequest,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingSeriyoEdit {
+    revision: i64,
+    from: String,
+    to: String,
+}
+
 #[derive(Serialize)]
 pub(crate) struct CompletedCuttingPage {
     jobs: Vec<CuttingJob>,
     next_before_id: Option<i64>,
 }
 
-fn sequence_version(team: i64, ids: &[i64]) -> String {
+fn sequence_version(team: i64, jobs: &[CuttingJob]) -> String {
     let mut hash = Sha256::new();
     hash.update(team.to_be_bytes());
-    for id in ids {
-        hash.update(id.to_be_bytes());
+    for job in jobs.iter().filter(|job| job.is_movable() || job.blocks_sequence()) {
+        hash.update(job.id.to_be_bytes());
+        hash.update([u8::from(job.blocks_sequence())]);
     }
     format!("{:x}", hash.finalize())
 }
 
 impl CuttingWorkMap {
     fn new(team: i64, jobs: Vec<CuttingJob>) -> Self {
-        let sequence_version = sequence_version(team, &Self::movable_ids(&jobs));
+        let sequence_version = sequence_version(team, &jobs);
         Self { jobs, sequence_version }
     }
 
-    fn movable_ids(jobs: &[CuttingJob]) -> Vec<i64> {
-        jobs.iter()
-            .filter(|job| job.status == "pending" && job.plan.preparation_formula.is_some())
-            .map(|job| job.id)
-            .collect()
+}
+
+impl CuttingJob {
+    fn is_movable(&self) -> bool {
+        self.control_state == "active"
+            && matches!(self.status.as_str(), "pending" | "paused")
+            && self.plan.preparation_formula.is_some()
     }
+
+    fn blocks_sequence(&self) -> bool {
+        self.status == "in_progress"
+            || matches!(self.control_state.as_str(), "freeze_requested" | "early_close_requested")
+    }
+
+    fn occupies_machine(&self) -> bool {
+        self.status == "in_progress" || (self.status == "paused" && !self.roll_detached)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CuttingControl {
+    revision: i64,
+    action: CuttingControlAction,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CuttingControlAction {
+    Freeze,
+    CancelFreeze,
+    Unfreeze,
+    CloseEarly,
+    Cancel,
 }
 
 async fn cutting_formula_snapshot(
@@ -350,8 +390,41 @@ async fn post_cutting_rolls(
     Ok((master, warehouse, recorded))
 }
 
+fn replace_seriyo(lines: &mut [Value], from: &str, to: &str, name: &str) -> bool {
+    let mut replaced = false;
+    for line in lines {
+        if line["item_code"].as_str().is_some_and(|code| code.eq_ignore_ascii_case(from)) {
+            line["item_code"] = json!(to);
+            line["name"] = json!(name);
+            replaced = true;
+        }
+    }
+    replaced
+}
+
+async fn save_cutting_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    job: &CuttingJob,
+    master: &str,
+    request_id: &str,
+    request: &Value,
+    before: Value,
+    after: Value,
+) -> Result<(), PreparationError> {
+    let revision = job.revision + 1;
+    sqlx::query("UPDATE mini_preparation_cutting_jobs SET plan=$2,revision=$3 WHERE id=$1")
+        .bind(job.id).bind(&after).bind(revision).execute(&mut **tx).await?;
+    sqlx::query(
+        "INSERT INTO mini_preparation_cutting_plan_edits
+            (job_id,revision,master_ref,request_id,request_json,before_plan,after_plan)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    ).bind(job.id).bind(revision).bind(master).bind(request_id).bind(request)
+        .bind(before).bind(after).execute(&mut **tx).await?;
+    Ok(())
+}
+
 fn require_pending_edit(job: &CuttingJob) -> Result<(), PreparationError> {
-    if job.status == "pending" {
+    if job.status == "pending" && job.control_state == "active" {
         Ok(())
     } else {
         Err(PreparationError::Conflict("Bichim boshlangan. Rejani tahrirlab bo‘lmaydi."))
@@ -495,18 +568,8 @@ impl PostgresPreparationStore {
             tx.commit().await?;
             return Ok(job);
         }
-        let revision = job.revision + 1;
-        sqlx::query("UPDATE mini_preparation_cutting_jobs SET plan=$2, revision=$3 WHERE id=$1")
-            .bind(id).bind(&next_plan).bind(revision)
-            .execute(&mut *tx).await?;
-        sqlx::query(
-            "INSERT INTO mini_preparation_cutting_plan_edits
-                (job_id, revision, master_ref, request_id, request_json, before_plan, after_plan)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(id).bind(revision).bind(master).bind(&edit.plan.request_id)
-        .bind(request).bind(previous_plan).bind(next_plan)
-        .execute(&mut *tx).await?;
+        save_cutting_plan(&mut tx, &job, master, &edit.plan.request_id, &request,
+            previous_plan, next_plan).await?;
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
         Ok(job)
@@ -580,6 +643,28 @@ impl PostgresPreparationStore {
         Ok(CuttingWorkMap::new(team, jobs))
     }
 
+    pub(crate) async fn cutting_live_team(
+        &self,
+        actor: &str,
+        worker: bool,
+    ) -> Result<i64, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = if worker {
+            worker_team(&mut tx, actor).await?
+        } else {
+            super::workers::lock_master_team(&mut tx, actor).await?
+        };
+        tx.commit().await?;
+        Ok(team)
+    }
+
+    pub(crate) async fn cutting_live_map(&self, team: i64) -> Result<CuttingWorkMap, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let jobs = read_queue(&mut tx, team).await?;
+        tx.commit().await?;
+        Ok(CuttingWorkMap::new(team, jobs))
+    }
+
     pub(crate) async fn move_cutting_sequence(
         &self,
         master: &str,
@@ -589,26 +674,38 @@ impl PostgresPreparationStore {
         let team = super::workers::lock_master_team(&mut tx, master).await?;
         lock_team_queue(&mut tx, team).await?;
         let jobs = read_queue(&mut tx, team).await?;
-        let mut ids = CuttingWorkMap::movable_ids(&jobs);
-        if sequence_version(team, &ids) != command.sequence_version {
+        if sequence_version(team, &jobs) != command.sequence_version {
             return Err(PreparationError::Conflict("Bichim navbati o‘zgardi. Qayta urinib ko‘ring."));
         }
-        let from = ids.iter().position(|id| *id == command.job_id)
-            .ok_or(PreparationError::Invalid("Bu bichimning o‘rnini o‘zgartirib bo‘lmaydi."))?;
-        if command.before_id == Some(command.job_id) {
-            return Err(PreparationError::Invalid("Bichim o‘zidan oldinga ko‘chmaydi."));
+        let moved = command.job_id.to_string();
+        if !jobs.iter().any(|job| job.id == command.job_id && job.is_movable()) {
+            return Err(PreparationError::Invalid("Bu bichimning o‘rnini o‘zgartirib bo‘lmaydi."));
         }
-        ids.remove(from);
-        let to = match command.before_id {
-            Some(before) => ids.iter().position(|id| *id == before)
-                .ok_or(PreparationError::Invalid("Navbatdagi bichim topilmadi."))?,
-            None => ids.len(),
-        };
-        ids.insert(to, command.job_id);
-        if from == to {
+        if command.before_id.is_some_and(|id| id == command.job_id ||
+            !jobs.iter().any(|job| job.id == id && job.is_movable())) {
+            return Err(PreparationError::Invalid("Navbatdagi bichim topilmadi."));
+        }
+        let current = jobs.iter()
+            .filter(|job| job.is_movable() || job.blocks_sequence())
+            .map(|job| job.id.to_string()).collect::<Vec<_>>();
+        let barriers = jobs.iter().filter(|job| job.blocks_sequence())
+            .map(|job| (job.id.to_string(), "in_progress".into())).collect();
+        let mut requested = current.clone();
+        requested.retain(|id| *id != moved);
+        let before = command.before_id.map(|id| id.to_string());
+        let to = before.as_ref().and_then(|id| requested.iter().position(|row| row == id))
+            .unwrap_or(requested.len());
+        requested.insert(to, moved.clone());
+        let saved = crate::core::production_map::nearest_allowed_sequence(
+            &current, &requested, &moved, &barriers, &Default::default(),
+        ).map_err(|_| PreparationError::Conflict("Ishdagi bichimdan oldinga surib bo‘lmaydi."))?;
+        if saved == current {
             tx.commit().await?;
             return Ok(CuttingWorkMap::new(team, jobs));
         }
+        // Carry the running row's priority through to its later pause as well.
+        let ids_by_key = jobs.iter().map(|job| (job.id.to_string(), job.id)).collect::<BTreeMap<_, _>>();
+        let ids = saved.iter().map(|id| ids_by_key[id]).collect::<Vec<_>>();
         sqlx::query(
             "UPDATE mini_preparation_cutting_jobs j SET queue_position = ordered.position
              FROM unnest($2::bigint[]) WITH ORDINALITY AS ordered(id, position)
@@ -621,6 +718,115 @@ impl PostgresPreparationStore {
         let jobs = read_queue(&mut tx, team).await?;
         tx.commit().await?;
         Ok(CuttingWorkMap::new(team, jobs))
+    }
+
+    pub(crate) async fn replace_cutting_seriyo(
+        &self,
+        master: &str,
+        id: i64,
+        edit: CuttingSeriyoEdit,
+    ) -> Result<CuttingJob, PreparationError> {
+        let mut tx = self.formula_write_transaction(master).await?;
+        super::workers::require_worker_settings(&mut tx, master).await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        lock_team_queue(&mut tx, team).await?;
+        let job = read_job(&mut tx, team, id).await?;
+        require_pending_edit(&job)?;
+        if job.revision != edit.revision {
+            return Err(changed());
+        }
+        let from = edit.from.trim();
+        let to = edit.to.trim();
+        if from.is_empty() || to.is_empty() || from.eq_ignore_ascii_case(to) {
+            return Err(PreparationError::Invalid("Boshqa seriyoni tanlang."));
+        }
+        let name = super::material_name(&mut tx, master, to).await?;
+        let mut plan = job.plan.0.clone();
+        let snapshot = plan.preparation_formula.as_mut()
+            .ok_or(PreparationError::Invalid("Shnek formulasi biriktirilmagan."))?;
+        let mut replaced = false;
+        if let Some(formulas) = snapshot.get_mut("formulas").and_then(Value::as_array_mut) {
+            for formula in formulas {
+                if let Some(lines) = formula.get_mut("lines").and_then(Value::as_array_mut) {
+                    replaced |= replace_seriyo(lines, from, to, &name);
+                }
+            }
+        }
+        if let Some(additives) = snapshot.get_mut("additives").and_then(Value::as_array_mut) {
+            replaced |= replace_seriyo(additives, from, to, &name);
+        }
+        if !replaced {
+            return Err(PreparationError::Invalid("Tanlangan seriyo rulon retseptida topilmadi."));
+        }
+        super::formula_print_snapshot::validate_print_recipe(snapshot)?;
+        let (previous, next) = (serde_json::to_value(&job.plan.0).expect("saved cutting plan"),
+            serde_json::to_value(&plan).expect("validated cutting plan"));
+        let revision = job.revision + 1;
+        save_cutting_plan(&mut tx, &job, master, &format!("seriyo-{revision}"), &json!(edit), previous, next).await?;
+        let result = read_job(&mut tx, team, id).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    pub(crate) async fn control_cutting_job(
+        &self,
+        master: &str,
+        id: i64,
+        command: CuttingControl,
+    ) -> Result<CuttingJob, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let team = super::workers::lock_master_team(&mut tx, master).await?;
+        lock_team_queue(&mut tx, team).await?;
+        let job = read_job(&mut tx, team, id).await?;
+        if job.revision != command.revision || job.status == "completed" {
+            return Err(changed());
+        }
+
+        let reason = if matches!(command.action, CuttingControlAction::CloseEarly) {
+            command.reason.trim()
+        } else {
+            ""
+        };
+        if matches!(command.action, CuttingControlAction::Freeze | CuttingControlAction::CloseEarly)
+            && job.occupies_machine() && job.plan.preparation_formula.is_none()
+        {
+            return Err(PreparationError::Conflict(
+                "Formulasiz bichimni ishchi yakunlashi kerak.",
+            ));
+        }
+        let next = match command.action {
+            CuttingControlAction::Freeze if job.control_state == "active" => {
+                if job.occupies_machine() { "freeze_requested" } else { "frozen" }
+            }
+            CuttingControlAction::CancelFreeze if job.control_state == "freeze_requested" => "active",
+            CuttingControlAction::Unfreeze if job.control_state == "frozen" => "active",
+            CuttingControlAction::CloseEarly if job.control_state == "active" && job.status != "pending" => {
+                if reason.is_empty() || reason.chars().count() > 2000 {
+                    return Err(PreparationError::Invalid("Erta yopish sababini kiriting (1–2000 belgi)."));
+                }
+                if job.occupies_machine() { "early_close_requested" } else { "early_closed" }
+            }
+            CuttingControlAction::Cancel if job.control_state == "active" && job.status == "pending" => "cancelled",
+            _ => return Err(changed()),
+        };
+
+        let revision = job.revision + 1;
+        sqlx::query(
+            "UPDATE mini_preparation_cutting_jobs SET control_state=$2, control_note=$3, revision=$4,
+                status=CASE WHEN $2='early_closed' THEN 'completed' ELSE status END,
+                completed_at=CASE WHEN $2='early_closed' THEN clock_timestamp() ELSE completed_at END
+             WHERE id=$1",
+        ).bind(id).bind(next).bind(reason).bind(revision).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO mini_preparation_cutting_events (job_id,revision,request_id,action,command)
+             VALUES ($1,$2,$3,'master_control',$4)",
+        ).bind(id).bind(revision)
+            .bind(format!("master-control-{revision}"))
+            .bind(json!({"master_ref":master,"action":command.action,"state":next,"reason":reason}))
+            .execute(&mut *tx).await?;
+        let result = read_job(&mut tx, team, id).await?;
+        tx.commit().await?;
+        Ok(result)
     }
 
     pub(crate) async fn completed_cutting_work(
@@ -787,26 +993,31 @@ impl PostgresPreparationStore {
                 "Rulonlar yechilgan. Yangi rulonlarni yozish uchun ishni davom ettiring.",
             ));
         }
-        let next = command.action.next(&job.status).ok_or_else(changed)?;
-        let produces_rolls = matches!(command.action, CuttingAction::Start | CuttingAction::Resume)
-            || !command.rolls.is_empty();
-        if job.plan.preparation_formula.is_none() && produces_rolls {
-            return Err(PreparationError::Conflict(
-                "Shnek formulasi biriktirilmagan.",
-            ));
+        let detach = command.action == CuttingAction::DetachRoll;
+        let releasing = matches!(job.control_state.as_str(), "freeze_requested" | "early_close_requested");
+        if job.control_state != "active" && !(releasing && detach) {
+            return Err(changed());
         }
-        if command.action == CuttingAction::Start {
-            let head: Option<i64> = sqlx::query_scalar(&format!(
-                "SELECT j.id FROM mini_preparation_cutting_jobs j
-                 WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER} LIMIT 1"
-            ))
-            .bind(team)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if head != Some(id) {
-                return Err(PreparationError::Conflict(
-                    "Avval navbat boshidagi bichimni tugating.",
-                ));
+        let mut next = command.action.next(&job.status).ok_or_else(changed)?;
+        let mut control = job.control_state.as_str();
+        if detach && releasing {
+            if control == "early_close_requested" {
+                next = "completed";
+                control = "early_closed";
+            } else {
+                control = "frozen";
+            }
+        }
+        let opening = matches!(command.action, CuttingAction::Start | CuttingAction::Resume);
+        if job.plan.preparation_formula.is_none() && (opening || !command.rolls.is_empty()) {
+            return Err(PreparationError::Conflict("Shnek formulasi biriktirilmagan."));
+        }
+        if opening {
+            let queue = read_queue(&mut tx, team).await?;
+            let head = queue.iter().find(|job| job.occupies_machine())
+                .or_else(|| queue.iter().find(|job| job.is_movable()));
+            if head.map(|job| job.id) != Some(id) {
+                return Err(PreparationError::Conflict("Avval navbat boshidagi bichimni tugating."));
             }
         }
         let (receipt_scope, label_barcode) = if command.rolls.is_empty() {
@@ -825,9 +1036,11 @@ impl PostgresPreparationStore {
         sqlx::query(
             "UPDATE mini_preparation_cutting_jobs SET status=$2, revision=$3,
                 worker_id=COALESCE(worker_id, $4), started_at=COALESCE(started_at, clock_timestamp()),
-                completed_at=CASE WHEN $2='completed' THEN clock_timestamp() ELSE NULL END
-             WHERE id=$1",
-        ).bind(id).bind(next).bind(revision).bind(worker_ref).execute(&mut *tx).await?;
+                completed_at=CASE WHEN $2='completed' THEN clock_timestamp() ELSE NULL END,
+                roll_detached=$5, control_state=$6 WHERE id=$1",
+        ).bind(id).bind(next).bind(revision).bind(worker_ref)
+            .bind(next == "paused" && (detach || job.roll_detached)).bind(control)
+            .execute(&mut *tx).await?;
         // Detaching pauses the job. Keep the existing event category and record
         // the exact operation and rolls in its command.
         let event_action = match command.action {
@@ -904,7 +1117,7 @@ async fn read_queue(
 ) -> Result<Vec<CuttingJob>, PreparationError> {
     let jobs = sqlx::query_as(&format!(
         "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
-         WHERE j.team_id=$1 AND j.status <> 'completed' ORDER BY {QUEUE_ORDER}"
+         WHERE j.team_id=$1 AND j.status <> 'completed' AND j.control_state <> 'cancelled' ORDER BY {QUEUE_ORDER}"
     ))
     .bind(team)
     .fetch_all(&mut **tx)

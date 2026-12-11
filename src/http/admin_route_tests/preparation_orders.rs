@@ -549,6 +549,21 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         json!({"request_id":"test-pause-1","revision":1,"action":"pause"})).await;
     assert_eq!(code, StatusCode::OK, "{paused}");
     assert_eq!(paused["job"]["roll_detached"], false);
+    let (_, paused_map) = call("GET", &work_map, &fixture.master, Value::Null).await;
+    let (status, moved_pause) = call("POST", &sequence, &fixture.master, json!({
+        "sequence_version":paused_map["sequence_version"], "job_id":first_id
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{moved_pause}");
+    assert_eq!(moved_pause["jobs"][0]["id"], second_id);
+    assert_eq!(moved_pause["jobs"][2]["id"], first_id);
+    assert_eq!(call("POST", &next_action, token, json!({
+        "request_id":"blocked-while-attached","revision":1,"action":"start"
+    })).await.0, StatusCode::CONFLICT);
+    let (status, restored) = call("POST", &sequence, &fixture.master, json!({
+        "sequence_version":moved_pause["sequence_version"], "job_id":first_id,"before_id":second_id
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["jobs"][0]["id"], first_id);
     let rolls = json!([
         {"width_mm":2096.0,"metres":750.0,"kg":23.4},
         {"width_mm":2100.0,"metres":750.0,"kg":24.1}
@@ -693,20 +708,63 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     // Older jobs without a planned warehouse can use the worker's selection.
     sqlx::query("UPDATE mini_preparation_cutting_jobs SET plan=plan-'warehouse' WHERE id=$1")
         .bind(second_id).execute(&fixture.pool).await.unwrap();
-    for command in [
-        json!({"request_id":"test-next-start","revision":1,"action":"start"}),
-        json!({"request_id":"test-next-detach","revision":2,"action":"detach_roll",
-            "warehouse_id":"cut-selected","rolls":rolls}),
-        json!({"request_id":"test-next-complete","revision":3,"action":"complete","remainder_m":0}),
-    ] {
-        let (status, job) = call("POST", &next_action, token, command).await;
-        assert_eq!(status, StatusCode::OK, "{job}");
-        if job["job"]["status"] == "completed" {
-            let completed_rolls = job["job"]["completion"]["rolls"].as_array().unwrap();
-            assert_eq!(completed_rolls.len(), 2);
-            assert!(completed_rolls.iter().all(|roll| roll["barcode"].is_string()));
-        }
+    let (status, started) = call("POST", &next_action, token,
+        json!({"request_id":"test-next-start","revision":1,"action":"start"})).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let mut startup = fixture.state.warehouse_events.subscribe_preparation_cutting();
+    let feed = crate::db::postgres_inventory_live::start_listener(
+        fixture.pool.clone(), fixture.state.warehouse_events.clone(),
+    ).unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), startup.recv()).await.unwrap().unwrap(), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = build_router(fixture.state.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap(); });
+    let live = format!("{CUT}/live");
+    let mut master_live = connect_preparation_live(address, &live, &fixture.master).await;
+    let mut worker_live = connect_preparation_live(address, &live, token).await;
+    for socket in [&mut master_live, &mut worker_live] {
+        let frame = preparation_live_frame(socket).await;
+        assert_eq!(frame["type"], "snapshot");
+        assert_eq!(frame["jobs"][0]["id"], second_id);
     }
+    let control = format!("{work_map}/{second_id}/control");
+    let freeze = json!({"revision":2,"action":"freeze"});
+    assert_eq!(call("POST", &control, &fixture.other, freeze.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call("POST", &control, token, freeze.clone()).await.0, StatusCode::FORBIDDEN);
+    let (status, requested) = call("POST", &control, &fixture.master, freeze).await;
+    assert_eq!(status, StatusCode::OK, "{requested}");
+    assert_eq!(requested["job"]["control_state"], "freeze_requested");
+    for socket in [&mut master_live, &mut worker_live] {
+        let frame = preparation_live_frame(socket).await;
+        assert_eq!(frame["type"], "delta");
+        assert_eq!(frame["base_revision"], 1);
+        assert_eq!(frame["jobs"], json!([requested["job"]]));
+        assert!(frame.get("sequence_edit").is_none() && frame.get("ids").is_none());
+    }
+    drop((master_live, worker_live));
+    server.abort();
+    feed.abort();
+    let (status, held) = call("POST", &next_action, token, json!({
+        "request_id":"test-next-detach","revision":3,"action":"detach_roll",
+        "warehouse_id":"cut-selected","rolls":rolls
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    assert_eq!(held["job"]["control_state"], "frozen");
+    assert_eq!(held["job"]["roll_detached"], true);
+    let outputs = &held["job"]["detached_rolls"];
+    assert_eq!(outputs.as_array().unwrap().len(), 2);
+    assert!(outputs.as_array().unwrap().iter().all(|roll| roll["barcode"].is_string()));
+    let (_, thawed) = call("POST", &control, &fixture.master,
+        json!({"revision":4,"action":"unfreeze"})).await;
+    assert_eq!(thawed["job"]["control_state"], "active");
+    let (status, early) = call("POST", &control, &fixture.master,
+        json!({"revision":5,"action":"close_early","reason":"Apparat nosoz"})).await;
+    assert_eq!(status, StatusCode::OK, "{early}");
+    assert_eq!(early["job"]["status"], "completed");
+    assert_eq!(early["job"]["control_state"], "early_closed");
+    assert_eq!(early["job"]["completion"]["note"], "Apparat nosoz");
+    assert_eq!(&early["job"]["completion"]["rolls"], outputs);
     // Simulate work that had already been paused by an older client.
     sqlx::query("UPDATE mini_preparation_cutting_jobs
         SET status='paused', worker_id=$2, started_at=now(), plan=plan-'preparation_formula'-'warehouse'
@@ -737,6 +795,33 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
             "remainder_m":0,"note":"Formula biriktirilmagan"})).await;
     assert_eq!(status, StatusCode::OK, "{closed}");
     assert_eq!(closed["job"]["completion"]["rolls"], json!([]));
+    // Replacing a seriyo changes only this pending job's captured recipe.
+    sqlx::query("INSERT INTO mini_items(code,name,item_group) VALUES ('CUT-PE-ALT','Yangi PE','All Item Groups')")
+        .execute(&fixture.pool).await.unwrap();
+    sqlx::query("INSERT INTO mini_preparation_materials(item_code,owner_ref,name_key)
+            VALUES ('CUT-PE-ALT',$1,'yangi pe')")
+        .bind(MASTER).execute(&fixture.pool).await.unwrap();
+    let editable: i64 = sqlx::query_scalar(
+        "INSERT INTO mini_preparation_cutting_jobs (team_id,submitted_by,request_id,request_json,plan)
+         SELECT team_id,submitted_by,'test-cut-seriyo',request_json,plan FROM mini_preparation_cutting_jobs
+         WHERE id=$1 RETURNING id",
+    ).bind(first_id).fetch_one(&fixture.pool).await.unwrap();
+    let seriyo_route = format!("{work_map}/{editable}/seriyo");
+    let (status, changed) = call("POST", &seriyo_route, &fixture.master,
+        json!({"revision":0,"from":"PE-1","to":"CUT-PE-ALT"})).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let ingredient = &changed["job"]["plan"]["preparation_formula"]["formulas"][0]["lines"][0];
+    assert_eq!(ingredient, &json!({"item_code":"CUT-PE-ALT","name":"Yangi PE","percent":"100"}));
+    let saved: Value = sqlx::query_scalar(
+        "SELECT plan#>'{preparation_formula,formulas,0,lines,0}' FROM mini_preparation_cutting_jobs WHERE id=$1"
+    ).bind(first_id).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(saved["item_code"], "PE-1");
+    let cancelled = format!("{work_map}/{editable}/control");
+    let (status, job) = call("POST", &cancelled, &fixture.master,
+        json!({"revision":1,"action":"cancel"})).await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(job["job"]["control_state"], "cancelled");
+    assert_eq!(call("GET", &work_map, &fixture.master, Value::Null).await.1["jobs"], json!([]));
     fixture.close().await;
 }
 
@@ -1249,8 +1334,54 @@ async fn preparation_orders_live_updates_keep_one_socket_for_checkpoints_deltas_
     assert_preparation_orders_live(true).await;
 }
 
-async fn assert_preparation_orders_live(all_apparatus: bool) {
+async fn connect_preparation_live(
+    address: std::net::SocketAddr,
+    path: &str,
+    token: &str,
+) -> tokio::net::TcpStream {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", token).as_bytes()).await.unwrap();
+    let mut headers = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !headers.ends_with(b"\r\n\r\n") {
+            headers.push(stream.read_u8().await.unwrap());
+            assert!(headers.len() < 8192);
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        String::from_utf8(headers)
+            .unwrap()
+            .starts_with("HTTP/1.1 101 ")
+    );
+    stream
+}
+
+async fn preparation_live_frame(stream: &mut tokio::net::TcpStream) -> Value {
+    use tokio::io::AsyncReadExt;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let first = stream.read_u8().await.unwrap();
+        let second = stream.read_u8().await.unwrap();
+        assert_eq!(first & 15, 1, "expected uncompressed server text");
+        assert_eq!(first & 0x40, 0);
+        assert_eq!(second & 0x80, 0);
+        let size = match second & 127 {
+            126 => stream.read_u16().await.unwrap() as usize,
+            127 => stream.read_u64().await.unwrap() as usize,
+            size => size as usize,
+        };
+        assert!(size < 128 * 1024);
+        let mut bytes = vec![0; size];
+        stream.read_exact(&mut bytes).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    })
+    .await
+    .expect("preparation live frame")
+}
+
+async fn assert_preparation_orders_live(all_apparatus: bool) {
     let fixture = Fixture::create().await;
     let own = fixture.seed_order("8401", "list-film", false).await;
     fixture
@@ -1276,7 +1407,6 @@ async fn assert_preparation_orders_live(all_apparatus: bool) {
     let server = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
     let path = format!(
         "{LIST}/live?{scope_query}&limit=30&length=30&epoch={}&rev={}&scope={}&version={}",
         first["epoch"].as_str().unwrap(),
@@ -1284,54 +1414,20 @@ async fn assert_preparation_orders_live(all_apparatus: bool) {
         first["scope"].as_str().unwrap(),
         first["version"].as_str().unwrap()
     );
-    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", fixture.master).as_bytes()).await.unwrap();
-    let mut headers = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !headers.ends_with(b"\r\n\r\n") {
-            headers.push(stream.read_u8().await.unwrap());
-            assert!(headers.len() < 8192);
-        }
-    })
-    .await
-    .unwrap();
-    assert!(
-        String::from_utf8(headers)
-            .unwrap()
-            .starts_with("HTTP/1.1 101 ")
-    );
-    async fn frame(stream: &mut tokio::net::TcpStream) -> Value {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let first = stream.read_u8().await.unwrap();
-            let second = stream.read_u8().await.unwrap();
-            assert_eq!(first & 15, 1, "expected uncompressed server text");
-            assert_eq!(first & 0x40, 0);
-            assert_eq!(second & 0x80, 0);
-            let size = match second & 127 {
-                126 => stream.read_u16().await.unwrap() as usize,
-                127 => stream.read_u64().await.unwrap() as usize,
-                size => size as usize,
-            };
-            assert!(size < 128 * 1024);
-            let mut bytes = vec![0; size];
-            stream.read_exact(&mut bytes).await.unwrap();
-            serde_json::from_slice(&bytes).unwrap()
-        })
-        .await
-        .expect("preparation live frame")
-    }
-    let ready = frame(&mut stream).await;
+    let mut stream = connect_preparation_live(address, &path, &fixture.master).await;
+    let ready = preparation_live_frame(&mut stream).await;
     assert_eq!(ready["type"], "ready");
     if all_apparatus {
         assert_eq!(ready["all_apparatus"], true);
     }
     fixture.state.production_maps.notify_live();
-    let checkpoint = frame(&mut stream).await;
+    let checkpoint = preparation_live_frame(&mut stream).await;
     assert_eq!(checkpoint["type"], "checkpoint");
     assert_eq!(checkpoint["version"], first["version"]);
     sqlx::query("UPDATE mini_production_maps SET map_json=jsonb_set(map_json,'{title}','\"Renamed live order\"') WHERE id=$1")
         .bind(&own).execute(&fixture.pool).await.unwrap();
     fixture.state.production_maps.notify_live();
-    let delta = frame(&mut stream).await;
+    let delta = preparation_live_frame(&mut stream).await;
     assert_eq!(delta["type"], "list_delta");
     assert_eq!(delta["base_version"], first["version"]);
     assert_eq!(delta["order_ids"], json!([own]));
@@ -1348,7 +1444,7 @@ async fn assert_preparation_orders_live(all_apparatus: bool) {
         .await
         .unwrap();
     fixture.state.production_maps.notify_live();
-    let reassigned = frame(&mut stream).await;
+    let reassigned = preparation_live_frame(&mut stream).await;
     assert_eq!(reassigned["type"], "list_snapshot");
     if all_apparatus {
         assert_eq!(reassigned["all_apparatus"], true);
