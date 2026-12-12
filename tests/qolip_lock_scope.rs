@@ -14,6 +14,9 @@ use mini_rs_erp::{
 use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
 
+#[path = "qolip_lock_scope/ownership.rs"]
+mod ownership;
+
 const PRINT: &str = "apparatus:default:bosma_8";
 const OTHER_PRINT: &str = "apparatus:default:bosma_7";
 const LAM: &str = "apparatus:default:asset-007";
@@ -217,6 +220,23 @@ async fn postgres_lamination_starts_from_wip_while_print_molds_remain_locked() {
     let source = f
         .seed_print_wip(OrderRunStatus::Active, "original-print-set")
         .await;
+    // Capture the authoritative session after PostgreSQL has recorded the
+    // printing apparatus and its per-mold mileage cycles.
+    let mut expected = source;
+    expected.payload_json["qolip_mileage_apparatus_id"] = json!(PRINT);
+    expected.payload_json["qolip_mileage_cycles"] = serde_json::Value::Object(
+        codes()
+            .into_iter()
+            .map(|code| (code, json!(null)))
+            .collect(),
+    );
+    let source = f
+        .store
+        .order_run_session(&expected.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source, expected);
     let result = f
         .start_lamination()
         .await
@@ -233,7 +253,18 @@ async fn postgres_lamination_starts_from_wip_while_print_molds_remain_locked() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(saved.payload_json, session.payload_json);
+    // Cancel Start adds a private PostgreSQL checkpoint after the command
+    // payload is built. Verify its owner and compare every other field.
+    let mut persisted = saved.payload_json;
+    let checkpoint = persisted
+        .as_object_mut()
+        .unwrap()
+        .remove("_cancel_start")
+        .unwrap();
+    assert_eq!(checkpoint["control"]["session_id"], session.session_id);
+    assert_eq!(checkpoint["control"]["worker_ref"], session.worker_ref);
+    assert_eq!(checkpoint["control"]["previous_state"], "pending");
+    assert_eq!(persisted, session.payload_json);
     let batch = f.store.progress_batch("print-wip").await.unwrap().unwrap();
     assert_eq!(batch.wip_status, OrderProgressBatchWipStatus::InUse);
     assert_eq!(batch.used_by_session_id, session.session_id);
@@ -420,12 +451,23 @@ async fn postgres_resume_after_freeze_reacquires_the_complete_physical_set_atomi
     use mini_rs_erp::core::qolip::QolipCheckout;
     let f = Fixture::new().await;
     let set = "950100888888";
+    // The set-product trigger resolves an existing catalog item. The effective
+    // composition also checks its group before allowing reacquisition.
+    sqlx::raw_sql(
+        "INSERT INTO mini_item_groups(name,parent_item_group,is_group)
+         VALUES ('Printed products','All Item Groups',false);
+         INSERT INTO mini_items(code,name,item_group)
+         VALUES ('PRODUCT','Printed product','Printed products');",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
     let active = print_session("print-session", PRINT, ORDER, OrderRunStatus::Active, set);
     f.store.put_order_run_session(active.clone()).await.unwrap();
     for (index, code) in codes().iter().enumerate() {
         sqlx::query(
-            "INSERT INTO mini_qolip_product_specs (item_code, item_name, qolip_code, size, payload_json)
-             VALUES ('PRODUCT', 'Printed product', $1, 40, $2)",
+            "INSERT INTO mini_qolip_product_specs (item_code, item_name, item_group, qolip_code, size, payload_json)
+             VALUES ('PRODUCT', 'Printed product', 'Printed products', $1, 40, $2)",
         ).bind(code).bind(json!({"qolip_set_id":set,"warehouse":"Qolip ombori"}))
             .execute(&f.pool).await.unwrap();
         sqlx::query(
@@ -437,6 +479,13 @@ async fn postgres_resume_after_freeze_reacquires_the_complete_physical_set_atomi
         ).bind(format!("old-{index}")).bind(format!("qolip:a:product:22091058_{}:40:a:1", index + 1)).bind(code)
             .execute(&f.pool).await.unwrap();
     }
+    let effective: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mini_qolip_effective_product_molds WHERE item_code_key='product'",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(effective, 8);
     let mut frozen = active.clone();
     frozen.status = OrderRunStatus::Frozen;
     f.store.put_order_run_session(frozen).await.unwrap();

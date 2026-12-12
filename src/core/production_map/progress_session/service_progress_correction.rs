@@ -73,24 +73,34 @@ pub(crate) fn correct_recorded_rezka_frame(
     if !frame.issue_note.trim().is_empty() {
         return Err(ProductionMapError::ProgressBatchCorrectionConflict);
     }
+    let meter = corrected.output_meter();
+    let gross = corrected
+        .payload_json
+        .get("gross_qty")
+        .and_then(serde_json::Value::as_f64)
+        .or(corrected.finished_goods_kg);
+    // Only a matching, open card must pass the quantity checks again at close.
+    // Both stores call this before committing the batch and its correction audit.
+    if [meter, gross, corrected.diameter]
+        .into_iter()
+        .any(|qty| progress::valid_progress_qty(qty).is_err())
+    {
+        return Err(ProductionMapError::RezkaProgressMetricsRequired);
+    }
+
+    // Completion compares the exact recorded input. Do not expand an unchanged
+    // shorthand pair (e.g. gross_qty alone) into two explicit measurements.
     let mut new_input = old_input.clone();
-    let meter = corrected.finished_goods_meter.or_else(|| {
-        corrected
-            .uom
-            .trim()
-            .eq_ignore_ascii_case("m")
-            .then_some(corrected.produced_qty)
-    });
-    new_input["produced_qty"] = serde_json::json!(meter);
-    new_input["gross_qty"] = serde_json::json!(
-        corrected
-            .payload_json
-            .get("gross_qty")
-            .and_then(serde_json::Value::as_f64)
-            .or(corrected.finished_goods_kg)
-    );
-    new_input["finished_goods_kg"] = serde_json::json!(corrected.finished_goods_kg);
-    new_input["finished_goods_meter"] = serde_json::json!(meter);
+    if frame.finished_goods_meter.or(frame.produced_qty) != meter {
+        new_input["produced_qty"] = serde_json::json!(meter);
+        new_input["finished_goods_meter"] = serde_json::json!(meter);
+    }
+    if frame.gross_qty.or(frame.finished_goods_kg) != gross
+        || frame.finished_goods_kg.or(frame.gross_qty) != corrected.finished_goods_kg
+    {
+        new_input["gross_qty"] = serde_json::json!(gross);
+        new_input["finished_goods_kg"] = serde_json::json!(corrected.finished_goods_kg);
+    }
     new_input["bobina_kg"] = serde_json::json!(corrected.bobina_kg);
     new_input["diameter"] = serde_json::json!(corrected.diameter);
     if *old_input == new_input {
@@ -146,10 +156,23 @@ impl ProductionMapService {
         if current.revision != input.expected_revision {
             return Err(ProductionMapError::ProgressBatchCorrectionConflict);
         }
-        crate::core::production_map::paddon_weights::validate_batch_bobina(
-            &current.corrected(&input),
-        )?;
-        if progress_batch_correction_is_unchanged(&current, &input) {
+        // Replacement may carry a known zero through unchanged, without
+        // introducing zero into workflows that require a positive waste report.
+        if input.total_waste == Some(0.0) && current.total_waste != Some(0.0) {
+            return Err(ProductionMapError::ProgressInputInvalid);
+        }
+        // Use the output's saved weight mode, never today's mutable order setting.
+        // Historical frames without a measured core remain correctable.
+        if current.payload_json["rezka_output_kind"] == "frame"
+            && current.payload_json["include_bobina_in_net"] != true
+            && current.bobina_kg.is_some()
+            && input.bobina_kg.is_none()
+        {
+            return Err(ProductionMapError::RezkaProgressMetricsRequired);
+        }
+        let replacement = current.corrected(&input);
+        crate::core::production_map::paddon_weights::validate_batch_bobina(&replacement)?;
+        if current.correction_values() == replacement.correction_values() {
             return Err(ProductionMapError::ProgressBatchCorrectionUnchanged);
         }
         let corrected = self
@@ -169,6 +192,9 @@ fn validate_progress_batch_correction_input(
         || !input.produced_qty.is_finite()
         || input.produced_qty <= 0.0
         || input.uom.trim().is_empty()
+        || input
+            .total_waste
+            .is_some_and(|value| !value.is_finite() || value < 0.0)
     {
         return Err(ProductionMapError::ProgressInputInvalid);
     }
@@ -182,7 +208,6 @@ fn validate_progress_batch_correction_input(
         input.rezka_bosma_waste,
         input.rezka_lamination_waste,
         input.rezka_edge_waste,
-        input.total_waste,
         input.finished_goods_kg,
         input.bobina_kg,
         input.finished_goods_meter,
@@ -196,13 +221,6 @@ fn validate_progress_batch_correction_input(
         return Err(ProductionMapError::ProgressInputInvalid);
     }
     Ok(())
-}
-
-fn progress_batch_correction_is_unchanged(
-    current: &OrderProgressBatch,
-    input: &ProgressBatchCorrectionInput,
-) -> bool {
-    current.correction_values() == current.corrected(input).correction_values()
 }
 
 #[cfg(test)]
@@ -312,11 +330,64 @@ mod tests {
             ]
         });
         assert_eq!(rezka_reference_frame_index(&value), None);
-        value["rezka_output_report"].as_array_mut().unwrap().push(json!({
-            "frame_index": 3, "batch_id": "good-roll", "input": {"peremotka_reason": "  "}
-        }));
+        value["rezka_output_report"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "frame_index": 3, "batch_id": "good-roll", "input": {"peremotka_reason": "  "}
+            }));
         assert_eq!(rezka_reference_frame_index(&value), Some(3));
         value["rezka_reference_frame_index"] = json!(3);
         assert_eq!(rezka_reference_frame_index(&value), Some(3));
+    }
+
+    #[test]
+    fn correction_rejects_negative_nonfinite_and_nonpositive_physical_measurements() {
+        let mut input: ProgressBatchCorrectionInput = serde_json::from_value(json!({
+            "batch_id":"roll-1","expected_revision":1,"produced_qty":100.0,
+            "uom":"m","diameter":45.0,"reason":"Correction"
+        }))
+        .unwrap();
+        for value in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            input.total_waste = Some(value);
+            assert_eq!(
+                validate_progress_batch_correction_input(&input),
+                Err(ProductionMapError::ProgressInputInvalid)
+            );
+        }
+        input.total_waste = None;
+        for value in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for invalid in [
+                ProgressBatchCorrectionInput {
+                    produced_qty: value,
+                    ..input.clone()
+                },
+                ProgressBatchCorrectionInput {
+                    diameter: Some(value),
+                    ..input.clone()
+                },
+                ProgressBatchCorrectionInput {
+                    finished_goods_meter: Some(value),
+                    ..input.clone()
+                },
+                ProgressBatchCorrectionInput {
+                    finished_goods_kg: Some(value),
+                    ..input.clone()
+                },
+                ProgressBatchCorrectionInput {
+                    bobina_kg: Some(value),
+                    ..input.clone()
+                },
+                ProgressBatchCorrectionInput {
+                    rezka_edge_waste: Some(value),
+                    ..input.clone()
+                },
+            ] {
+                assert_eq!(
+                    validate_progress_batch_correction_input(&invalid),
+                    Err(ProductionMapError::ProgressInputInvalid)
+                );
+            }
+        }
     }
 }

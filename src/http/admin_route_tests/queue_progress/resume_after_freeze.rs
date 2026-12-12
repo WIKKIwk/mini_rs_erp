@@ -142,7 +142,8 @@ async fn unfrozen_order_resumes_saved_resources_without_scans_in_both_queue_mode
                             "order_id": ORDER, "action": "unfreeze", "scope":"stage",
                             "apparatus": STATION,
                             "stage_node_id": frozen["session"]["stage_node_id"],
-                        }).to_string(),
+                        })
+                        .to_string(),
                     ))
                     .await
                     .unwrap();
@@ -211,6 +212,45 @@ async fn unfrozen_order_resumes_saved_resources_without_scans_in_both_queue_mode
                     if discipline == QueueDiscipline::FreePick && other_active {
                         assert_eq!(status, StatusCode::CONFLICT, "{body}");
                         assert_eq!(body["error"], "capacity_conflict");
+                        assert_eq!(control.interaction.blocking_reason_code, "apparatus_busy");
+
+                        // A second planning slot removes the calendar conflict,
+                        // but does not permit a second physical run.
+                        let id = ApparatusId::new(STATION).unwrap();
+                        let current = state
+                            .apparatus
+                            .current_configuration(&id)
+                            .await
+                            .unwrap()
+                            .unwrap();
+                        state.apparatus.patch(
+                            id,
+                            current.runtime.source_revision,
+                            CanonicalApparatusPatch {
+                                capacity: Some(crate::core::apparatus_standard::ApparatusCapacity {
+                                    capacity_slots: 2,
+                                    setup_minutes: current.capacity.setup_minutes,
+                                    cleanup_minutes: current.capacity.cleanup_minutes,
+                                    efficiency_percent: current.capacity.efficiency_percent,
+                                    finite_capacity: true,
+                                    availability: crate::core::apparatus_standard::CapacityAvailability::Always,
+                                }),
+                                ..Default::default()
+                            },
+                            CanonicalCommandMetadata::new("user:admin", "resume-extra-slot"),
+                        ).await.unwrap();
+                        let busy = router
+                            .clone()
+                            .oneshot(request_with_body(
+                                "POST",
+                                "/v1/mobile/admin/production-maps/queue-action",
+                                &worker,
+                                &resume,
+                            ))
+                            .await
+                            .unwrap();
+                        assert_eq!(busy.status(), StatusCode::BAD_REQUEST);
+                        assert_eq!(json_body(busy).await["error"], "queue_action_not_allowed");
                     } else {
                         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
                         assert_eq!(body["error"], "queue_action_not_allowed");

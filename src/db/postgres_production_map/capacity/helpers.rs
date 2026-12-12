@@ -10,6 +10,13 @@ use super::transaction_locks::{
 pub(super) async fn load_apparatus_downtimes(
     pool: &PgPool,
 ) -> Result<Vec<ApparatusDowntime>, ProductionMapError> {
+    downtimes(pool, None).await
+}
+
+async fn downtimes<'a>(
+    db: impl sqlx::Executor<'a, Database = sqlx::Postgres>,
+    apparatus: Option<&str>,
+) -> Result<Vec<ApparatusDowntime>, ProductionMapError> {
     let rows = sqlx::query(
         "SELECT downtime.id,
                 canonical.id AS apparatus_id,
@@ -21,9 +28,11 @@ pub(super) async fn load_apparatus_downtimes(
          FROM mini_apparatus_downtimes downtime
          INNER JOIN mini_apparatus canonical
            ON canonical.id = downtime.canonical_apparatus_id
+         WHERE ($1::text IS NULL OR downtime.canonical_apparatus_id = $1)
          ORDER BY downtime.starts_at DESC",
     )
-    .fetch_all(pool)
+    .bind(apparatus)
+    .fetch_all(db)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
     rows.into_iter().map(downtime_from_row).collect()
@@ -33,6 +42,11 @@ pub(super) async fn put_apparatus_downtime(
     pool: &PgPool,
     downtime: ApparatusDowntime,
 ) -> Result<(), ProductionMapError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?;
+    lock_apparatus_tx(&mut tx, downtime.apparatus_id.as_str()).await?;
     sqlx::query(
         "INSERT INTO mini_apparatus_downtimes (
             id, canonical_apparatus_id, apparatus_id, apparatus, starts_at, ends_at, reason, active,
@@ -57,14 +71,23 @@ pub(super) async fn put_apparatus_downtime(
     .bind(downtime.active)
     .bind(serde_json::to_value(&downtime.actor).map_err(|_| ProductionMapError::StoreFailed)?)
     .bind(downtime.created_at_unix as f64)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
-    Ok(())
+    tx.commit()
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)
 }
 
 pub(super) async fn load_apparatus_schedule_reservations(
     pool: &PgPool,
+) -> Result<Vec<ApparatusScheduleReservation>, ProductionMapError> {
+    reservations(pool, None).await
+}
+
+async fn reservations<'a>(
+    db: impl sqlx::Executor<'a, Database = sqlx::Postgres>,
+    apparatus: Option<&str>,
 ) -> Result<Vec<ApparatusScheduleReservation>, ProductionMapError> {
     let rows = sqlx::query(
         "SELECT reservation.reservation_id, reservation.idempotency_key, reservation.order_id,
@@ -79,9 +102,11 @@ pub(super) async fn load_apparatus_schedule_reservations(
          FROM mini_apparatus_schedule_reservations reservation
          INNER JOIN mini_apparatus canonical
            ON canonical.id = reservation.canonical_apparatus_id
+         WHERE ($1::text IS NULL OR reservation.canonical_apparatus_id = $1)
          ORDER BY reservation.starts_at, reservation.priority DESC, reservation.reservation_id",
     )
-    .fetch_all(pool)
+    .bind(apparatus)
+    .fetch_all(db)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
     rows.into_iter().map(reservation_from_row).collect()
@@ -133,7 +158,7 @@ pub(super) async fn put_apparatus_schedule_reservation(
                 EXTRACT(EPOCH FROM ends_at)::BIGINT AS ends_at,
                 requested_duration_minutes, reserved_duration_minutes, status, priority,
                 source, reason, capability_requirements, actor_json,
-                EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at
+                EXTRACT(EPOCH FROM reservation.created_at)::BIGINT AS created_at
          FROM mini_apparatus_schedule_reservations reservation
          INNER JOIN mini_apparatus canonical
            ON canonical.id = reservation.canonical_apparatus_id
@@ -156,13 +181,23 @@ pub(super) async fn put_apparatus_schedule_reservation(
             .map_err(|_| ProductionMapError::StoreFailed)?;
         return Ok(existing);
     }
-    let conflicts = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*)
-         FROM mini_apparatus_schedule_reservations
-         WHERE canonical_apparatus_id = $1
-           AND status IN ('planned', 'active')
-           AND starts_at < to_timestamp($2)
-           AND to_timestamp($3) < ends_at",
+    // Match reservations_with_active_sessions after acquiring the same
+    // apparatus lock as Start / Resume. An unscheduled run has no known end.
+    // The selected interval may also have acquired a maintenance overlap
+    // since find_schedule_slot ran. An idempotent replay was handled above.
+    let (conflicts, unavailable) = sqlx::query_as::<_, (i64, bool)>(
+        "SELECT (SELECT count(*) FROM mini_apparatus_schedule_reservations
+                   WHERE canonical_apparatus_id = $1 AND status IN ('planned', 'active')
+                     AND starts_at < to_timestamp($2) AND to_timestamp($3) < ends_at)
+              + (SELECT count(*) FROM mini_order_run_sessions s
+                   WHERE s.canonical_apparatus_id = $1 AND s.status = 'active'
+                     AND s.started_at < to_timestamp($2)
+                     AND NOT EXISTS (SELECT 1 FROM mini_apparatus_schedule_reservations r
+                         WHERE r.canonical_apparatus_id = $1 AND r.order_id = s.order_id
+                           AND r.status = 'active')),
+                EXISTS (SELECT 1 FROM mini_apparatus_downtimes
+                        WHERE canonical_apparatus_id = $1 AND active
+                          AND starts_at < to_timestamp($2) AND to_timestamp($3) < ends_at)",
     )
     .bind(reservation.apparatus_id.as_str())
     .bind(reservation.ends_at_unix as f64)
@@ -170,7 +205,7 @@ pub(super) async fn put_apparatus_schedule_reservation(
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
-    if finite_capacity && (capacity_slots == 0 || conflicts >= i64::from(capacity_slots)) {
+    if unavailable || (finite_capacity && conflicts >= i64::from(capacity_slots)) {
         return Err(ProductionMapError::CapacityConflict);
     }
     sqlx::query(
@@ -179,7 +214,7 @@ pub(super) async fn put_apparatus_schedule_reservation(
             apparatus_id, apparatus,
             starts_at, ends_at, requested_duration_minutes, reserved_duration_minutes,
             status, priority, source, reason, capability_requirements, actor_json, created_at
-         ) VALUES ($1, $2, $3, $4, $4, $5, to_timestamp($6), to_timestamp($7), $8, $9,
+         ) VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7), to_timestamp($8), $9,
                    $10, $11, $12, $13, $14, $15, $16, to_timestamp($17))",
     )
     .bind(reservation.reservation_id.trim())
@@ -236,8 +271,8 @@ pub(super) async fn cancel_apparatus_schedule_reservation(
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?
     .ok_or(ProductionMapError::ScheduleReservationNotFound)?;
-    let apparatus_id = ApparatusId::new(apparatus_id)
-        .map_err(|_| ProductionMapError::StoreFailed)?;
+    let apparatus_id =
+        ApparatusId::new(apparatus_id).map_err(|_| ProductionMapError::StoreFailed)?;
     lock_apparatus_tx(&mut tx, apparatus_id.as_str()).await?;
     let row = sqlx::query(
         "SELECT reservation.canonical_apparatus_id AS apparatus_id,
@@ -246,7 +281,7 @@ pub(super) async fn cancel_apparatus_schedule_reservation(
                 EXTRACT(EPOCH FROM ends_at)::BIGINT AS ends_at,
                 requested_duration_minutes, reserved_duration_minutes, status, priority,
                 source, reason, capability_requirements, actor_json,
-                EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at
+                EXTRACT(EPOCH FROM reservation.created_at)::BIGINT AS created_at
          FROM mini_apparatus_schedule_reservations reservation
          INNER JOIN mini_apparatus canonical
            ON canonical.id = reservation.canonical_apparatus_id
@@ -414,4 +449,42 @@ fn json_field<T: serde::de::DeserializeOwned>(
         .try_get(column)
         .map_err(|_| ProductionMapError::StoreFailed)?;
     serde_json::from_value(value).map_err(|_| ProductionMapError::StoreFailed)
+}
+
+/// Called after queue revision validation under the order and apparatus locks.
+/// The queued state witness does not cover calendar changes from another client.
+pub(super) async fn validate_claim_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    event: &ApparatusQueueActionEvent,
+) -> Result<(), ProductionMapError> {
+    use crate::core::apparatus_standard::ApparatusCapacityProjection;
+    use queue_state::ApparatusQueueAction::{Resume, Start};
+    if !matches!(event.action, Start | Resume) {
+        return Ok(());
+    }
+    let id = event.apparatus.as_str();
+    let profile = sqlx::query_scalar::<_, sqlx::types::Json<ApparatusCapacityProjection>>(
+        "SELECT payload_json FROM mini_apparatus_capacity_profiles WHERE canonical_apparatus_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)?
+    .0;
+    let downtime = downtimes(&mut **tx, Some(id)).await?;
+    let slots = reservations(&mut **tx, Some(id)).await?;
+    let running = sqlx::query_scalar::<_, String>(
+        "SELECT order_id FROM mini_order_run_sessions WHERE canonical_apparatus_id=$1 AND status='active'
+         UNION SELECT order_id FROM mini_queue_states WHERE canonical_apparatus_id=$1 AND state='in_progress'",
+    ).bind(id).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    let mut capacity = ExecutionCapacity::new(
+        &profile,
+        time::OffsetDateTime::now_utc().unix_timestamp(),
+        &downtime,
+        &slots,
+    );
+    for order in running {
+        capacity.occupy(&order);
+    }
+    capacity.check(event.order_id.trim())
 }

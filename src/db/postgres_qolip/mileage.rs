@@ -199,13 +199,7 @@ pub(crate) async fn capture_session_cycles_tx(
 }
 
 fn output_meter(batch: &OrderProgressBatch) -> Option<f64> {
-    let meter = batch.finished_goods_meter.or_else(|| {
-        matches!(
-            batch.uom.trim().to_lowercase().as_str(),
-            "m" | "meter" | "metr"
-        )
-        .then_some(batch.produced_qty)
-    })?;
+    let meter = batch.output_meter()?;
     meter_units(meter)
         .ok()
         .filter(|units| *units > 0)

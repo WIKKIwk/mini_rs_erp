@@ -168,6 +168,8 @@ pub enum ProductionMapError {
     QolipAlreadyInUse,
     #[error("an order mold is in peredelka")]
     QolipInRework,
+    #[error("an order mold is in transfer")]
+    QolipInTransfer,
     #[error("automatic mold confirmation is disabled")]
     QolipAutomaticConfirmationDisabled,
     #[error("mold confirmation policy changed")]

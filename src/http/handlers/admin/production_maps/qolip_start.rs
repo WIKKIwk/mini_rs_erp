@@ -262,6 +262,7 @@ fn qolip_error_code(error: &crate::core::qolip::QolipError) -> &'static str {
     match error {
         QolipInRework => "qolip_in_rework",
         QolipInPaddon => "qolip_in_paddon",
+        QolipInTransfer => "qolip_in_transfer",
         QolipArchived => "qolip_archived",
         QolipCodeNotFound => "qolip_code_not_found",
         QolipCodeMismatch => "qolip_code_mismatch",

@@ -291,6 +291,7 @@ fn production_map_qolip_checkout_error(error: QolipError) -> ProductionMapError 
         QolipError::LocationIdentityMismatch => ProductionMapError::QolipLocationIdentityMismatch,
         QolipError::QolipInUse => ProductionMapError::QolipAlreadyInUse,
         QolipError::QolipInRework => ProductionMapError::QolipInRework,
+        QolipError::QolipInTransfer => ProductionMapError::QolipInTransfer,
         _ => ProductionMapError::StoreFailed,
     }
 }

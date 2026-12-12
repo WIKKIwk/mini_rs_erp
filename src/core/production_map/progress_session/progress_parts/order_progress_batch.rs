@@ -115,6 +115,17 @@ pub struct ProgressBatchCorrectionRecord {
 }
 
 impl OrderProgressBatch {
+    /// Use measured length first, matching the production statistics projection.
+    pub(crate) fn output_meter(&self) -> Option<f64> {
+        self.finished_goods_meter.or_else(|| {
+            matches!(
+                self.uom.trim().to_ascii_lowercase().as_str(),
+                "m" | "meter" | "metr"
+            )
+            .then_some(self.produced_qty)
+        })
+    }
+
     pub fn corrected(&self, input: &ProgressBatchCorrectionInput) -> Self {
         let mut corrected = self.clone();
         corrected.revision = self.revision.saturating_add(1);
@@ -141,9 +152,10 @@ impl OrderProgressBatch {
             if !corrected.payload_json.is_object() {
                 corrected.payload_json = serde_json::json!({});
             }
-            corrected.payload_json["gross_qty"] = serde_json::json!(
-                crate::core::production_map::paddon_weights::kg_from_values(&corrected.correction_values())
-            );
+            corrected.payload_json["gross_qty"] =
+                serde_json::json!(crate::core::production_map::paddon_weights::kg_from_values(
+                    &corrected.correction_values()
+                ));
         }
         corrected.sync_correction_payload();
         corrected

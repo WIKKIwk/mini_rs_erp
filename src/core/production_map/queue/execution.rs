@@ -99,7 +99,7 @@ impl ProductionMapService {
         let strict_sequence = (policy == ApparatusQueuePolicy::StrictSequence
             && storage_key == crate::core::production_map::flexo_lak::APPARATUS_ID)
             .then(|| crate::core::production_map::flexo_lak::strict_queue(&storage_key, &sequence, &all_maps));
-        let execution_sequence = strict_sequence.as_deref().unwrap_or(&sequence);
+        let claim_sequence = strict_sequence.as_deref().unwrap_or(&sequence);
         if !apparatus::print_assignment_allows_order(order_map, &canonical) {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }
@@ -241,21 +241,10 @@ impl ProductionMapService {
                 order_id.to_string(),
                 queue_state::ApparatusQueueOrderState::Paused,
             );
+        } else if requeued_resume {
+            apply_requeued_resume(policy, claim_sequence, &mut parsed, order_id)?;
         } else {
-            if requeued_resume {
-                if parsed.iter().any(|(id, state)| id != order_id && state.is_active()) {
-                    return Err(ProductionMapError::QueueActionNotAllowed);
-                }
-                apply_requeued_resume(policy, execution_sequence, &mut parsed, order_id)?;
-            } else {
-                apply_queue_policy(
-                    policy,
-                    execution_sequence,
-                    &mut parsed,
-                    order_id,
-                    queue_action,
-                )?;
-            }
+            apply_queue_policy(policy, claim_sequence, &mut parsed, order_id, queue_action)?;
         }
         if matches!(
             queue_action,
@@ -263,6 +252,15 @@ impl ProductionMapService {
         ) {
             self.ensure_apparatus_execution_capacity(&storage_key, order_id, &all_states)
                 .await?;
+            // Requeued work bypasses the ordinary Paused transition. Keep the
+            // physical barrier even for a multi-slot calendar or a colour trial.
+            if requeued_resume
+                && parsed
+                    .iter()
+                    .any(|(id, state)| id != order_id && state.is_active())
+            {
+                return Err(ProductionMapError::QueueActionNotAllowed);
+            }
         }
         let to_state = parsed
             .get(order_id)

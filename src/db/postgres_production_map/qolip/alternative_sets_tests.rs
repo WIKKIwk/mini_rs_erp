@@ -42,7 +42,7 @@ async fn fixture() -> (PgPool, PgPool, String) {
         .await
         .unwrap();
     sqlx::raw_sql(r#"
-        INSERT INTO mini_item_groups(name,parent_item_group,is_group) VALUES ('Set products','All Item Groups',false);
+        INSERT INTO mini_item_groups(name,parent_item_group,is_group) VALUES ('Tayyor mahsulot','All Item Groups',true), ('Set products','Tayyor mahsulot',false) ON CONFLICT DO NOTHING;
         INSERT INTO mini_items(code,name,item_group) VALUES
             ('ITEM-SET','Set product','Set products'),
             ('ITEM-OTHER','Other product','Set products'),
@@ -89,6 +89,14 @@ async fn runtime_pool(pool: &PgPool) -> PgPool {
     )
     .await
     .unwrap()
+}
+
+fn assert_set_rejected(result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>, reason: &str) {
+    let error = result.expect_err("invalid set write must be rejected");
+    let db = error.as_database_error().expect("PostgreSQL trigger error");
+    // 0155 checks the immutable ID and scope before the warehouse FK runs.
+    assert_eq!(db.code().as_deref(), Some("23514"));
+    assert_eq!(db.message(), reason);
 }
 
 fn assert_sqlstate(result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>, code: &str) {
@@ -217,21 +225,41 @@ async fn qolip_alternative_sets_database_rejects_reusing_a_set_across_warehouse_
         .execute(&runtime)
         .await
         .expect("runtime role can edit an owned catalog row");
-    assert_sqlstate(sqlx::query("UPDATE mini_qolip_product_specs SET payload_json = jsonb_set(payload_json, '{qolip_set_id}', '\"950100900001\"') WHERE qolip_code = 'SET-B1'")
-        .execute(&runtime).await, "23503");
-    assert_sqlstate(sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
+    assert_set_rejected(sqlx::query("UPDATE mini_qolip_product_specs SET payload_json = jsonb_set(payload_json, '{qolip_set_id}', '\"950100900001\"') WHERE qolip_code = 'SET-B1'")
+        .execute(&runtime).await, "qolip_set_id_immutable");
+    assert_set_rejected(sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
         VALUES ('ITEM-OTHER','Other product','INVALID-PRODUCT',40,'{\"warehouse\":\"Set warehouse A\",\"qolip_set_id\":\"950100900001\"}')")
-        .execute(&runtime).await, "23503");
-    assert_sqlstate(sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
+        .execute(&runtime).await, "qolip_set_scope_conflict");
+    assert_set_rejected(sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
         VALUES ('ITEM-SET','Set product','INVALID-OWNER',40,'{\"warehouse\":\"Set warehouse B\",\"qolip_set_id\":\"950100900001\"}')")
-        .execute(&runtime).await, "23503");
+        .execute(&runtime).await, "qolip_set_scope_conflict");
     for statement in [
         "UPDATE mini_qolip_sets SET warehouse_key = 'set warehouse b' WHERE set_id = '950100900001'",
         "DELETE FROM mini_qolip_sets WHERE set_id = '950100900001'",
-        "INSERT INTO mini_qolip_sets(set_id,item_code_key,warehouse_key) VALUES ('forged','item-set','set warehouse a')",
     ] {
         assert_sqlstate(sqlx::query(statement).execute(&runtime).await, "42501");
     }
+    // 0152 permits registration, while 0154 enforces the numeric ID.
+    // Neither permits a second warehouse to take an existing identity.
+    let error = sqlx::query(
+        "INSERT INTO mini_qolip_sets(set_id,item_code_key,warehouse_key)
+         VALUES ('forged','item-set','set warehouse a')",
+    )
+    .execute(&runtime)
+    .await
+    .unwrap_err();
+    let db = error.as_database_error().unwrap();
+    assert_eq!(db.code().as_deref(), Some("23514"));
+    assert_eq!(db.constraint(), Some("mini_qolip_sets_id_format"));
+    assert_sqlstate(
+        sqlx::query(
+            "INSERT INTO mini_qolip_sets(set_id,item_code_key,warehouse_key)
+             VALUES ('950100900001','item-set','set warehouse b')",
+        )
+        .execute(&runtime)
+        .await,
+        "23505",
+    );
     runtime.close().await;
     cleanup(pool, admin, database).await;
 }
@@ -272,12 +300,37 @@ async fn qolip_alternative_sets_backfill_and_product_corrections_keep_batch_boun
     assert_eq!(corrected[0], corrected[1]);
     assert_eq!(corrected[2], corrected[3]);
     assert_ne!(corrected[0], corrected[2]);
-    assert_ne!(corrected[0], "950100900001");
-    assert_ne!(corrected[2], "950100900002");
-    // Even with no remaining members, a historic ID keeps its original scope.
-    assert_sqlstate(sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
+    // Since 0147, changing the SKU relinks the same physical set. The
+    // original product and warehouse remain in the registry as provenance.
+    assert_eq!(corrected[0], "950100900001");
+    assert_eq!(corrected[2], "950100900002");
+    let links: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT s.item_code_key, s.warehouse_key, p.item_code_key
+         FROM mini_qolip_sets s JOIN mini_qolip_set_products p USING(set_id)
+         WHERE s.set_id=ANY($1) ORDER BY s.set_id",
+    )
+    .bind(&corrected)
+    .fetch_all(&runtime)
+    .await
+    .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            (
+                "item-set".into(),
+                "set warehouse a".into(),
+                "item-other".into()
+            ),
+            (
+                "item-set".into(),
+                "set warehouse b".into(),
+                "item-other".into()
+            ),
+        ]
+    );
+    assert_set_rejected(sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
         VALUES ('ITEM-SET','Set product','INVALID-REUSE',40,'{\"warehouse\":\"Set warehouse B\",\"qolip_set_id\":\"950100900001\"}')")
-        .execute(&runtime).await, "23503");
+        .execute(&runtime).await, "qolip_set_scope_conflict");
     runtime.close().await;
     cleanup(pool, admin, database).await;
 }
@@ -303,7 +356,7 @@ async fn qolip_alternative_sets_concurrent_first_receipts_cannot_split_set_owner
             .is_err()
     );
     first.commit().await.unwrap();
-    assert_sqlstate(contender.await.unwrap(), "23503");
+    assert_set_rejected(contender.await.unwrap(), "qolip_set_scope_conflict");
     sqlx::query("INSERT INTO mini_qolip_product_specs(item_code,item_name,qolip_code,size,payload_json)
         VALUES ('item-set','Set product','CONCURRENT-A2',40,'{\"warehouse\":\"set WAREHOUSE a\",\"qolip_set_id\":\"950100999999\"}')")
         .execute(&runtime).await.unwrap();
@@ -373,7 +426,22 @@ async fn qolip_alternative_sets_native_batch_edit_and_transfer_keep_valid_scope(
         .await
         .unwrap();
     assert_eq!(transferred[0].set_id(), transferred[1].set_id());
-    assert_ne!(transferred[0].set_id(), batch[0].set_id());
+    assert_eq!(transferred[0].set_id(), batch[0].set_id());
+    assert!(transferred.iter().all(|spec| spec.is_extension));
+    let bindings: Vec<(String, String)> = sqlx::query_as(
+        "SELECT qolip_code, item_code_key FROM mini_qolip_effective_product_molds
+         WHERE qolip_code IN ('NATIVE-C1','NATIVE-C2') ORDER BY qolip_code",
+    )
+    .fetch_all(&runtime)
+    .await
+    .unwrap();
+    assert_eq!(
+        bindings,
+        vec![
+            ("NATIVE-C1".into(), "item-other".into()),
+            ("NATIVE-C2".into(), "item-other".into()),
+        ]
+    );
     assert!(
         transferred
             .iter()

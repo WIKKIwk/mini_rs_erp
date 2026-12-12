@@ -27,6 +27,9 @@ use tower::ServiceExt;
 
 const MACHINE: &str = "apparatus:default:bosma_7";
 
+#[path = "temporary_pause_postgres/capacity.rs"]
+mod capacity;
+
 fn actor() -> QueueActionActor {
     QueueActionActor {
         role: "aparatchi".into(),

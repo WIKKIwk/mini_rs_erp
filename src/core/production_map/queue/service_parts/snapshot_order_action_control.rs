@@ -3,6 +3,7 @@ impl ProductionMapService {
         &self,
         station: &StationQueueSnapshot<'_>,
         input: &QueueControlOrderInput<'_>,
+        capacity: &ExecutionCapacity<'_>,
     ) -> Result<Option<ApparatusQueueOrderActionControl>, ProductionMapError> {
         let order_id = input.order_id;
         let order_map = input.order_map;
@@ -331,6 +332,24 @@ impl ProductionMapService {
             queue_actionable,
             start_ready,
         });
+        use queue_state::ApparatusQueueAction::{Resume, Start};
+        if allowed_actions.iter().any(|a| matches!(a, Start | Resume))
+            && let Err(reason) = capacity.check(order_id.trim())
+        {
+            allowed_actions.retain(|a| !matches!(a, Start | Resume));
+            interaction.blocking_reason_code = match reason {
+                ProductionMapError::CapacityUnavailable => "capacity_unavailable",
+                ProductionMapError::CapacityNoWorkingWindow => "capacity_no_working_window",
+                ProductionMapError::CapacityConflict => "capacity_conflict",
+                error => return Err(error),
+            }
+            .to_string();
+            if requeued_session {
+                interaction.mode = ApparatusQueueInteractionMode::RequeuedWaiting;
+            } else if state != queue_state::ApparatusQueueOrderState::Paused {
+                interaction.mode = ApparatusQueueInteractionMode::FreshStartBlocked;
+            }
+        }
         let closing_output_batch_id = if state
             == queue_state::ApparatusQueueOrderState::Paused
             && control == OrderControlState::Active

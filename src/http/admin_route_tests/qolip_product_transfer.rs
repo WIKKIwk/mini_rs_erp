@@ -120,12 +120,8 @@ async fn qolip_product_transfer_preserves_qr_stock_history_and_is_atomic_in_post
             vec!["QR-1", "QR-FOREIGN"],
             StatusCode::FORBIDDEN,
         ),
-        (
-            &owner,
-            "open",
-            vec!["QR-1", "QR-2"],
-            StatusCode::CONFLICT,
-        ),
+        (&owner, "active-product", vec!["QR-1"], StatusCode::CONFLICT),
+        (&owner, "open", vec!["QR-1", "QR-2"], StatusCode::CONFLICT),
         (
             &owner,
             "active",
@@ -158,6 +154,25 @@ async fn qolip_product_transfer_preserves_qr_stock_history_and_is_atomic_in_post
             "SOURCE"
         );
     }
+    // A paused physical owner protects the whole source product. Once
+    // released, an open checkout still blocks the complete transfer.
+    sqlx::query(
+        "UPDATE mini_order_run_sessions SET status='completed' WHERE session_id='active-session'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let still_open = router
+        .clone()
+        .oneshot(request_with_body(
+            "POST",
+            PATH,
+            &owner,
+            &body("still-open", &["QR-1", "QR-2"]),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(still_open.status(), StatusCode::CONFLICT);
     sqlx::query("UPDATE mini_qolip_checkouts SET status = 'returned' WHERE id = 'open-2'")
         .execute(&pool)
         .await
@@ -174,11 +189,20 @@ async fn qolip_product_transfer_preserves_qr_stock_history_and_is_atomic_in_post
     for (code, size, color, quantity, cell) in
         [("QR-1", 42, "Red", 2, "B3"), ("QR-2", 43, "Blue", 1, "B4")]
     {
-        let spec = store
+        // 0148 transfers the effective binding without rewriting the QR's
+        // physical source, original stock or checkout history.
+        let source = store
             .product_spec_by_qolip_code(code)
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(source.item_code, "SOURCE");
+        let spec = store
+            .active_product_spec_by_qolip_code(code)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(spec.set_id(), source.set_id());
         assert_eq!(spec.item_code, "TARGET");
         assert_eq!(spec.item_name, "Milana");
         assert_eq!(spec.qolip_code, code);
@@ -190,7 +214,7 @@ async fn qolip_product_transfer_preserves_qr_stock_history_and_is_atomic_in_post
         let location = store.location_by_qolip_code(code).await.unwrap().unwrap();
         assert_eq!(
             (location.item_code.as_str(), location.item_name.as_str()),
-            ("TARGET", "Milana")
+            ("SOURCE", "Milano")
         );
         assert_eq!(
             (
@@ -206,8 +230,12 @@ async fn qolip_product_transfer_preserves_qr_stock_history_and_is_atomic_in_post
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(payload["item_code"], "TARGET");
-        assert_eq!(payload["item_name"], "Milana");
+        let original = if code == "QR-1" {
+            serde_json::json!({"item_code":"SOURCE","item_name":"Milano"})
+        } else {
+            serde_json::json!({})
+        };
+        assert_eq!(payload, original);
     }
     let history: (String, String) = sqlx::query_as(
         "SELECT item_code,item_name FROM mini_qolip_checkouts WHERE id = 'history-1'",

@@ -1,5 +1,7 @@
 #[path = "service_admin_pages.rs"]
 mod admin_pages;
+#[path = "capacity/boundaries.rs"]
+mod capacity_boundaries;
 #[path = "service_display_order.rs"]
 mod display_order;
 #[path = "service_projection.rs"]
@@ -49,6 +51,7 @@ struct ProductionSnapshotCache {
     order_reader: Mutex<Option<ProductionMapService>>,
     epoch: String,
     revision: AtomicU64,
+    capacity_boundary: AtomicU64,
     snapshot: RwLock<Option<CachedProductionSnapshot>>,
     rebuild_lock: Mutex<()>,
     audit_page: Mutex<Option<(u64, std::sync::Arc<ProductionWorkflowAuditReport>)>>,
@@ -89,6 +92,7 @@ impl Default for ProductionSnapshotCache {
             order_reader: Mutex::default(),
             epoch: format!("{:032x}", rand::random::<u128>()),
             revision: AtomicU64::new(0),
+            capacity_boundary: AtomicU64::new(u64::MAX),
             snapshot: RwLock::new(None),
             rebuild_lock: Mutex::new(()),
             audit_page: Mutex::new(None),

@@ -203,6 +203,8 @@ impl ProductionMapService {
             progress_batches_by_order,
             opening_wip_records,
             active_print_preflight_holds,
+            downtimes,
+            reservations,
         ) = tokio::join!(
             async {
                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
@@ -230,13 +232,18 @@ impl ProductionMapService {
                     None => self.store.active_print_preflight_holds().await,
                 }
             },
+            self.store.apparatus_downtimes(),
+            self.store.apparatus_schedule_reservations(),
         );
+        let downtimes = downtimes?;
+        let reservations = reservations?;
         let material_assignments = material_assignments?;
         let active_sessions_by_order = active_sessions_by_order?;
         let progress_batches_by_order = progress_batches_by_order?;
         let opening_wip_records = opening_wip_records?;
         let projections_by_order_id = projections_by_order_id(projections);
         let now = super::super::progress::unix_seconds();
+        self.watch_capacity_boundaries(now, canonical_apparatuses, &downtimes, &reservations);
         let print_preflight_by_apparatus = active_print_preflight_holds?
             .into_iter()
             .filter(|hold| hold.is_live_at(now))
@@ -442,6 +449,13 @@ impl ProductionMapService {
             );
             let mut apparatus_controls = BTreeMap::new();
 
+            let mut capacity =
+                ExecutionCapacity::new(&canonical.capacity, now, &downtimes, &reservations);
+            for session in active_sessions_by_order.values().flatten() {
+                if session.apparatus == storage_key && session.status == OrderRunStatus::Active {
+                    capacity.occupy(&session.order_id);
+                }
+            }
             let station = StationQueueSnapshot {
                 apparatus,
                 storage_key: &storage_key,
@@ -466,7 +480,10 @@ impl ProductionMapService {
                 if output_order_ids.is_some_and(|orders| !orders.contains(input.order_id)) {
                     continue;
                 }
-                if let Some(control) = self.snapshot_order_action_control(&station, input).await? {
+                if let Some(control) = self
+                    .snapshot_order_action_control(&station, input, &capacity)
+                    .await?
+                {
                     apparatus_controls.insert(input.order_id.to_string(), control);
                 }
             }

@@ -167,7 +167,22 @@ pub(super) fn fits_working_window(
     start: i64,
     end: i64,
 ) -> bool {
-    if profile.working_windows.is_empty() {
+    fits_windows(
+        profile
+            .working_windows
+            .iter()
+            .map(|w| (w.weekday, w.start_minute, w.end_minute)),
+        start,
+        end,
+    )
+}
+
+pub(super) fn fits_windows(
+    mut windows: impl ExactSizeIterator<Item = (u8, u16, u16)>,
+    start: i64,
+    end: i64,
+) -> bool {
+    if windows.len() == 0 {
         return true;
     }
     let Some(start_time) = time::OffsetDateTime::from_unix_timestamp(start).ok() else {
@@ -183,10 +198,8 @@ pub(super) fn fits_working_window(
     }
     let start_minute = u16::from(start_time.hour()) * 60 + u16::from(start_time.minute());
     let end_minute = u16::from(end_time.hour()) * 60 + u16::from(end_time.minute()) + 1;
-    profile.working_windows.iter().any(|window| {
-        window.weekday == start_weekday
-            && start_minute >= window.start_minute
-            && end_minute <= window.end_minute
+    windows.any(|(weekday, from, to)| {
+        weekday == start_weekday && start_minute >= from && end_minute <= to
     })
 }
 

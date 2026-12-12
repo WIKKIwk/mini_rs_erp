@@ -1,5 +1,7 @@
 #![cfg(feature = "verification")]
-//! Full-snapshot baselines come from the unchanged production library at ba2e0ac.
+//! Full wire hashes captured before the ownership changes on 24b51b0c with
+//! the existing capacity changes. The old ba2e0ac schema predates stage holds,
+//! automatic confirmation and the current interruption controls.
 //! Store probes exercise the shipping evaluator, cache, retries and error paths.
 use mini_rs_erp::core::{apparatus_standard::*, production_map::*};
 use serde_json::json;
@@ -244,23 +246,51 @@ fn digest(snapshot: &ProductionMapLiveSnapshot) -> String {
     )
 }
 #[tokio::test]
-async fn complete_snapshots_match_pre_optimization_baseline() {
+async fn complete_snapshots_preserve_hold_selection_and_current_wire_contract() {
     for (name, store) in cases() {
         let svc = service(store.clone());
         let snapshot = svc.live_snapshot().await.unwrap();
+        // Verify live owner, stage and revision independently of the wire hash.
+        let expected_holds: &[(&str, &str, &str)] = match name {
+            "held" | "running" | "passed" => &[(MACHINE, "order-0", name)],
+            "mixed" => &[
+                (MACHINE, "order-0", "running"),
+                ("apparatus:test:machine-1", "order-1", "passed"),
+            ],
+            "duplicates" => &[(MACHINE, "order-1", "last-live")],
+            "raw" => &[(MACHINE, "order-0", "trimmed")],
+            _ => &[],
+        };
+        let holds = store.holds.lock().unwrap().clone();
+        let mut projected = 0;
+        for (machine, controls) in &snapshot.queue_action_controls {
+            for (order, control) in controls {
+                let expected = expected_holds
+                    .iter()
+                    .find(|(a, o, _)| a == machine && o == order)
+                    .map(|(_, _, id)| holds.iter().find(|h| h.hold_id == *id).unwrap());
+                assert_eq!(
+                    control.print_preflight.as_ref(),
+                    expected,
+                    "{name} {machine} {order}"
+                );
+                projected += usize::from(control.print_preflight.is_some());
+            }
+        }
+        assert_eq!(projected, expected_holds.len(), "{name}");
         let expected = match name {
-            "zero" => "8f307a0cefa918e43bc07923b2c706c8ad3e33fe70d18e643d216b0de12a72fa",
-            "one" => "04ed1d5d04907e1790dd330a7ef950233a9ed18b91b15f8f86825cfbdbd518e5",
-            "many" => "580893f45995790e947c2a6957a219e798c8cbe8c209cedb9c031f9fa6dfa230",
-            "held" => "2c66e5c4fc504542c4f6cb9dc9225595a4ba3c7ac547924ec22c5a8016f4f50a",
-            "running" => "80f42aa321d27ae2385eb5182871b035e2dcd52b063c0cf35416d57b407d76f4",
-            "passed" => "ccd508068e6e0a21f9c8e297b7c26153174b9717595ce458264844828765de39",
-            "failed" => "34a2fc1583c3415b5aca57714b464b986ff7d05cae807f8da817be59f2969a85",
-            "cancelled" => "34a2fc1583c3415b5aca57714b464b986ff7d05cae807f8da817be59f2969a85",
-            "consumed" => "34a2fc1583c3415b5aca57714b464b986ff7d05cae807f8da817be59f2969a85",
-            "mixed" => "10bba16b830d85e9de499f50a2cdd891fa305bb5a363443a6f4afed26e02af61",
-            "duplicates" => "34ae4ba73dc2d32810a275f8326205571618fc759aa564a274bf1a4a472b3b3e",
-            "raw" => "c3e29afe8d7fb1d246cf1378830a5f87f67deb94da4f64f3e4b422f532545c1f",
+            "zero" => "9dc9cc61f56d2bc808014cb48c45d38b6e420dd36e7884fcf5917f16ee50cba9",
+            "one" => "7310f3a13afb4c57eb1553b1c9e2994ef2522890b80290220ce314dedc6ee0b0",
+            "many" => "58b270578245ef633b31bc4cab8a61bfdecc0e6b74f7642ed6c1cf136f7261c5",
+            "held" => "3c7e16985ae9bdee143c0acafd17b5b45ce342c44536925387a0900b5e497ce0",
+            "running" => "311fe2a6ecec9d64205a79b0627b2324f5c3736a5a9be40100477210d7fd9fcc",
+            "passed" => "e721ef39cb35db588e2757fb4e8bc9a8bee66a0dac6384c38fa87704e99764c9",
+            "failed" => "4d52cb5766d6f141f178211bccbb2358ff38e1255f6d625a25ae7d4f4480ad06",
+            "cancelled" => "4d52cb5766d6f141f178211bccbb2358ff38e1255f6d625a25ae7d4f4480ad06",
+            "consumed" => "4d52cb5766d6f141f178211bccbb2358ff38e1255f6d625a25ae7d4f4480ad06",
+            "mixed" => "50d31714523078a5d0d340eb973c952a387fe7fdc2acc88b5f283aefe729cda2",
+            "duplicates" => "cd82aca0f2d117fdaca31670ca9b25da64ec966204028805a65a670483fbd289",
+            "raw" => "2e9893dca9c2c311041b593a563046fda86a767f7d63fcb2e3fda24bb307dbcb",
             _ => unreachable!(),
         };
         assert_eq!(digest(&snapshot), expected, "complete snapshot: {name}");

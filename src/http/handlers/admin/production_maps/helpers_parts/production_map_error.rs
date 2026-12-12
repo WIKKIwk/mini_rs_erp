@@ -148,6 +148,7 @@ pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMa
         ProductionMapError::QolipCodeMismatch => bad_request("qolip_code_mismatch"),
         ProductionMapError::QolipAlreadyInUse => bad_request("qolip_already_in_use"),
         ProductionMapError::QolipInRework => conflict("qolip_in_rework"),
+        ProductionMapError::QolipInTransfer => conflict("qolip_in_transfer"),
         ProductionMapError::QolipAutomaticConfirmationDisabled => {
             conflict("qolip_automatic_confirmation_disabled")
         }

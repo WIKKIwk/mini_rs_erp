@@ -70,14 +70,18 @@ pub(super) async fn transfer(
         return Err(QolipError::MissingItemGroup);
     }
 
-    reject_product_in_use(&mut tx, &source.0).await?;
-    reject_product_in_use(&mut tx, &target.0).await?;
-    let mut previous = Vec::new();
-    let mut specs = Vec::new();
+    // Authorize the entire batch before exposing product or mold occupancy.
+    let mut previous = Vec::with_capacity(input.qolip_codes.len());
     for code in &input.qolip_codes {
-        reject_in_use(&mut tx, code).await?;
         let old = load_spec(&mut tx, code).await?;
         ensure_owner(&old, allowed)?;
+        previous.push(old);
+    }
+    reject_product_in_use(&mut tx, &source.0).await?;
+    reject_product_in_use(&mut tx, &target.0).await?;
+    let mut specs = Vec::new();
+    for (code, old) in input.qolip_codes.iter().zip(&previous) {
+        reject_in_use(&mut tx, code).await?;
         if old.item_code.eq_ignore_ascii_case(&target.0)
             && !old.item_group.eq_ignore_ascii_case(&target.2) {
             return Err(QolipError::ProductTransferConflict);
@@ -114,7 +118,6 @@ pub(super) async fn transfer(
         } else {
             write_override(&mut tx, &target.0, &old.qolip_code, "include", principal).await?;
         }
-        previous.push(old);
         specs.push(projected);
     }
     // Record the correction and its response in the same transaction. A lost

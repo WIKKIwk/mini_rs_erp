@@ -113,34 +113,23 @@ pub(super) async fn update_apparatus_schedule_reservation_status(
     actor: &QueueActionActor,
 ) -> Result<(), ProductionMapError> {
     let mut reservations = store.apparatus_schedule_reservations.write().await;
-    let Some(reservation) = reservations.values_mut().find(|reservation| {
+    // Match the PostgreSQL update over all eligible intervals. Cancelled
+    // and completed rows are immutable history, not failed queue commands.
+    for reservation in reservations.values_mut().filter(|reservation| {
         reservation.order_id.trim() == order_id.trim() && reservation.apparatus_id == *apparatus_id
-    }) else {
-        return Ok(());
-    };
-    if reservation.status == status {
-        return Ok(());
-    }
-    let allowed = match status {
-        ApparatusScheduleStatus::Active => {
-            matches!(
-                reservation.status,
-                ApparatusScheduleStatus::Planned | ApparatusScheduleStatus::Paused
+    }) {
+        use ApparatusScheduleStatus::*;
+        if reservation.status == status
+            || matches!(
+                (reservation.status, status),
+                (Planned | Paused, Active)
+                    | (Active, Paused)
+                    | (Planned | Active | Paused, Completed)
             )
+        {
+            reservation.status = status;
+            reservation.actor = actor.clone();
         }
-        ApparatusScheduleStatus::Paused => reservation.status == ApparatusScheduleStatus::Active,
-        ApparatusScheduleStatus::Completed => matches!(
-            reservation.status,
-            ApparatusScheduleStatus::Planned
-                | ApparatusScheduleStatus::Active
-                | ApparatusScheduleStatus::Paused
-        ),
-        ApparatusScheduleStatus::Planned | ApparatusScheduleStatus::Cancelled => false,
-    };
-    if !allowed {
-        return Err(ProductionMapError::ScheduleReservationLocked);
     }
-    reservation.status = status;
-    reservation.actor = actor.clone();
     Ok(())
 }

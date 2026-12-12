@@ -29,6 +29,8 @@ async fn panton_colors_are_reusable_after_all_global_numbers_are_used() {
     for migration in [
         include_str!("../migrations/postgres/0136_qolip_alternative_sets.sql"),
         include_str!("../migrations/postgres/0137_qolip_set_integrity.sql"),
+        include_str!("../migrations/postgres/0147_qolip_shared_sets.sql"),
+        include_str!("../migrations/postgres/0148_qolip_product_overrides.sql"),
     ] {
         sqlx::raw_sql(migration)
             .execute(&pool)

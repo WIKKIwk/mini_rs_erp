@@ -288,6 +288,14 @@ async fn qolip_mileage_wip_pipeline_counts_actual_prints_once_and_keeps_return_c
     assert_eq!(totals(&mut tx, "B").await[0].1, 1200.0);
     let mut without_meter = output.clone();
     without_meter.finished_goods_meter = None;
+    for (unit, length) in [("m", 1100.0), (" METER ", 1300.0), ("metr", 1200.0)] {
+        without_meter.uom = unit.into();
+        without_meter.produced_qty = length;
+        correct_output_tx(&mut tx, &without_meter).await.unwrap();
+        assert_eq!(totals(&mut tx, "A").await[0].1, length);
+        assert_eq!(totals(&mut tx, "A").await[1].1, 0.0);
+        assert_eq!(totals(&mut tx, "B").await[0].1, length);
+    }
     without_meter.uom = "kg".into();
     assert_eq!(
         correct_output_tx(&mut tx, &without_meter).await,

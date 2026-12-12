@@ -139,6 +139,7 @@ pub(super) async fn apply_queue_progress_tx(
         }
         re_pause::validate_resume_checkpoint_tx(tx, write).await?;
         temporary_pause::validate_write_tx(tx, write).await?;
+        capacity_helpers::validate_claim_tx(tx, &write.event).await?;
         stage_execution::validate_input_claims_tx(tx, write).await?;
         let output_paddon = output_paddon_assignment::lock_for_output(tx, write).await?;
         if let Some(expected) = write.event.payload_json.get("bosma_closing_expected_payload") {
@@ -349,9 +350,13 @@ pub(super) async fn apply_queue_progress_tx(
             .await
             .map_err(production_map_qolip_checkout_error)?;
         }
-        if event.payload_json.get("qolip_reacquired_after_freeze")
-            .and_then(serde_json::Value::as_bool) == Some(true)
-            && let Some(session) = &write.session {
+        // A pre-existing checkout may have been returned or reissued after
+        // preparation. Validate the complete physical claim after all issues.
+        if let Some(session) = &write.session
+            && (event.payload_json["qolip_reacquired_after_freeze"] == true
+                || (event.action == crate::core::production_map::queue_state::ApparatusQueueAction::Start
+                    && session.payload_json["qolip_lock_owner"] == true))
+        {
             qolip_session_helpers::validate_reacquired_qolip_checkouts_tx(tx, session).await?;
         }
         if let Some(report) = &write.returned_paint_report {

@@ -387,6 +387,7 @@ impl QolipService {
         match states.get(&qolip_code.to_lowercase()).map(String::as_str) {
             Some("archived") => return Err(QolipError::QolipArchived),
             Some("paddon") => return Err(QolipError::QolipInPaddon),
+            Some("transfer") => return Err(QolipError::QolipInTransfer),
             _ => {},
         }
         let existing_checkout = self.store.open_checkout_by_qolip_code(qolip_code).await?;

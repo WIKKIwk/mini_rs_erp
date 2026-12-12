@@ -3,15 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::service::ProductionMapService;
 use super::service_capacity_scheduler::{
     ScheduledCandidate, candidate_allowed_for_order, canonical_apparatus_id,
-    effective_duration_minutes, find_schedule_slot, fits_working_window,
-    reservations_with_active_sessions, same_apparatus_id,
+    effective_duration_minutes, find_schedule_slot, reservations_with_active_sessions,
+    same_apparatus_id,
 };
 use super::store_port::ApparatusQueueStateMap;
 use super::types::*;
 use super::*;
-use crate::core::apparatus_standard::{
-    EquipmentCapabilityCode, RuntimeApparatusConfiguration,
-};
+use crate::core::apparatus_standard::{EquipmentCapabilityCode, RuntimeApparatusConfiguration};
 
 impl ProductionMapService {
     pub(super) async fn ensure_apparatus_execution_capacity(
@@ -23,66 +21,43 @@ impl ProductionMapService {
         let order_id = order_id.trim();
         let apparatus_id =
             canonical_apparatus_id(apparatus).ok_or(ProductionMapError::CapacityProfileNotFound)?;
-        let profile = self.canonical_capacity_profile_for(&apparatus_id).await?;
-        let now = unix_seconds();
-        if self
-            .store
-            .apparatus_downtimes()
-            .await?
-            .iter()
-            .any(|downtime| {
-                downtime.active
-                    && same_apparatus_id(&downtime.apparatus_id, &profile.apparatus_id)
-                    && downtime.starts_at_unix <= now
-                    && now < downtime.ends_at_unix
-            })
-        {
-            return Err(ProductionMapError::CapacityUnavailable);
-        }
-        if !fits_working_window(&profile, now, now + 60) {
-            return Err(ProductionMapError::CapacityNoWorkingWindow);
-        }
-
-        let mut occupied_orders = BTreeSet::new();
+        let canonical = self.validated_canonical_apparatus(&apparatus_id).await?;
+        let (downtimes, reservations, sessions) = tokio::try_join!(
+            self.store.apparatus_downtimes(),
+            self.store.apparatus_schedule_reservations(),
+            self.store
+                .active_order_run_sessions_for_apparatus(apparatus_id.as_str()),
+        )?;
+        let mut capacity = ExecutionCapacity::new(
+            &canonical.capacity,
+            unix_seconds(),
+            &downtimes,
+            &reservations,
+        );
         for (candidate_apparatus, states) in all_states {
             let candidate_id = canonical_apparatus_id(candidate_apparatus)
                 .ok_or(ProductionMapError::StoreFailed)?;
-            if !same_apparatus_id(&candidate_id, &profile.apparatus_id) {
+            if !same_apparatus_id(&candidate_id, &apparatus_id) {
                 continue;
             }
             for (candidate_order_id, state) in states {
                 if queue_state::ApparatusQueueOrderState::parse(state)
                     == Some(queue_state::ApparatusQueueOrderState::InProgress)
-                    && !candidate_order_id.eq_ignore_ascii_case(order_id)
                 {
-                    occupied_orders.insert(candidate_order_id.trim().to_string());
+                    capacity.occupy(candidate_order_id);
                 }
             }
         }
-        for session in self.store.active_order_run_sessions_for_apparatus(profile.apparatus_id.as_str()).await? {
+        for session in sessions {
             let session_apparatus_id = canonical_apparatus_id(&session.apparatus)
                 .ok_or(ProductionMapError::StoreFailed)?;
             if session.status == OrderRunStatus::Active
-                && same_apparatus_id(&session_apparatus_id, &profile.apparatus_id)
-                && !session.order_id.eq_ignore_ascii_case(order_id)
+                && same_apparatus_id(&session_apparatus_id, &apparatus_id)
             {
-                occupied_orders.insert(session.order_id.trim().to_string());
+                capacity.occupy(&session.order_id);
             }
         }
-        for reservation in self.store.apparatus_schedule_reservations().await? {
-            if reservation.status.reserves_capacity()
-                && same_apparatus_id(&reservation.apparatus_id, &profile.apparatus_id)
-                && reservation.starts_at_unix <= now
-                && now < reservation.ends_at_unix
-                && !reservation.order_id.eq_ignore_ascii_case(order_id)
-            {
-                occupied_orders.insert(reservation.order_id.trim().to_string());
-            }
-        }
-        if profile.finite_capacity && occupied_orders.len() >= usize::from(profile.capacity_slots) {
-            return Err(ProductionMapError::CapacityConflict);
-        }
-        Ok(())
+        capacity.check(order_id)
     }
 
     pub async fn apparatus_capacity_snapshot(

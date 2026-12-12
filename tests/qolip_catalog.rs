@@ -43,10 +43,12 @@ async fn verify_http_catalog(pool: &sqlx::PgPool) {
         for item in items {
             assert_eq!(
                 item.as_object().unwrap().len(),
-                3,
-                "the list contains an identity, name and lightweight image reference"
+                4,
+                "only identity, name, legacy order and cover references"
             );
+            assert!(item["name"].is_string());
             assert!(item["order_image_order_id"].is_string());
+            assert!(item["cover_image_url"].is_string());
             assert!(item.get("code").is_none());
             assert!(item.get("qolip_code").is_none());
             assert!(seen.insert(item["id"].as_str().unwrap().to_owned()));
@@ -57,6 +59,11 @@ async fn verify_http_catalog(pool: &sqlx::PgPool) {
             assert_ne!(items[0]["id"], items[1]["id"]);
             assert_eq!(items[0]["order_image_order_id"], "catalog-order-image");
             assert_eq!(items[1]["order_image_order_id"], "");
+            assert_eq!(
+                items[0]["cover_image_url"],
+                format!("/v1/mobile/qolip/products/cover?id={first_id}&image_id=catalog-image")
+            );
+            assert_eq!(items[1]["cover_image_url"], "");
             first_cursor = body["next_cursor"].as_str().unwrap().to_owned();
         }
         if let Some(cursor) = body["next_cursor"].as_str() {
@@ -275,6 +282,10 @@ async fn postgres_catalog_fixture() -> (sqlx::PgPool, sqlx::PgPool, String) {
             CASE WHEN n < 2 THEN 'Duplicate name' ELSE 'Product ' || lpad(n::text, 3, '0') END,
             'Tayyor mahsulot' FROM generate_series(0, 401) n;
         INSERT INTO mini_items (code, name, item_group) VALUES ('HIDDEN', 'Hidden product', 'Tayyor mahsulot');
+        -- Cover migration 0225 requires the source image to exist.
+        INSERT INTO mini_quick_order_images
+            (owner_key, image_id, image_name, image_mime, image_size_bytes, body)
+        VALUES ('catalog-owner', 'catalog-image', 'catalog.jpg', 'image/jpeg', 3, decode('ffd8ff', 'hex'));
         INSERT INTO mini_production_maps (id, product_code, title, map_json, updated_at) VALUES
             ('catalog-order-image', 'ITEM-000', 'Product image', '{"image_id":"catalog-image"}', now() - interval '1 day'),
             ('catalog-order-no-image', 'ITEM-000', 'Newer order without image', '{}', now()),
@@ -306,6 +317,14 @@ async fn postgres_catalog_fixture() -> (sqlx::PgPool, sqlx::PgPool, String) {
         VALUES ('locked', 'unused', 'A', 'Molds A', 'ITEM-000', 'Duplicate name',
             'ITEM-000-MOLD-1', 40, 1, 'worker', 'Worker', 'qolipchi', 'owner-a');
     "#).execute(&pool).await.unwrap();
+    // Both detail and page projections use the shared item-cover resolver.
+    // Apply the backfill after inserting the historical order pictures.
+    for migration in [
+        include_str!("../migrations/postgres/0225_item_cover_images.sql"),
+        include_str!("../migrations/postgres/0236_manual_item_cover_images.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+    }
     (admin, pool, database)
 }
 
@@ -433,8 +452,6 @@ async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
     for migration in [
         include_str!("../migrations/postgres/0156_production_live_invalidation.sql"),
         include_str!("../migrations/postgres/0162_stage_order_controls.sql"),
-        include_str!("../migrations/postgres/0225_item_cover_images.sql"),
-        include_str!("../migrations/postgres/0236_manual_item_cover_images.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&pool).await.unwrap();
     }

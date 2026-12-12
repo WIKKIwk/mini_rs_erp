@@ -40,7 +40,7 @@ mod tests {
         .unwrap();
         sqlx::query(
             "CREATE TEMP TABLE mini_qolip_locations (
-            qolip_code text, quantity integer) ON COMMIT DROP",
+            qolip_code text, quantity integer, inventory_transfer_id text DEFAULT '') ON COMMIT DROP",
         )
         .execute(&mut *tx)
         .await
@@ -109,8 +109,10 @@ pub(super) async fn validate_reacquired_qolip_checkouts_tx(
     for code in codes {
         // Start also accepts catalog-only molds. Resume must keep that policy
         // while rejecting physical stock or checkouts held by another worker.
-        let issued_or_catalog_only: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM mini_qolip_checkouts
+        let (transferring, issued_or_catalog_only): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM mini_qolip_locations
+                 WHERE lower(btrim(qolip_code)) = lower($1) AND btrim(inventory_transfer_id) <> ''),
+             EXISTS(SELECT 1 FROM mini_qolip_checkouts
              WHERE lower(qolip_code) = lower($1) AND lower(status) = 'open'
                AND lower(issued_to_ref) = lower($2))
              OR (NOT EXISTS(SELECT 1 FROM mini_qolip_checkouts
@@ -123,6 +125,9 @@ pub(super) async fn validate_reacquired_qolip_checkouts_tx(
         .fetch_one(&mut **tx)
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;
+        if transferring {
+            return Err(ProductionMapError::QolipInTransfer);
+        }
         if !issued_or_catalog_only {
             return Err(ProductionMapError::QolipCodeMismatch);
         }
@@ -298,8 +303,10 @@ async fn validate_qolip_set_with_confirmation_tx(
             || confirmation.fingerprint != crate::core::production_map::automatic_qolip_set_fingerprint(set_id, &selected) {
             return Err(ProductionMapError::QolipSetChanged);
         }
-        validate_automatic_common_set_tx(tx, session, &item_code, set_id).await?;
     }
+    // Manual and automatic confirmation both select a common physical set.
+    // A secondary product can lose its link while a prepared claim waits.
+    validate_common_set_tx(tx, session, &item_code, set_id).await?;
     let mut has_base = false;
     let mut selected_base = false;
     let required = rows.into_iter().filter_map(|(code, id, warehouse, size, color, is_extension)| {
@@ -332,7 +339,7 @@ async fn validate_qolip_set_with_confirmation_tx(
 
 /// Product associations can change between opening a sheet and committing a
 /// start. Validate every product while the caller holds the composition lock.
-async fn validate_automatic_common_set_tx(
+async fn validate_common_set_tx(
     tx: &mut Transaction<'_, Postgres>, session: &OrderRunSession, primary: &str, selected_set: &str,
 ) -> Result<(), ProductionMapError> {
     let map: serde_json::Value = sqlx::query_scalar("SELECT map_json FROM mini_production_maps WHERE id=$1")

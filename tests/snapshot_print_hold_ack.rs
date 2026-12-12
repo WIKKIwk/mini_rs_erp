@@ -232,6 +232,20 @@ async fn committed_mutation_ack_and_next_live_snapshot_preserve_authority_and_so
             assert!(ack["control_state"].is_null());
         }
         store.fail_holds.store(false, Ordering::SeqCst);
+        // The ACK reads the worker scope. It must reuse that exact snapshot
+        // without a second read, but cannot populate the global cache.
+        if !fail_ack {
+            let (scoped, revision) = service
+                .worker_snapshot_shared_with_revision(&[PRINT.into()], &[ORDER.into()])
+                .await
+                .unwrap();
+            assert_eq!(store.hold_reads.load(Ordering::SeqCst), 2);
+            assert_eq!(revision, 1);
+            assert_eq!(
+                ack["control_state"]["control"],
+                json!(scoped.queue_action_controls[PRINT][ORDER])
+            );
+        }
         let (live, revision) = service.live_snapshot_shared_with_revision().await.unwrap();
         assert_eq!(revision, 1);
         assert!(!Arc::ptr_eq(&before, &live));
@@ -241,7 +255,8 @@ async fn committed_mutation_ack_and_next_live_snapshot_preserve_authority_and_so
         );
         assert_eq!(
             store.hold_reads.load(Ordering::SeqCst),
-            if fail_ack { 3 } else { 2 }
+            3,
+            "one initial read, one scoped ACK attempt and one global rebuild"
         );
         if !fail_ack {
             assert_eq!(ack["control_state"]["rev"], revision);
@@ -269,7 +284,8 @@ async fn committed_mutation_ack_and_next_live_snapshot_preserve_authority_and_so
         );
         assert_eq!(
             store.hold_reads.load(Ordering::SeqCst),
-            if fail_ack { 3 } else { 2 }
+            3,
+            "one initial read, one scoped ACK attempt and one global rebuild"
         );
         assert!(events.try_recv().is_err());
     }

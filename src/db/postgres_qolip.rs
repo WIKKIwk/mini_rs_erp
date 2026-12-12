@@ -91,8 +91,21 @@ impl QolipStorePort for PostgresQolipStore {
     }
     async fn qolip_storage_states(&self, codes: &[String]) -> Result<std::collections::BTreeMap<String, String>, QolipError> {
         let rows = sqlx::query_as::<_, (String, String)>(
-            "SELECT lower(btrim(code)), public.mini_qolip_storage_state(code) FROM unnest($1::text[]) code WHERE public.mini_qolip_storage_state(code) <> ''"
-        ).bind(codes).fetch_all(&self.pool).await.map_err(reworks::storage_error)?;
+            "SELECT code_key, state FROM (
+                SELECT lower(btrim(code)) AS code_key,
+                       COALESCE(NULLIF(public.mini_qolip_storage_state(code), ''),
+                           CASE WHEN EXISTS (
+                               SELECT 1 FROM mini_qolip_locations l
+                               WHERE lower(btrim(l.qolip_code))=lower(btrim(code))
+                                 AND btrim(l.inventory_transfer_id) <> ''
+                           ) THEN 'transfer' END) AS state
+                FROM unnest($1::text[]) AS requested(code)
+             ) storage WHERE state IS NOT NULL",
+        )
+        .bind(codes)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(reworks::storage_error)?;
         Ok(rows.into_iter().collect())
     }
     async fn storage_read(&self,kind:&str,query:&crate::core::qolip::QolipStorageQuery,allowed:Option<&[String]>) -> Result<serde_json::Value,crate::core::qolip::QolipStorageError> { paddons::read(&self.pool,kind,query,allowed).await }
