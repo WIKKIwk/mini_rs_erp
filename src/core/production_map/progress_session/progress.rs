@@ -234,6 +234,8 @@ pub struct WipProgressBatchQuery {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WipProductionDay {
+    /// Team reports use assigned producers. An empty list only matches a
+    /// personal report with an explicit worker_ref on the parent query.
     pub producer_apparatus_ids: Vec<String>,
     pub from_unix: i64,
     pub until_unix: i64,

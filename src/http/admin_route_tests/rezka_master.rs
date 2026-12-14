@@ -34,6 +34,17 @@ async fn rezka_master_daily_history_is_scoped_by_producer_date_and_cursor() {
         })).unwrap()).await.unwrap();
     }
     let master = session_for(&state, PrincipalRole::RezkaMaster, "rezka-master-daily").await;
+    state
+        .admin
+        .upsert_role_assignment(crate::core::authz::RoleAssignmentUpsert {
+            principal_role: PrincipalRole::Aparatchi,
+            principal_ref: "anis".into(),
+            role_id: "aparatchi".into(),
+            assigned_apparatus: vec![CUT_FOUR.into()],
+            assigned_item_groups: Vec::new(),
+        })
+        .await
+        .unwrap();
     let worker = session_for(&state, PrincipalRole::Aparatchi, "anis").await;
     let router = build_router(state);
     let base = format!("{MAPS}/progress-qr/history");
@@ -52,6 +63,24 @@ async fn rezka_master_daily_history_is_scoped_by_producer_date_and_cursor() {
     assert!(second["next_before_batch_id"].is_null());
     let denied = router.clone().oneshot(request("GET", &team, &worker)).await.unwrap();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    // Personal history spans the worker's production machines and cannot
+    // be redirected to a teammate by supplying their worker_ref.
+    let own_day = format!("{base}?from_unix=100&until_unix=200&worker_ref=abdusamad&limit=1");
+    let first = router.clone().oneshot(request("GET", &own_day, &worker)).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = json_body(first).await;
+    assert_eq!(first["batches"][0]["batch_id"], "z-print");
+    assert_eq!(first["next_before_batch_id"], "z-print");
+    let next = router.clone().oneshot(request(
+        "GET", &format!("{own_day}&before_batch_id=z-print"), &worker,
+    )).await.unwrap();
+    let next = json_body(next).await;
+    assert_eq!(next["batches"][0]["batch_id"], "b-anis");
+    assert!(next["next_before_batch_id"].is_null());
+    let invalid = router.clone().oneshot(request(
+        "GET", &format!("{base}?from_unix=200&until_unix=100"), &worker,
+    )).await.unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
     let personal = router.oneshot(request("GET", &base, &master)).await.unwrap();
     assert_eq!(personal.status(), StatusCode::OK);
     assert_eq!(json_body(personal).await["batches"], serde_json::json!([]));

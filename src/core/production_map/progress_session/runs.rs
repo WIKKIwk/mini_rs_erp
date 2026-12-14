@@ -396,9 +396,13 @@ pub(super) async fn wip_progress_batches(
                         last
                     };
                     first < day.until_unix && last >= day.from_unix
-                        && day.producer_apparatus_ids.contains(&batch.apparatus)
                         && !batch.is_layer_remainder()
-                        && batch.wip_status != OrderProgressBatchWipStatus::Peremotka
+                        && if day.producer_apparatus_ids.is_empty() {
+                            !worker_ref.trim().is_empty()
+                        } else {
+                            day.producer_apparatus_ids.contains(&batch.apparatus)
+                                && batch.wip_status != OrderProgressBatchWipStatus::Peremotka
+                        }
                 })
                 && (apparatus.is_empty()
                     || super::super::types::apparatus_ids_match(

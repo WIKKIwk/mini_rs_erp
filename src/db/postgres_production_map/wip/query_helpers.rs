@@ -94,11 +94,20 @@ pub(super) async fn load_wip_progress_batches(
              OR COALESCE(batch.canonical_next_apparatus_id, '') = $5
            )
            AND ($8 = '' OR batch.canonical_apparatus_id = $8)
-           AND ($9 = '' OR worker_ref = $9)
+           AND ($9 = '' OR batch.worker_ref = $9 OR (
+                cardinality($11::text[]) = 0 AND EXISTS (
+                    SELECT 1 FROM mini_worker_identity_aliases AS alias
+                    WHERE alias.worker_id = $9 AND alias.alias_type = 'phone'
+                      AND batch.worker_ref ~ '^[+0-9() .-]+$'
+                      AND alias.alias_key = regexp_replace(batch.worker_ref, '[^0-9]', '', 'g')
+                      AND batch.created_at >= alias.valid_from
+                      AND (alias.valid_to IS NULL OR batch.created_at < alias.valid_to)
+                )
+           ))
            AND ($10 = '' OR batch.batch_id < $10)
            AND ($11::text[] IS NULL OR (
-                batch.canonical_apparatus_id = ANY($11)
-                AND batch.wip_status <> 'peremotka'
+                (($9 <> '' AND cardinality($11) = 0) OR
+                 (batch.canonical_apparatus_id = ANY($11) AND batch.wip_status <> 'peremotka'))
                 AND COALESCE(batch.payload_json->>'origin', '') <> 'layer_remainder'
                 AND LEAST(batch.production_started_at, batch.production_completed_at) < to_timestamp($13)
                 AND GREATEST(batch.production_started_at, batch.production_completed_at) >= to_timestamp($12)

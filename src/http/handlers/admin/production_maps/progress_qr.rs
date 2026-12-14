@@ -334,8 +334,8 @@ pub async fn production_map_progress_qr_history(
         return Err(method_not_allowed());
     }
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    if query.rezka_team {
-        return rezka_team_daily_history(&state, &principal, query, limit).await;
+    if query.rezka_team || query.from_unix.is_some() || query.until_unix.is_some() {
+        return progress_daily_history(&state, &principal, query, limit).await;
     }
     let (worker_refs, worker_display_name) = progress_history_scope(&principal, &query)?;
     let batches = state
@@ -349,13 +349,18 @@ pub async fn production_map_progress_qr_history(
     })))
 }
 
-async fn rezka_team_daily_history(
+async fn progress_daily_history(
     state: &AppState,
     principal: &Principal,
     query: ProgressQrHistoryQuery,
     limit: usize,
 ) -> Result<Response, AdminError> {
-    if principal.role != PrincipalRole::RezkaMaster || principal.ref_.trim().is_empty() {
+    let required_role = if query.rezka_team {
+        PrincipalRole::RezkaMaster
+    } else {
+        PrincipalRole::Aparatchi
+    };
+    if principal.role != required_role || principal.ref_.trim().is_empty() {
         return Err(forbidden());
     }
     let (Some(from_unix), Some(until_unix)) = (query.from_unix, query.until_unix) else {
@@ -368,19 +373,25 @@ async fn rezka_team_daily_history(
     {
         return Err(bad_request("invalid daily work range or cursor"));
     }
-    let producer_apparatus_ids = state.principal_assigned_apparatus(principal).await;
-    let mut batches = if producer_apparatus_ids.is_empty() {
-        Vec::new()
+    let mut store_query = WipProgressBatchQuery::new("", "", "", None, true, "", limit + 1);
+    let producer_apparatus_ids = if query.rezka_team {
+        state.principal_assigned_apparatus(principal).await
     } else {
-        let mut store_query = WipProgressBatchQuery::new("", "", "", None, true, "", limit + 1);
-        store_query.production_day = Some(WipProductionDay {
-            producer_apparatus_ids,
-            from_unix,
-            until_unix,
-        });
-        store_query.before_batch_id = query.before_batch_id;
-        state.production_maps.wip_progress_batches(store_query).await.map_err(production_map_error)?
+        // Never take the owner of a personal daily report from the request.
+        store_query.worker_ref = principal.ref_.trim().to_string();
+        Vec::new()
     };
+    store_query.production_day = Some(WipProductionDay {
+        producer_apparatus_ids,
+        from_unix,
+        until_unix,
+    });
+    store_query.before_batch_id = query.before_batch_id;
+    let mut batches = state
+        .production_maps
+        .wip_progress_batches(store_query)
+        .await
+        .map_err(production_map_error)?;
     let has_more = batches.len() > limit;
     batches.truncate(limit);
     let next_before_batch_id = has_more.then(|| batches.last().map(|batch| &batch.batch_id)).flatten();
