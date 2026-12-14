@@ -69,6 +69,12 @@ pub(crate) struct CuttingJob {
     completion: Option<Json<Value>>,
 }
 
+pub(crate) struct CuttingDaily {
+    pub(crate) apparatus: Option<String>,
+    pub(crate) jobs: Vec<CuttingJob>,
+    pub(crate) splits: Vec<Value>,
+}
+
 pub(crate) struct AppliedCuttingCommand {
     pub job: CuttingJob,
     pub receipt_scope: Option<(String, String)>,
@@ -909,7 +915,33 @@ impl PostgresPreparationStore {
         &self,
         worker: &str,
         day: chrono::NaiveDate,
-    ) -> Result<Vec<CuttingJob>, PreparationError> {
+    ) -> Result<CuttingDaily, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        let (team, apparatus) = super::workers::lock_worker_membership(&mut tx, worker).await?;
+        if let Some(stage @ ("large" | "small")) = apparatus.as_deref() {
+            let master = cutting_team_master(&mut tx, team).await?;
+            let settings = super::workers::locked_apparatus_settings(&mut tx, &master).await?;
+            let setup = super::workers::configured_rezka(&settings)
+                .ok_or(PreparationError::Forbidden)?;
+            let machine = if stage == "large" { setup.large } else { setup.small };
+            // The workspace snapshot is limited to recent operations. Read the entire day.
+            let splits = sqlx::query_scalar(
+                "SELECT response_json || jsonb_build_object('created_at', created_at)
+                 FROM mini_raw_material_splits
+                 WHERE owner_role='tayyorlov_ishchisi' AND owner_ref=$1
+                   AND created_at >= ($2::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
+                   AND created_at < (($2::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
+                   AND response_json->>'apparatus'=$3
+                 ORDER BY created_at DESC, id DESC",
+            )
+            .bind(worker)
+            .bind(day.to_string())
+            .bind(machine.apparatus_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(CuttingDaily { apparatus, jobs: Vec::new(), splits });
+        }
         let jobs = sqlx::query_as(&format!(
             "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
              WHERE j.worker_id=$1 AND j.status='completed'
@@ -919,9 +951,10 @@ impl PostgresPreparationStore {
         ))
         .bind(worker)
         .bind(day.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
-        Ok(jobs)
+        tx.commit().await?;
+        Ok(CuttingDaily { apparatus, jobs, splits: Vec::new() })
     }
 
     pub(crate) async fn daily_cutting_remainders(

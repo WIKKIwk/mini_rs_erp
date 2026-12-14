@@ -335,11 +335,16 @@ pub(crate) async fn cutting_daily(
                 .date_naive()
         }
     };
-    let jobs = store(&state)?
+    let daily = store(&state)?
         .cutting_daily(&worker.ref_, day)
         .await
         .map_err(error)?;
-    Ok(Json(json!({"date": day.to_string(), "jobs": jobs})))
+    Ok(Json(json!({
+        "date": day.to_string(),
+        "apparatus": daily.apparatus,
+        "jobs": daily.jobs,
+        "splits": daily.splits,
+    })))
 }
 
 pub(crate) async fn apply_cutting_action(

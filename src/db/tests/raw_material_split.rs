@@ -696,6 +696,28 @@ async fn verify_guided_rezka(
     assert!(matches!(store.saved(&worker, small_id).await, Err(SplitError::Forbidden)));
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["history"][0]["id"], large_id);
     assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["history"][0]["id"], small_id);
+    for (owner, stage, id) in [
+        (&worker.ref_, "large", large_id),
+        (&small_worker.ref_, "small", small_id),
+    ] {
+        let day: String = sqlx::query_scalar(
+            "SELECT (created_at AT TIME ZONE 'Asia/Tashkent')::date::text
+             FROM mini_raw_material_splits WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let day = day.parse::<chrono::NaiveDate>().unwrap();
+        let daily = prep.cutting_daily(owner, day).await.unwrap();
+        assert_eq!(daily.apparatus.as_deref(), Some(stage));
+        assert!(daily.jobs.is_empty());
+        assert_eq!(daily.splits.len(), 1);
+        assert_eq!(daily.splits[0]["id"], id);
+        assert!(daily.splits[0]["created_at"].is_string());
+        let prior = prep.cutting_daily(owner, day.pred_opt().unwrap()).await.unwrap();
+        assert!(prior.splits.is_empty());
+    }
     for output in finals["outputs"].as_array().unwrap() {
         let qr = output["barcode"].as_str().unwrap();
         let query = InventoryAssetQuery { identifier: qr.into(), ..prepared_rolls.clone() };
