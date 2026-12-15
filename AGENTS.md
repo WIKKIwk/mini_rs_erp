@@ -2,12 +2,14 @@
 
 Faol repo `/Volumes/Samsung990P/Accord_project/mini_rs_erp`. Tahrir, test va commitni shu yerda bajar. SSD’dagi Rust muhiti bilan ishlash uchun `accord-ssd erp` buyrug‘idan foydalan.
 
-Ish boshida [Accord umumiy yo‘riqnomasini](../AGENTS.md) hali o‘qimagan bo‘lsang, o‘qi. Unda MES amalini tekshirish tartibi, Git va ishlayotgan xizmatlar qoidalari bor. `pwd -P` va `git status --short --branch` bilan repo va mavjud o‘zgarishlarni tekshir.
+Ish boshida [Accord umumiy yo‘riqnomasini](/Volumes/Samsung990P/Accord_project/AGENTS.md) hali o‘qimagan bo‘lsang, o‘qi. Undagi MES, CodeGraph (`refresh`), Git va ishlayotgan xizmatlar qoidalariga amal qil. `pwd -P` va `git status --short --branch` bilan repo va mavjud o‘zgarishlarni tekshir.
+
+Rust chaqiruvlarini tekshirganda `use … as` (alias), `pub use` (re-export) va makro ichidagi murojaatlarni ham qidir.
 
 ## Biznes mantiqi o‘zgarganda
 
 - Avval bitta amal uchun ijrochi, obyekt egasi, boshlang‘ich holat va kutilgan natijani aniqlab ol. Kodni o‘zgartirishdan avval ruxsat berilgan va rad etilgan misollarni qabul testlarida ifodala. Rad etilganda yozuv yoki holat o‘zgarmasligini ham tekshir.
-- API chaqiruvini `src/http` dagi marshrut va so‘rovni bajaruvchi funksiyadan `src/core` orqali `src/db` yoki `src/store` gacha kuzat. CodeGraph natijasini kod, `rg` va testlar bilan solishtir. Umumiy funksiyaga boshqa yo‘ldan kiradigan chaqiruvchilarni ham tekshir.
+- API chaqiruvini `src/http` dagi marshrut va so‘rovni bajaruvchi funksiyadan `src/core` orqali `src/db` yoki `src/store` gacha kuzat. Umumiy funksiyaga boshqa yo‘ldan kiradigan chaqiruvchilarni ham tekshir.
 - Mobil shartnoma o‘zgarsa, [V2 yo‘riqnomasi](../accord_mobile_v2/AGENTS.md) bo‘yicha tegishli so‘rov va javob testlarini tekshir. Menyu yashirilgani server uchun ruxsat tekshiruvi bo‘la olmaydi.
 
 ### Vazifaga tegishli holatlarni tanla
