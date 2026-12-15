@@ -1,0 +1,13 @@
+# Only derived indexes and local source caches in this audit directory.
+/dart.json.gz
+/erp.json.gz
+/lib-list
+/preview.json
+/aliases
+/events
+/flow_index
+/paths
+/test_index
+/WORK.md
+/extra.hash
+/__pycache__/

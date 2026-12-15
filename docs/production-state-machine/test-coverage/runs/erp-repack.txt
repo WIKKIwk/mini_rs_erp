@@ -1,0 +1,9 @@
+running 6 tests
+test core::rezka::service::service_tests::client_split_commits_only_after_prepared_epcs_are_confirmed ... ok
+test core::rezka::service::service_tests::client_split_rejects_duplicate_prepared_epcs ... ok
+test core::rezka::service::service_tests::split_creates_repack_prints_each_output_and_submits ... ok
+test core::rezka::service::service_tests::split_does_not_print_brak_warehouse_even_when_client_requests_qr ... ok
+test core::rezka::service::service_tests::split_keeps_scrap_in_repack_without_printing_qr ... ok
+test core::rezka::service::service_tests::split_rejects_output_total_that_does_not_match_source_qty ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 2095 filtered out; finished in 4.42s

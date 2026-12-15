@@ -1,0 +1,12 @@
+running 9 tests
+test final_rezka_preserves_its_last_wip_waste_report ... ok
+test intermediate_rezka_defers_waste_until_its_last_wip ... ok
+test intermediate_rezka_defers_waste_while_upstream_is_open ... ok
+test next_roll_does_not_erase_or_repeat_issue_cycle_waste ... ok
+test unsaved_issue_outputs_preserve_waste_in_durable_history ... ok
+test wip_times_advance_only_at_continuous_roll_boundary ... ok
+test wip_times_freeze_at_individual_frame_recording_even_when_cycle_closes_later ... ok
+test wip_times_preserve_partial_roll_through_freeze_and_new_roll_starts_on_resume ... ok
+test wip_times_seed_legacy_resume_clock_before_freeze_discards_checkpoint ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.23s

@@ -1,0 +1,6 @@
+running 3 tests
+test cut_handoff::only_the_authenticated_stopper_can_replay_the_receipt_without_rewinding_work ... ok
+test cut_handoff::stale_dialog_wrong_session_and_frozen_cut_work_do_not_consume_a_valid_stop ... ok
+test cut_handoff::temporary_resume_rejects_new_material_references_and_a_lost_input_claim ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 1.01s

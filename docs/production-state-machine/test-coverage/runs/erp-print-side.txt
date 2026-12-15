@@ -1,0 +1,4 @@
+running 1 test
+test core::mini_orders::tests::print_side_preferences_follow_customer_and_print_layout ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2093 filtered out; finished in 0.99s

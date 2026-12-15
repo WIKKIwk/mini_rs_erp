@@ -1,0 +1,7 @@
+running 4 tests
+test core::authz::tests::apparatus_scope_is_exact_id_and_rejects_titles ... ok
+test core::workers::tests::deactivated_worker_is_retained_but_not_returned_as_active ... ok
+test core::workers::tests::worker_level_allows_only_configured_levels ... ok
+test core::workers::tests::workers_with_the_same_name_keep_distinct_immutable_ids ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 2090 filtered out; finished in 1.09s

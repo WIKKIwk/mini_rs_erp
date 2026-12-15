@@ -1,0 +1,7 @@
+running 4 tests
+test warehouse_wip_independent_services_recover_one_persisted_receipt ... ok
+test warehouse_wip_rejects_duplicate_qr_and_postscan_corrections ... ok
+test warehouse_wip_scan_is_read_only_and_receipt_retries_are_bounded ... ok
+test warehouse_wip_snapshot_rejects_every_nonreceivable_state ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s

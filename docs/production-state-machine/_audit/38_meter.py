@@ -1,0 +1,43 @@
+ref('meterweb','h:layer_roll_readings','layer_roll_readings',21,38)
+ref('meterpg','p:layer_roll_readings','rolls_tx','readings_tx','span','runtime_estimate_tx','journal_tx',275,282)
+ref('meterwrite','p:layer_roll_readings','layer_roll_journal',331,345,361,395)
+ref('metergsm','g:218',1)
+ref('metermix','l:formula/runtime_mix','roll_gsm','film_kg','estimate')
+ref('metermatch','l:formula/scan_plan','match_scanned_roll')
+ref('metercancel','p:cancel_start','can_finish_scanned_session_tx',133,168,252,306)
+httptests('layer_roll_readings','meterpg 11 Aralash rulonlar, noto‘g‘ri layer va owner, retry, checkpoint, close, completed trigger, tarixiy GSM, WIP estimate.')
+group('l:formula/runtime_mix',"""metermix 132 Har layer o‘z o‘lchangan uzunligiga mos vazn oladi.
+metergsm 188 GSM catalog va reja bilan qolgan qatlam.""")
+group('l:formula_tests',"""meterauto 233 Scan orqali mos alternativani topish.
+meteralt 301 Qatlamlar va yelim alohida.
+metermulti 431 Aralash scan layer planini saqlashi.""")
+guards['GUARD-LAYER-CLOSE']['tests']=tc('meterpg')
+role('counter','Aparatchi','ApparatusQueueManage. Admin workspace GET, POST faqat aparatchi.','Mount uchun active session.worker_ref. Yakuniy ko‘rsatkich uchun tayinlangan o‘rinbosar ham.','Aynan scope.apparatus ID assignmentda.','Yangi barcode uchun in_use material.','meterweb meterpg meterwrite')
+guard('meterwrite','Order training- emas, apparat va stage mos. POST history emas. Current session_id. Layer ≥1, counter_mm 0..9·10¹², expected_revision aynan oxirgi yoki 0. Keyingi revision oldin bor bo‘lsa actor, barcode va counter bir xilligida replay.','meterweb meterpg meterwrite layerddl','Invalid yoki stale Conflict.','meterpg')
+guard('metermount','Current active, ayni worker, queue in_progress. Global hamda local control active va early_close yo‘q. Order alternative layerga ega. Yangi roll assignmenti ayni apparat va orderda, in_use, reserved_order_id mos, barcode aynan va layer spec mos.','meterpg meterweb metermatch','Yaroqsiz stock, ruxsat rad yoki Conflict.','meterpg meterauto metermulti')
+guard('metercontinue','Bir xil barcode → checkpoint=true shart va counter qat’iy ortadi. Ayni egasi can_mount. Snapshot oldingi readingdan olinadi.','meterpg meterwrite','Invalid yoki stale.','meterpg')
+guard('meterend','Aparatchi biriktirilgan, current active/paused/roll_detached/frozen, can_close=true. Mounted da counter kamaymasin, switch yoki close checkpoint=false. Close uchun barcode NULL.','meterweb meterpg meterwrite','Invalid yoki stale.','meterpg')
+guard('meterdrop','Cancel Startning qolgan shartlari o‘tgan. Hech bir layerda revision>1 yo‘q. Ilk reading FK ON DELETE CASCADE.','metercancel layerddl','Conflict.')
+ent('meter','Qatlam ruloni va hisoblagich jurnali','session_id × layer × revision','mini_layer_roll_readings, actor, recorded_at, fizik snapshot','Stockni sarflamaydi. Har bir non-null barcode interval boshi. Keyingi counter farqi used_mm.','meterpg meterwrite layerddl metergsm metermix','Mount → Switch yoki Checkpoint → Close. Close dan keyin hisoblagichni qaytadan noldan boshlash mumkin.','session queue material allocation run_input wip')
+sts('meter',"""none Shu layerda reading yo‘q.|meterpg|absence
+first Oxirgi barcode bor, revision=1.|layerddl meterwrite|derived
+open Oxirgi barcode bor, revision>1.|layerddl meterwrite|derived
+closed Oxirgi barcode NULL, stock/material/micron ham NULL.|layerddl meterwrite|derived""")
+facet('meter','unknown_kg','first open closed','Eski intervalda film_gsm yoki roll_width_mm yo‘q, yoxud used_mm hali NULL','estimated_kg yo‘q. Ochiq intervalni nolga tenglashtirmaslik kerak.','meterpg metergsm','meterpg')
+facet('meter','handoff','first open','can_close=true, can_mount=false','Biriktirilgan boshqa ijrochi yakuniy ko‘rsatkichni kiritishi mumkin.','meterpg meterweb')
+for a,m,t,g,n in [('mount','none>first closed>open','Rulon o‘rnatish','metermount','Yangi interval, reset 0 mumkin.'),('switch','first,open>open none,closed>-','Boshqa rulon','metermount meterend','Oldingi interval tugaydi, yangisi shu counterda.'),('checkpoint','first,open>open','Ayni rulonda nazorat nuqtasi','metercontinue','Stock/material, micron, GSM va en oldingi readingdan.'),('close','first,open>closed','Oxirgi ko‘rsatkich','meterend','Barcode, stock, material va micron NULL. Avvalgi interval tugaydi.')]:
+    action('meter',a,m,t,'counter','Yangi observation. '+n,'meterwrite '+g,'meterweb meterwrite meterpg layerddl metergsm metermix','Order va apparat lock. INSERT revision +1. Stock va order calculation_revision o‘zgarmaydi.','session queue material run_input',add='layer_roll_readings',hist='Actor, vaqt va counter. O‘lchangan kg → width × used_m × GSM / 1e6.',journal='Readinglar va mix_estimate qayta o‘qiladi.',side='Ochiq layer completed UPDATEga to‘siq. Ikkinchi observation Cancel Startni bloklaydi.',back='Close event tarixni saqlaydi.',flow='meter',other='-' if a=='mount' else 'D',deny='Oldin o‘rnatilgan rulon talab qilinadi.',replay='Ayni keyingi revision, actor, barcode va counter bo‘lsa checkpoint flagni qayta solishtirmasdan joriy journal qaytadi.')
+action('meter','cancel','first>none none>= open,closed>D','Cancel Start yoki oxirgi yangi WIPni qaytarish','queue','Cancelled session o‘chadi.','cs_undo meterdrop','metercancel layerddl','Run delete bilan FK cascade.','session scan material',delete='Session va mavjud ilk readinglar',hist='Kompensatsiya alohida. Ilk reading saqlanmaydi.',flow='cs return_scan',deny='Revision>1 keyingi ish dalili.',reverse=True)
+action('meter','finish','none,closed>= first,open>D','Session completed UPDATE','derived','Boshqa barcha qatlam ham yopiq.','layer_close','layerddl meterpg','Counter qatori o‘zgarmaydi. Session status completed bo‘lishi mumkin.','session queue',hist='Completed run tarixi GET orqali.',flow='queue decision reclose',deny='BEFORE UPDATE trigger 23514 mini_layer_roll_counter_open.')
+cover('meter.none.mount meter.first.switch meter.open.checkpoint meter.open.close meter.closed.mount meter.closed.finish',vsx='meterpg')
+cover('meter.none.mount meter.open.close meter.closed.mount meter.open.finish',gn='meterpg')
+cover('meter.first.switch meter.open.checkpoint',d='meterpg')
+cover('meter.open.close meter.closed.finish',h='meterpg')
+pair('meterpg','meter.none.mount meter.first.switch meter.open.close meter.closed.mount meter.open.close meter.closed.finish')
+pair('meterpg','meter.none.mount meter.first.switch meter.open.checkpoint meter.open.close')
+inv('counter','Tracked layerning oxirgi barcode qiymati NULL bo‘lmasa session completed UPDATE bo‘lmaydi.','meter session queue','meter.*.mount meter.*.switch meter.*.close meter.*.checkpoint session.*.complete session.*.approve session.*.reclose','0217 BEFORE UPDATE OF status va per-layer revision.','Insert va mock store bu triggerga teng emas. Handoff yakunini kim kiritishi muhim.','layerddl meterpg meterwrite meterweb','meterpg','Ikki layer, bittasi ochiq. O‘rinbosar close, keyin approval va statuslarni bir TXda tekshirish.')
+link('session','meter','Pause yoki Freeze','Joriy session tanlanadi. Yangi mount yopiq, assigned worker final counter bera oladi.','meterpg meterweb')
+link('meter','session','Open yoki ikkinchi reading','Ochiq layer completionni to‘sadi. Revision>1 cancelni to‘sadi.','layerddl metercancel','meterpg')
+link('meter','run_input','Mounted WIP bilan upstream manba','Hozirgi WIP sessionidan runtime mix uchun interval olinadi. Opening WIP excluded. Upstream private readings javobga kirmaydi.','meterpg metermix','meterpg')
+scenario('counter','Mount → Switch → Checkpoint → Close','meter.none.mount meter.first.switch meter.open.checkpoint meter.open.close','A→B, B da counter ortadi va bir xil checkpoint retry dublikat emas. Close barcode NULL.','Oldingi GSM va eni, actor va revision.','Boshqa layerlar yopiq bo‘lsa Finish mumkin.','meterpg meterwrite layerddl metermix','meterpg',loop=True,boundary=True)
+spec('counter','Ikki qatlamdan birida ilk reading, o‘rinbosarga apparat ham biriktirilgan.','Pause → o‘rinbosar switch, keyin close. Alohida fixtureda faqat rev1 bilan Cancel Start, keyin rev2 bilan takrorlash.','Switch rad, close counter kamaymasa o‘tadi. Faqat rev1 va qolgan cancel shartlari mos bo‘lsa delete cascade, rev2 rad.','meter.first.switch meter.first.close meter.first.cancel meter.open.cancel','meterpg meterweb meterwrite layerddl metercancel')

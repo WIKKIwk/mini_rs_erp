@@ -1,0 +1,17 @@
+running 14 tests
+test core::inventory_movements::inventory_list_metadata_tests::inventory_list_metadata_denies_other_roles_and_unknown_repository_state ... ok
+test core::inventory_movements::inventory_list_metadata_tests::inventory_list_metadata_is_opt_in ... ok
+test core::inventory_movements::tests::batch_relocation_is_atomic_when_an_asset_is_unavailable ... ok
+test core::inventory_movements::tests::batch_return_sends_each_state_asset_to_its_custody_warehouse ... ok
+test core::inventory_movements::tests::bilateral_transfer_preserves_total_quantity_and_requires_both_sides ... ok
+test core::inventory_movements::tests::raw_material_state_placements_return_only_requested_state_assets ... ok
+test core::inventory_movements::tests::rejected_transfer_releases_asset_and_action_keys_are_operation_scoped ... ok
+test core::inventory_movements::tests::relocation_cannot_change_custody_warehouse ... ok
+test core::inventory_movements::tests::state_relocation_blocks_transfer_until_asset_returns_to_warehouse ... ok
+test core::inventory_movements::tests::transfer_approval_is_atomic_when_a_reserved_asset_identity_is_lost ... ok
+test core::inventory_movements::tests::transfer_between_warehouses_assigned_to_same_actor_completes_immediately ... ok
+test core::inventory_movements::tests::transfer_rejects_same_warehouse_id_case_insensitively ... ok
+test http::handlers::material_catalog::tests::batch_recipe_is_retained_and_cannot_follow_another_order_or_material ... ok
+test http::handlers::material_catalog::tests::material_dimensions_follow_only_rulon_group_scope ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 2080 filtered out; finished in 1.20s

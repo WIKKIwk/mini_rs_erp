@@ -1,0 +1,32 @@
+VQAPI='i:qolip/mobile_api_qolip_'
+VQM=VQAPI+'MobileApiQolip_methods_0'
+VQO='f:qolip/presentation/qolip_'
+VQH=VQO+'home_screen__QolipHomeScreenState_methods_0'
+VQATT=VQO+'home_screen__QolipAttachSheetState_methods_0'
+vanchors('vqblock',(VQM+'1',(72,99),(186,231)),(VQO+'blocks_screen',(132,140),(169,195)),(VQO+'home_screen_helpers_part_05',114))
+vanchors('vqcell',(VQM+'4',(120,159),(280,302),(364,386)),(VQH+'1',(329,369)),(VQO+'cell_qr_scan_screen_widgets_part_01',132),(VQATT+'6',(250,268)))
+vanchors('vqstock',(VQM+'2',(109,134),(256,284),(334,365),(415,432)),(VQATT+'6',(351,383)),(VQATT+'7',(21,46)),(VQO+'products_screen__QolipProductsScreenState_methods_01',(196,213)))
+vanchors('vqcheck',(VQM+'3',(72,91),(160,177),(285,311),(407,429)),(VQM+'4',(52,82)),(VQH+'3',(41,69)),(VQH+'2',(18,45),(185,208)),(VQO+'checkout_return',(14,42)),(VQO+'return_preview_sheet',41))
+vanchors('vqpolicy',('ad:qolip_start_settings',(34,56),(79,99),(105,137)),('f:admin/presentation/widgets/admin_qolip_start_settings_card',(15,26)))
+vanchors('vqstart',('ad:admin_qolip_orders',(81,112),(118,176),(275,305)),('ad:admin_order_scan_bootstrap',(309,339)),('ad:admin_queue_action_result',(54,66)),('ad:admin_queue_action_result_backend',(93,103)),('or:detail/read_only_sheet',(489,506),(1397,1421),(1480,1497),(1803,1811)))
+vtest('vqc','qolip_cell_qr_flow_test',[40,58,91,108,133],'api')
+vtest('vqiss','qolip_bulk_issue_flow_test',[55])
+vtest('vqmov','qolip_bulk_move_flow_test',[56])
+vtest('vqdebt','qolip_checkout_ledger_test',[43,92,152])
+vtest('vqpol','qolip_start_settings_api_test',[73,118,134,162,199,215,253],'api')
+vpart('vqmixed','qolip_alternative_sets',[4])
+vpart('vqauto','qolip_automatic',[164,238,390])
+par('mold_block','GET/POST/PUT/DELETE','qolip/blocks','Bloklar → create yoki _runBlockAction.','block, warehouse, PUT uchun new_block.','Parent access → POST upsert. PUT managed block va bir parent → nom bog‘liqliklari. DELETE qoldiq va checkout tekshiradi.','Block, DELETE uchun ok yoki code.','O‘zgartirishdan keyin ro‘yxatni _reload.','vqblock qbapi qbsvc qbpg qbput qbdel','qbmem qbweb','PARTIAL','POST va PUTda boshqa parent bilan bir nom turlicha. V2 ayni nomni qayta yuborish yo‘lini to‘sishi tasdiqlanmadi.')
+par('cell_qr','POST/GET','qolip/cell-qr/print qolip/cell-qr qolip/scan','Katak printer tanlovi, maxsus scanner yoki universal biriktirish.','Block va katak koordinatasi yoki qr.','Normallashtirish, lookup yoki yangi QR, access, driver yoki lokal.','cell_qr, print yoki scan kind.','Local transport bo‘lsa PrintService.printRps. Lookup katak sifatida ishlatiladi.','vqcell qcellapi qcell qcellhash qcelldb molw','vqc40 vqc133 qcissue qclocal qcdeny qcscan','PARTIAL','Rad etilgan universal scan saqlashdan keyin xato qaytarishi mumkin.')
+par('checkout','POST/GET','qolip/checkouts qolip/checkouts/return-preview qolip/checkouts/return qolip/locations/move qolip/locations/move-batch','Worker tanlab berish. Qarz daftaridan ma’lum cell yoki qo‘lda tanlash. Ko‘chirishda target tekshiriladi.','Issue bitta location_id, quantity=1, worker_id. Return checkout_id va kerak bo‘lsa row/column. Move batchda locations.','Access, checkout hold va manzil. Har issue o‘z tx, ko‘p move bitta tx.','Checkout yoki qaytgan joylashuv, move natijasi.','Bloklar yangilanadi, moved target qayta solishtiriladi. Ko‘p issue loopidagi alohida rad boshqalarini qaytarmaydi.','vqcheck molhttp molsvc molout molret molhold molloc','vqiss55 vqmov56 vqdebt92 vqdebt152 molout molcell molbatch molatomic')
+par('mold_catalog','POST/DELETE','qolip/product-specs qolip/product-specs/batch qolip/locations','Attach → specs batch yoki joylashuv, alohida eski API delete.','Product, kodlar, o‘lcham yoki block va quantity.','Owner, checkout va storage guard → spec yoki location. DELETE fizik kodni o‘chirish guardlari.','Saved specs, location yoki deleted_count.','Saqlangach sheet yopilishi mumkin. Amaldagi products oynasi olib tashlashda product-moldsni ishlatadi.','vqstock molapi molsvc molcat molloc molcatpg molhist','vqc108 moldelete molrename molloc','PARTIAL','qolipDeleteProductSpecs chaqiruvchi faol UI topilmadi. Mahsulotdan chiqarish kod yo‘q qilinganini bildirmaydi.')
+par('mold_policy','GET/PUT','#qolip-start-settings','Admin switch → save.','automatic_confirmation_enabled bool.','Management va ref → singleton va revision.','Tanlangan flag va server revision.','Mos kelmasa client rad, joyida checkbox tasdiqlangan qiymatni oladi.','vqpolicy molauto molpolicy molppg','vqpol73 vqpol118 molpolicy moltoggle')
+par('mold_validate','POST/GET','#qolip-validate #order-scan-bootstrap #queue-action','Worker detail → effective set, extensionlar va automatic bo‘lsa readiness.','QR yoki automatic_confirmation talab qilish. Start/Resume uchun kodlar yoki method, revision, set va fingerprint.','Validation read. Commitda bandlik, qayta olish va policy qayta tekshiriladi.','Qolip ready list va set, so‘ng queue action.','Malformed yoki mos kelmagan contract tasdiqqa o‘tmaydi. Stale holatda yangilash.','vqstart vqpolicy vaction molval molauto molmanual molflow molcheck molcommit molout','vqpol134 vqpol162 vqpol199 vqpol215 vqpol253 vqmixed4 vqauto164 vqauto238 vqauto390 molstale molauto')
+cover('checkout.none.issue',u='vqiss55')
+cover('checkout.open.return',u='vqdebt92 vqdebt152')
+cover('mold_storage.loose.move',u='vqmov56')
+cover('mold_policy.manual.enable mold_policy.enabled.disable',a='vqpol73 vqpol118')
+cover('mold.available.automatic',a='vqpol253',u='vqauto238 vqauto390')
+cover('mold.available.validate',a='vqpol134 vqpol162 vqpol199 vqpol215',u='vqmixed4')
+cover('mold.available.reacquire',u='vqauto164')
+cover('cell_qr.known.lookup',a='vqc40 vqc133')

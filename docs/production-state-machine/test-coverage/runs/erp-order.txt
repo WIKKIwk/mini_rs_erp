@@ -1,0 +1,19 @@
+running 16 tests
+test core::order_edit::material_tests::linked_alternative_material_locks_only_its_layer_and_allows_plan_switch ... ok
+test core::order_edit::material_tests::linked_layer_allows_plan_selection_within_its_approved_microns ... ok
+test core::order_edit::material_tests::order_edit_material_identity_is_exact_or_strict_roll_dimensions ... ok
+test core::order_edit::material_tests::order_edit_material_ids_and_legacy_layer_fields_are_protected ... ok
+test core::order_edit::material_tests::order_edit_material_policy_locks_all_layers_of_attached_families ... ok
+test core::order_edit::material_tests::order_edit_unassigned_layer_can_change_but_linked_fields_cannot ... ok
+test core::order_edit::material_tests::order_edit_unknown_material_locks_every_layer_without_blocking_safe_edits ... ok
+test core::order_edit::tests::order_edit_allows_downstream_head_when_initial_stage_is_fifth ... ok
+test core::order_edit::tests::order_edit_blocks_initial_head_and_first_actionable ... ok
+test core::order_edit::tests::order_edit_checks_initial_alternatives_but_not_downstream_alternatives ... ok
+test core::order_edit::tests::order_edit_generic_map_editor_cannot_change_calculation_fields ... ok
+test core::order_edit::tests::order_edit_route_accepts_kg_but_rejects_incompatible_dimensions_layers_and_splits ... ok
+test core::pending_orders::tests::pending_completion_allows_replacing_or_clearing_the_prefilled_image ... ok
+test core::pending_orders::tests::pending_completion_preserves_identity_and_accepts_normal_editor_values ... ok
+test core::pending_orders::tests::pending_flexo_accepts_custom_allowance_and_rejects_invalid_values ... ok
+test core::pending_orders::tests::pending_order_requires_valid_frame_dimensions_and_identity ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 2078 filtered out; finished in 0.61s

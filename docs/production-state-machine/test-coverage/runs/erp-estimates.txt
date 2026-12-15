@@ -1,0 +1,7 @@
+running 4 tests
+test incomplete_or_ambiguous_inputs_never_fall_back_to_entire_order_mass ... ok
+test legacy_layer_name_resolves_to_catalog_material ... ok
+test repeated_material_layers_are_summed_and_actual_gsm_overrides_density ... ok
+test selected_layer_uses_saved_planned_dimensions_without_glue_or_extra_waste ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

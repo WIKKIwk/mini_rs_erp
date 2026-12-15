@@ -1,0 +1,47 @@
+ref('sup','h:supply_tasks','task_capability','read_scope','production_tasks_window','read_window',288,307,316,328,350,380)
+ref('supr','b:postgres_mini_order','order_material_tasks',(233,249))
+ref('supq','b:postgres_qolip/order_products','readiness',(18,44))
+httptests('supply_tasks',"""supwin 167 Oldin limit, so‘ng missing, so‘ng search.
+supscope 225 Role, kind, limit va assignment.
+suprev 271 Scope ajratilgan cache va revoke.
+supq 290 Warehouse-scoped qolip va xato.
+suporder 342 Strict sequence, free order.
+suplive 463 Readiness o‘zgarsa live delta.
+supreset 504 Scope va reconnect to‘liq window.
+supclose 528 Session bekor bo‘lsa live yopilishi.""")
+role('supply','Material ta’minotchi yoki qolipchi','Faol MaterialTaminotchi + RawMaterialAssign / Qolipchi + QolipManage','Assigned item group yoki warehouse.','Ruxsatli projection bo‘yicha tanlangan va tartiblangan apparat oynasi.','Assigned supply projection. Real stock sarfi alohida.','sup supr supq')
+guard('sup','Faol scope mos, apparat mavjud, zakaz- yoki training-zakaz- ID prefix, tartibdagi ilk limit ichida, keyin missing va search.','sup','Scope/top-N/searchdan tashqaridagi yo‘qlik tayyorlikni isbotlamaydi.','supwin supscope suprev supq suporder')
+guard('supmat','Material kind. Mos item group va layer bor. Assigned = EXISTS shu orderda biror assignment, barcha qatlamlar uchun bir xil.','sup supr','Alohida qatlam tayyorligini ko‘rsatmaydi.','supwin suplive')
+guard('supmold','Qolip kind. Effective linked spec yoki eski location/open checkout tegishli warehouse scope ichida mavjudligi.','sup supq','Bu butun to‘plamni ishlab chiqarishga tayyor deb tan olmaydi.','supq')
+ent('supply','Ta’minot vazifasi ko‘rinishi','kind × scope × order × apparatus window','TaskRow.task_state, snapshot revision, epoch va feed scope','Saqlanadigan task statusi yo‘q. Qolip va material kamchiliklarini chiqaradigan o‘qish modeli.','sup supr supq','Tanlangan oynada missing → ro‘yxatdan chiqish → assignment yoki scope o‘zgarsa qaytish.','task map allocation mold_set queue')
+sts('supply',"""hidden Row ko‘rinmaydi. Ready, scope tashqarisi, search yoki mos layer yo‘qligi mumkin.
+missing task_state=missing. Role predicate qondirilmagan.
+partial task_state=partial. Handler material values ichida assigned va !assigned aralashligini tekshiradi. PG querydan kelmaydi.|sup supr|derived|CONFLICT|pg_unreachable""",kind='derived')
+facet('supply','no_scope','hidden','Assigned material item groups bo‘sh.','O‘qish bo‘sh bo‘lishi mumkin. Qolipda readiness boshqa predicate.','sup','supscope')
+action('supply','need','hidden,missing>missing','Qolip yoki material yetishmasligi','supply','Oynaga tushgan order. Qolip tayyor emas yoki unassigned material bor.','sup','sup supr supq','Faqat qayta hisoblash.','allocation mold_set queue',side='Row va missing_count. Ruxsatli feed kerak.',other='-',flow='supply')
+action('supply','assigned','missing>hidden','Birinchi material assignment','supply','Oynada qoladi, mos orderga biriktirish sodir bo‘ldi.','sup supmat','sup supr','Alohida task yozuvi yo‘q. Kiritish allocation oqimida.','allocation',side='Barcha mos qatlamlar assigned ko‘rinadi.',back='Oxirgi assignment ketganda qaytishi mumkin.',other='-',flow='supply')
+action('supply','ready','missing>hidden','Qolip mavjudligi','supply','Ayni warehouse scope da readiness true.','sup supmold','sup supq','Read projection.','mold_set',side='Qolip vazifasi chiqadi.',other='-',flow='supply')
+action('supply','partial','missing,hidden>D','Bir qismiga assignment qilinganda PG partial hosil qilish','supply','PostgreSQL store.','supmat','sup supr','Handler darajasida shox mavjud.',other='-',deny='order_id bo‘yicha yagona EXISTS bir SELECT ichida hammasiga bir qiymat beradi.',flow='supply')
+action('supply','filter','missing>hidden','Oyna yoki scope o‘zgarishi','supply','Order endi birinchi limitda emas yoki searchdan chiqadi.','sup','sup','Faqat projection.',side='Revoke, reset va reconnectda joriy scope qayta tekshiriladi.',other='-',flow='supply')
+cover('supply.hidden.need',va='supwin supq',ng='supscope')
+cover('supply.missing.filter',vag='supwin suprev')
+cover('supply.missing.assigned',va='suplive')
+anomaly('suppart','unreachable','STATE-SUPPLY-PARTIAL, PostgreSQLdagi bitta order uchun.','Assigned barcha layerlarda shu orderga nisbatan EXISTS. Material query aralash bool qaytarmaydi. Qolip branch faqat missing.','Boshqa store aralash qiymat qaytarsa handlerga yetishi mumkin. Ishlab turgan PG branch uchun erishilmaydi.','sup supr supq',level='CONFLICT')
+finding('suppart','P2','Ta’minot oynasida partial holati PGda hosil bo‘lmaydi','A va B qatlamli orderda faqat A bo‘yicha biriktirish.','SQL barcha guruhga bir xil assigned beradi. Partial branch ishlamaydi va B ham oynadan chiqadi.','DB comment kamida bitta order assignmentni ko‘zlaydi. Handler ayrimlari tayyor bo‘lishini farqlaydi. Qatlam bo‘yicha talab ochiq.','Material oynasini barcha qatlam tayyor deb noto‘g‘ri talqin qilish.','sup supr','supwin suplive')
+spec('suppart','Ikkita turdagi qatlamli order, ikkita item group va turli apparatlar.','Faqat bir apparat va guruh uchun assignment ochiladi, supply window o‘qiladi.','PG hozir ikkala mos qatlamda ham assigned=true qaytarishini, hech qaysi scope da partial yo‘qligini va oxirgi unlinkdan keyin qaytishini tekshirish.','supply.missing.assigned supply.missing.partial supply.hidden.need','sup supr')
+question('sup','Bitta assignment butun buyurtmani material vazifalaridan olib tashlashi kerakmi yoki yopilmagan qatlamlar qoladimi?','PGda partial status chiqarilmaydi.','sup supr')
+ref('resetapi','a:admin/system/emergency_reset','reset_orders','verified_order_reset_backup')
+ref('resetr','r:admin_route_parts/inventory_and_system',87)
+ref('resetids','b:postgres_order_reset_parts/part_02','create_reset_targets',91,125)
+ref('reset','b:postgres_order_reset_parts/part_01','reset_all_orders',89,113,139,174,191,227,233,245,270,278,302,326,345,356,410)
+ref('resetnum','g:134',(1,16))
+ref('resetev','g:104',(119,144))
+ref('resetfk','g:95',(1,14))
+tst('reset','t:order_reset_e2e',41,'Tanlangan seed, backup/restore, xatoda rollback va template, oldingi snapshot. Bosma astatka fixture dalili yo‘q.','postgres-e2e')
+role('reset','Favqulodda admin','AdminAccess va endpointning maxsus tasdig‘i','Butun orders scope.','Alohida apparatga cheklanmagan.','Xomashyo va checkout ham qamraladi.','resetapi resetr reset resetids')
+guard('reset','Aniq tasdiq, backup ready va verified, store bor. PG advisory lock, target IDs, FK va qolgan qatorlarni tekshirish.','resetapi reset resetids resetnum resetev','Templatedan tashqari qolgan order yoki FK xatosida rollback. Oldingi backup saqlanishi mumkin.','reset')
+action('order','reset','released,in_progress,production_completed,closed,cancelled>absent','Favqulodda ommaviy reset','reset','Barcha mos targetlar, transaction yakuniga to‘sqinlik qiladigan FK yo‘q.','reset','resetapi reset resetids resetnum resetev resetfk','Bo‘limlar bo‘yicha target ro‘yxat, stock/status tiklash va qatorlarni o‘chirish. Tizim raqami qayta boshlanadi.','map queue session stage material checkout paint opening wip output schedule paddon pending_order',add='Oldindan verified backup. TX-local vaqtinchalik kalitlar.',upd='Stock va xomashyo reference, split parent istisnosi, qolip joyi, sequence.',delete='Order, non-template map, queue, progress, run, WIP, assignment, paint, tegishli event va receiptlar, barcha pending. Aniq ro‘yxat REF-RESET.',hist='Tanlangan tarix olib tashlanadi. Template saqlanadi.',journal='Manba qatorlar o‘chsa ulardan hosil bo‘lgan tarix ham yo‘qoladi.',side='Commitdan so‘ng notify_live.',back='Biznes Undo yo‘q. Backupdan tizimni tiklash alohida.',flow='reset',other='-',replay='Yangi chaqiruv yangi backup va yangi targetlar. Idempotent replay deb bo‘lmaydi.')
+rev('reset','Ommaviy reset butun order doirasini o‘chiradi.','Ishlatilgan stocklar uchun maxsus update va checkout bo‘yicha stock restore, numbered sequence restart.','Template va oldindan olingan backup. Har bir tarix qatori saqlanishiga kafolat yo‘q.','FK yoki postcondition xatosida transaction rollback. Bitta order undo emas.','Har safar scope qayta hisoblanadi.','resetapi reset resetids resetnum resetfk','reset')
+finding('reset_fk','P1','Bosma Astatka mavjud buyurtmada ommaviy reset FKga uriladi','Non-template orderga Bosma Astatka report yozilgan. Reset target shu mapni o‘z ichiga oladi.','0095 order_id FK cascade emas. Reset laminatsiya va rezka hisobotlarini o‘chiradi, bosma hisobotini o‘chirmay parent mapni DELETE qiladi. 0104 helper faqat raw eventsga tegadi.','Reset tanlangan orderlarni olib tashlashga mo‘ljallangan. Template 0134 bilan saqlanadi.','Shu ma’lumot bilan TX commit bo‘lmaydi. Ma’lumot yo‘qoldi degan dalil yo‘q.','reset resetids resetfk resetnum resetev inkast','reset','CONFLICT',True)
+spec('reset_fk','Faqat ajratilgan fixtureda non-template order, Bosma Astatka, template va stock tarixi.','Resetning FKga tegadigan ketma-ketligini transaction ichida tekshirish.','Parent delete radida barcha o‘zgarishlar rollback. Astatkasiz nazorat varianti va template saqlanishi. Real bazada bajarilmasin.','order.in_progress.reset astatka.none.bosma','reset resetids resetfk resetnum inkast')
+anomaly('resetfk','reversal_inconsistency','Astatka qaydidan so‘ng order ommaviy o‘chirilishi.','FK va delete ro‘yxati farqli.','Soddalashtirilgan seedni barcha order turlariga yoyib bo‘lmaydi.','reset resetids resetfk inkast','reset','CONFLICT')

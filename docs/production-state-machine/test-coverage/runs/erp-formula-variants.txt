@@ -1,0 +1,5 @@
+running 2 tests
+test formula_reuse_requires_source_and_target_scope ... ok
+test variant_names_are_required_and_normalized ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s

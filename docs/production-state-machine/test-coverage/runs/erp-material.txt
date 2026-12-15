@@ -1,0 +1,18 @@
+running 15 tests
+test db::postgres_production_map::material_helpers::tests::apparatus_transfer_events_keep_old_and_new_canonical_ids ... ok
+test db::postgres_production_map::material_helpers::tests::consumed_stock_cannot_follow_an_apparatus_transfer ... ok
+test db::postgres_production_map::material_helpers::tests::loaded_assignment_backfills_canonical_id_without_replacing_display_snapshot ... ok
+test db::postgres_production_map::material_helpers::tests::new_assignment_requires_available_unreserved_stock ... ok
+test db::postgres_production_map::raw_material_stock_helpers::tests::consumed_transition_rejects_a_silent_zero_row_update ... ok
+test db::postgres_production_map::raw_material_stock_helpers::tests::consumption_event_identity_is_scoped_to_canonical_apparatus ... ok
+test db::tests::material_link_requests::material_link_permissions_and_explicit_selection ... ok
+test http::handlers::admin::production_maps::material_link_requests::tests::material_link_worker_selection_limits_rolls_and_recipients ... ok
+test http::handlers::admin::production_maps::material_link_requests::tests::material_link_worker_selection_rejects_empty_duplicate_and_stale_rolls ... ok
+test http::handlers::admin::production_maps::raw_material_details::dimension_tests::legacy_stock_still_reads_width_from_text ... ok
+test http::handlers::admin::production_maps::raw_material_details::dimension_tests::structured_stock_width_wins_over_legacy_item_text ... ok
+test http::handlers::admin::production_maps::raw_material_details::dimension_tests::tayyorlov_masteri_bypasses_only_the_rulon_width_restriction ... ok
+test http::handlers::admin::production_maps::raw_materials::raw_material_assignment_quantity_tests::preparation_roll_is_attached_but_only_cut_children_are_executable ... ok
+test http::handlers::admin::production_maps::raw_materials::raw_material_assignment_quantity_tests::quantity_ledger_preserves_received_consumed_remaining_invariant ... ok
+test http::handlers::admin::production_maps::raw_materials::raw_material_assignment_quantity_tests::staged_placement_matches_canonical_id_not_display_name ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 2079 filtered out; finished in 1.43s

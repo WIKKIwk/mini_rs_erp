@@ -1,0 +1,38 @@
+ref('mpmode','e:crates/mini_rs_apparatus_contract/src/isa95/model','MaterialExecutionPolicy','ToolingExecutionPolicy','ApparatusOperationalPolicies',(374,384))
+ref('mpcheck','e:crates/mini_rs_apparatus_contract/src/isa95/validation',(180,215))
+ref('mpweb','h:raw_materials','raw_material_rules','CanonicalMaterialPatchRequest')
+ref('mpreq','c:materials/implementation_parts/prepare_apparatus_queue_action_with_material_scan_and_progress','material_rule_record','live_material_rule')
+ref('mptool','c:pechat/implementation','policy_for')
+ref('mppatch','l:apparatus_standard/service/repository',(260,270))
+tst('mpcontrol','c:tests/service_flow','queue_controls_follow_canonical_material_policy_edits','StateAll majburiy bo‘lsa Startga assignment kerak. Optional bo‘sh qoida bilan control qayta ochiladi.','memory')
+role('mp','Material qoidasini sozlovchi','RawMaterialRuleManage. Workerga to‘g‘ridan to‘g‘ri biriktirish flagi uchun apparatus patch.','Joriy command principal.','Canonical active revision, expected_revision.','Material guruhlari va qolip klassi.','mpweb machhttp')
+ent('material_policy','Uskunaning material talabi','apparatus_id × revision','Canonical apparatus policies.material va runtime konfiguratsiyasi','Guruh talabi bilan ishchiga bevosita biriktirish va qolip talabini aralashtirmaslik kerak.','mpmode mpweb mpreq mpcheck','Initial draft qiymati, active revisionda yangi siyosat. Oldingi revision saqlanadi.','apparatus queue allocation material mold link_request')
+sts('material_policy',"""absent Konfiguratsiya yo‘q.|mpweb|absence
+empty not_required, item_group_ids bo‘sh. live_material_rule=None.|mpreq
+optional not_required va tanlangan guruhlar. Assignment bo‘lsa scan alohida talab qilinishi mumkin.|mpreq rawreq
+all all_required, requires_material=true va StateAll.|mpreq rawreq
+groups requirement_sets → RequirementGroups va min_required_count.|mpreq rawreq""")
+facet('material_policy','direct','empty optional all groups','worker_material_assignment_allowed=true','V2 worker panel so‘rov o‘rniga bevosita olishni tanlaydi. Serverda use_worker_material yana tekshiradi.','mppatch rawwork rawworkdb mpweb','mwork')
+facet('material_policy','tooling','empty optional all groups','tooling.mode=qolip_scan_required va tooling_class_id, Tooling capability.','Pechat bo‘lsa requires_qolip_scan. Avtomatik qolip tanlash bundan mustaqil settings.','mpmode mpcheck mptool mpweb')
+guard('mp','Faol revision CAS. Unique guruhlar, required bo‘lsa bo‘sh emas. Sets uchun har birida ID va 1 ≤ minimum ≤ guruhlar soni. Tooling uchun capability va valid class ID.','mpcheck mpmode mpweb machdb','InvalidPolicy, stale revision yoki forbidden.')
+for mode,name in [('empty','not_required, guruhsiz'),('optional','not_required + groups'),('all','all_required'),('groups','requirement_sets')]:
+    action('material_policy',mode,'empty,optional,all,groups>'+mode,'Rule PUT → '+name,'mp','Aparat bor. Nom va ID tozalangan, expected_revision mos.','mp apparatus','mpweb mpmode mpcheck mpreq machdb','Yangi canonical revision, material va tooling replace. Queue va worker flag oldingi qiymatda.','apparatus queue allocation mold',add='Revision, AASX, outbox',upd='Head va projection',hist='Oldingi revisions saqlanadi.',side='notify_live. Yangi Start/Resume control hisoblanadi.',back='Yangi revision bilan boshqa qiymat.',other='D',deny='Current configuration yo‘q.',flow='material_policy')
+    action('material_policy','init_'+mode,'absent>'+mode,'Apparatus draft '+name,'catalog','Initial draft.','apparatus','mach machdb machhttp mpmode mpcheck','Kanonik apparat yaratish bilan birga.','apparatus',add='Revision va policy',hist='Canonical audit',other='-',flow='apparatus')
+for code in ['allow','disallow']:
+    action('material_policy',code,'empty,optional,all,groups>=','Worker assignment '+code,'catalog','Active revision. '+('true' if code=='allow' else 'false')+' yuboriladi.','apparatus','mppatch machhttp machdb rawwork','worker_material_assignment_allowed yangi revisionda yangilanadi.','apparatus allocation link_request',add='Revision',upd='Head va projection',hist='Actor metadata',side='Worker direct panel yoki request panel eligibility qayta hisoblanadi.',back='Qarama-qarshi patch',flow='apparatus',other='D',deny='Configuration topilmadi.')
+cover('material_policy.all.empty',vsx='mpcontrol')
+link('material_policy','queue','Material siyosati o‘zgarishi','Canonical projection keyingi controlni o‘zgartiradi. Qolgan assignment va placement shu holicha qolishi mumkin.','mpreq rawreq rawstart mpweb','mpcontrol qgroups')
+link('material_policy','link_request','Worker direct flag','V2 direct va request panellari bir-birini istisno qiladi. Eski pending yozuvlarni avtomatik o‘chirish tasdiqlanmagan.','mppatch rawwork mreqapi vlink','mreq','UNKNOWN')
+ref('mrlabel','h:raw_material_reprint','raw_material_stock_reprint_prepare','raw_material_stock_reprint_confirm','require_material_reprint_capabilities','reprintable_material_stock','material_stock_in_scope','record_raw_material_label_reprinted','valid_raw_material_reprint_id')
+httptests('raw_materials/stock_and_rolls',"""mradmin 1210 Admin ombor assignmentisiz qayta chop qiladi. Barcode, receipt va qty o‘zgarmaydi.""")
+role('mrlabel','Admin workspace manager, Tayyorlov masteri yoki Material ta’minotchi','Outer RawMaterialAssign yoki GscalePrint, masterga PreparationAccess va GscalePrint, ta’minotchiga RawMaterialAssign va GscalePrint.','Printer amalini bajaruvchi principal.','Order berilsa assignment scope.','Stock warehouse yoki master receipt doirasi.','mrlabel')
+guard('mrlabel','Prepare uchun erkin available yoki ayni orderga reserved, in_use, consumed va matching assignment. Master available branchi avval.','mrlabel','Locked, access yoki topilmadi.','mradmin mrep')
+guard('mrconfirm','Stock scope va raw_label_ prefiksidan keyin 32 hex. Saqlangan prepare ni majburiy topish sharti ko‘rinmadi.','mrlabel','Invalid key yoki scope rad.','mradmin mrep')
+action('material','reprint','available,reserved,in_use,consumed>= on_paddon,deleted>D missing>-','Xomashyo QR prepare','mrlabel','Ayni barcode. Orderdan bo‘lsa shu order ID.','mrlabel','mrlabel','Prepared payload va random reprint_id javobda. Status va receipt o‘zgarmaydi.','receipt',side='Client printeri keyingi qadam.',flow='raw_label',deny='On_paddon va deleted prepare predicate ichida emas.')
+action('material','confirm_label','available,reserved,in_use,consumed,on_paddon>= missing>-','Xomashyo QR confirm','mrlabel','Barcode stock doirasida, ID shakli mos.','mrconfirm','mrlabel','Stock o‘zgarmaydi. Engine mavjud bo‘lsa record_event urinishi.','receipt',hist='label_reprinted, audit xatosi warning, response baribir ok bo‘lishi mumkin.',side='Fizik chop alohida.',replay='reprint_id engine idempotency key bo‘ladi.',flow='raw_label')
+cover('material.available.reprint material.available.confirm_label',vh='mradmin')
+cover('material.reserved,in_use,consumed.reprint',vh='mrep')
+cover('material.deleted.reprint',n='mrep')
+pair('mradmin','material.available.reprint material.available.confirm_label')
+anomaly('mrlabel','audit','Printerdan keyin stock holati o‘zgardi yoki audit engine mavjud emas.','Prepare locked statusni tekshiradi. Confirm format va scope bilan cheklanadi. Event xatosi successni to‘xtatmaydi.','Stock aynan o‘sha bo‘lib qoladi. Audit borligini alohida o‘qish kerak.','mrlabel','mradmin mrep')
+spec('mrlabel','Prepare ID bor, keyin stock band yoki audit store ishlamaydi.','Shu barcodega confirm va ayni IDli retry.','Stock va receipt ID o‘zgarmasin. API 200 va audit yo‘qligi birga mumkinligini, idempotency log sonini ham tekshirish.','material.available.reprint material.in_use.confirm_label','mrlabel')

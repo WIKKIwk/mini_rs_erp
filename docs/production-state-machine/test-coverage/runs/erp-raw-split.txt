@@ -1,0 +1,5 @@
+running 2 tests
+test db::postgres_raw_material_split::preparation_rezka_tests::dedicated_preparation_rezka_checks_assigned_stage_and_current_width ... ok
+test http::handlers::raw_material_split::tests::raw_material_split_reprint_uses_saved_child_name_gross_and_core ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2092 filtered out; finished in 1.85s

@@ -1,0 +1,10 @@
+running 7 tests
+test core::factory_locations::tests::creates_unique_immutable_id_and_resolves_apparatus_by_id ... ok
+test core::factory_locations::tests::rejects_display_names_and_legacy_title_ids_as_placement_keys ... ok
+test core::factory_locations::tests::rejects_duplicate_names_and_unknown_apparatus ... ok
+test core::factory_locations::tests::renaming_apparatus_display_name_does_not_change_placement_id ... ok
+test core::factory_locations::tests::retired_apparatus_cannot_receive_new_placement ... ok
+test db::postgres::tests::apparatus_collections_migration_is_registered_and_canonical_id_scoped ... ok
+test db::postgres::tests::factory_location_migration_has_stable_apparatus_ids_and_runtime_grants ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 2098 filtered out; finished in 0.03s

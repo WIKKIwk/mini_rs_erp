@@ -1,0 +1,20 @@
+running 17 tests
+test capacity::active_downtime_blocks_claims_in_controls_and_commands_only_while_active ... ok
+test capacity::all_scheduled_intervals_follow_the_same_interruption ... ok
+test capacity::calendar_expiry_invalidates_the_live_revision_without_another_write ... ok
+test capacity::cancelled_history_cannot_fail_a_start_after_the_queue_has_changed ... ok
+test capacity::detached_roll_keeps_its_session_while_a_peer_occupies_the_machine ... ok
+test capacity::resume_cannot_reactivate_an_interval_already_reallocated_to_a_peer ... ok
+test configured_free_pick_bosma_can_run_a_nonadjacent_urgent_order ... ok
+test current_first_order_can_start_after_its_color_preflight_passes ... ok
+test moved_paused_order_resumes_the_same_roll_and_invalidates_a_prepared_move ... ok
+test paused_order_moves_around_a_running_neighbor_without_crossing_its_barrier ... ok
+test paused_order_moves_down_and_back_without_changing_its_roll_or_bypassing_priority ... ok
+test repeated_temporary_pauses_preserve_the_roll_but_ordinary_pause_still_requires_output ... ok
+test rezka_temporary_pause_preserves_claimed_input_and_partially_recorded_output_cycle ... ok
+test strict_sequence_uses_current_priority_for_pending_and_multiple_paused_orders ... ok
+test temporary_pause_revalidates_worker_assignment_token_and_frozen_state ... ok
+test temporary_stop_seeds_legacy_resumed_roll_clock_before_removing_its_checkpoint ... ok
+test urgent_order_output_does_not_close_or_restart_the_temporarily_removed_roll ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s

@@ -1,0 +1,23 @@
+running 20 tests
+test core::formula::runtime_mix::tests::runtime_mix_uses_catalog_gsm_and_keeps_unobserved_layers_on_their_plan ... ok
+test core::formula::runtime_mix::tests::runtime_mix_weights_each_layer_by_its_own_measured_length ... ok
+test core::formula_tests::alternate_microns_produce_distinct_lengths_and_keep_the_selected_plan_first ... ok
+test core::formula_tests::alternatives_on_different_layers_keep_the_correct_layer_and_adhesive ... ok
+test core::formula_tests::calculates_alternative_material_variants ... ok
+test core::formula_tests::calculates_formula_with_waste_and_rounding ... ok
+test core::formula_tests::calculates_min_mold_size_at_least_50mm_above_rubber_size ... ok
+test core::formula_tests::calculates_order_with_arbitrary_layer_count ... ok
+test core::formula_tests::calculates_rubber_size_from_width ... ok
+test core::formula_tests::calculates_single_layer_order ... ok
+test core::formula_tests::calculates_user_example_with_physical_gsm_and_yield_waste ... ok
+test core::formula_tests::calculates_with_custom_waste_percent ... ok
+test core::formula_tests::catalog_density_calculates_an_unlisted_micron ... ok
+test core::formula_tests::catalog_resolves_pe_oq_as_a_separate_material ... ok
+test core::formula_tests::catalog_still_rejects_an_unknown_material_name ... ok
+test core::formula_tests::cross_material_alternatives_use_each_material_density_and_support_plan_selection ... ok
+test core::formula_tests::mixed_scans_preserve_the_layer_plan_and_resolve_other_layers ... ok
+test core::formula_tests::parses_material_display_when_layers_are_empty ... ok
+test core::formula_tests::rejects_waste_percent_that_cannot_be_a_yield ... ok
+test core::formula_tests::scanned_roll_auto_selects_matching_layer_alternative ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 2074 filtered out; finished in 12.69s

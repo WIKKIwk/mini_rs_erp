@@ -1,0 +1,25 @@
+running 22 tests
+test http::handlers::admin::production_maps::live_delta::tests::colour_history_reuse_rejects_coalesced_or_delayed_events ... ok
+test http::handlers::admin::production_maps::live_delta::tests::colour_state_patch_does_not_repeat_285_unchanged_maps ... ok
+test http::handlers::admin::production_maps::live_delta::tests::deleted_apparatus_is_explicitly_removed ... ok
+test http::handlers::admin::production_maps::live_delta::tests::heartbeat_checkpoint_advances_noop_without_changing_any_fields ... ok
+test http::handlers::admin::production_maps::live_delta::tests::live_noop_is_silent_but_next_material_delta_rebases_over_proven_steps ... ok
+test http::handlers::admin::production_maps::live_delta::tests::nested_state_patch_only_contains_changed_order_and_removals ... ok
+test http::handlers::admin::production_maps::live_delta::tests::new_empty_scope_is_preserved ... ok
+test http::handlers::admin::production_maps::live_delta::tests::preflight_relevance_preserves_shared_machine_and_cross_stage_dependencies ... ok
+test http::handlers::admin::production_maps::live_delta::tests::scope_change_and_oversized_delta_require_canonical_resync ... ok
+test http::handlers::admin::production_maps::live_delta::tests::unchanged_fields_do_not_allocate_wire_updates ... ok
+test http::handlers::admin::production_maps::live_delta::tests::unloaded_order_routes_remain_dependencies_of_a_bounded_queue_window ... ok
+test http::handlers::admin::production_maps::live_feed::tests::compact_replay_frames_explicitly_identify_the_negotiated_protocol ... ok
+test http::handlers::admin::production_maps::live_feed::tests::expired_history_and_large_payloads_do_not_remain_cached ... ok
+test http::handlers::admin::production_maps::live_feed::tests::prepared_delta_can_skip_proven_empty_steps_without_changing_payload ... ok
+test http::handlers::admin::production_maps::live_feed::tests::replay_requires_exact_observed_cursor_and_complete_chain ... ok
+test http::handlers::admin::production_maps::live_feed::tests::slow_reader_history_is_bounded_and_requires_resync_after_eviction ... ok
+test http::handlers::admin::production_maps::live_hub::tests::common_patch_encoding_is_shared_without_personal_data ... ok
+test http::handlers::admin::production_maps::live_hub::tests::concurrent_workers_build_the_same_authorized_projection_once ... ok
+test http::handlers::admin::production_maps::live_hub::tests::different_actors_never_share_private_feeds ... ok
+test http::handlers::admin::production_maps::live_hub::tests::equivalent_authorized_lists_share_projection_but_other_windows_do_not ... ok
+test http::handlers::admin::production_maps::live_hub::tests::inactive_feed_cache_is_bounded_and_does_not_evict_active_readers ... ok
+test http::handlers::admin::production_maps::live_hub::tests::wire_versions_never_share_replay_or_prepared_patch_caches ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 2083 filtered out; finished in 6.05s

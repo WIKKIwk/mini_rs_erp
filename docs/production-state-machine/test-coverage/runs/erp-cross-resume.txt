@@ -1,0 +1,9 @@
+running 6 tests
+test core::production_map::tests::service_flow::cross_role::resume::checkpoint_is_bound_to_the_order_machine_session_and_active_state ... ok
+test core::production_map::tests::service_flow::cross_role::resume::cut_resume_re_pause_keeps_original_wip_and_credits_resumer ... ok
+test core::production_map::tests::service_flow::cross_role::resume::explicit_handoff_freeze_temporary_and_new_claim_never_get_an_ordinary_token ... ok
+test core::production_map::tests::service_flow::cross_role::resume::only_the_employee_and_role_that_resumed_can_re_pause ... ok
+test core::production_map::tests::service_flow::cross_role::resume::resume_rejects_unassigned_apparatus_and_completed_session ... ok
+test core::production_map::tests::service_flow::cross_role::resume::stale_token_changed_inputs_and_revoked_scope_do_not_undo_work ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 2099 filtered out; finished in 1.28s

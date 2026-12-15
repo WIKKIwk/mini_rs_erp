@@ -1,0 +1,20 @@
+running 17 tests
+test epc::tests::formats_epc_like_gscale_and_rps ... ok
+test epc::tests::increments_sequence_for_same_timestamp ... ok
+test service::service_tests::client_print_rejects_multiple_products_with_one_prepared_epc ... ok
+test service::service_tests::driver_first_starts_draft_before_slow_driver_finishes_and_submits_after_print_success ... ok
+test service::service_tests::duplicate_count_creates_one_unique_epc_and_receipt_per_product ... ok
+test service::service_tests::existing_material_label_keeps_qr_warehouse_and_owner_without_receipt ... ok
+test service::service_tests::forwards_material_product_label_kind_to_driver ... ok
+test service::service_tests::material_receipt_client_print_records_only_after_usb_confirmation ... ok
+test service::service_tests::notifies_warehouse_after_successful_material_receipt_submit ... ok
+test service::service_tests::progress_label_can_be_prepared_without_calling_a_driver ... ok
+test service::service_tests::progress_label_prints_without_receipt_store ... ok
+test service::service_tests::receipt_client_cannot_forge_server_validated_order_assignment ... ok
+test service::service_tests::receipt_rejects_non_positive_length ... ok
+test service::service_tests::receipt_rejects_only_one_dimension ... ok
+test service::service_tests::rejects_small_gross_and_net_qty_before_receipt_store ... ok
+test service::service_tests::roll_receipt_keeps_canonical_code_and_formats_dimensions_for_the_label ... ok
+test service::service_tests::saved_roll_uses_the_material_receipt_label_and_keeps_its_barcode ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s

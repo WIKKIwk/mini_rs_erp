@@ -1,0 +1,7 @@
+running 4 tests
+test http::router::mobile::brigader::tests::brigader_reuses_requested_admin_operations_and_closes_system_administration ... ok
+test http::router::mobile::brigader::tests::preparation_rezka_workers_can_read_save_and_print_guided_cuts ... ok
+test http::router::mobile::brigader::tests::preparation_worker_can_read_their_apparatus ... ok
+test http::router::mobile::brigader::tests::preparation_worker_history_is_read_only_and_separate_from_master_history ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 2101 filtered out; finished in 0.00s
