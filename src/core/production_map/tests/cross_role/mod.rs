@@ -6,6 +6,7 @@ use queue_state::{ApparatusQueueAction as Action, ApparatusQueueOrderState as St
 use serde_json::{Value, json};
 
 mod cancel;
+mod finish;
 mod resume;
 mod start;
 mod temporary;

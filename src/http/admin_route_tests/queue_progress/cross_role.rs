@@ -3,6 +3,8 @@ use super::*;
 use crate::core::production_map::ProductionMapStorePort;
 use serde_json::{Value, json};
 
+mod completion;
+
 const CUT: &str = "apparatus:default:asset-010";
 const PRESS: &str = "apparatus:default:bosma_7";
 const ORDER: &str = "zakaz-cut-cross-role";
