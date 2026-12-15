@@ -1,0 +1,122 @@
+{
+  "repo": "ERP",
+  "old": [
+    "admin_route_tests::completion_requests::",
+    "admin_route_tests::completion_rejections::admin_rejects",
+    "::queue_actions::tests::queue_decision_requires_rezka_progress_metrics",
+    "::queue_actions::tests::zero_metric"
+  ],
+  "new": [
+    "::cross_role::finish::",
+    "queue_progress::cross_role::completion::"
+  ],
+  "changes": [
+    {
+      "id": "C01",
+      "scenario": "CR-RECLOSE-009 CR-RECLOSE-010 CR-RECLOSE-011 CR-RECLOSE-012",
+      "defect": "Avval ish boshlangan belgini e’tiborsiz qoldirish",
+      "path": "src/core/production_map/reactivation.rs",
+      "find": "session.payload_json.get(\"_reactivation_started\").and_then(serde_json::Value::as_bool) == Some(true)",
+      "replace": "false",
+      "failure": "CR-RECLOSE-009: spent checkpoint",
+      "old_failure": "reclose|reactivation_started"
+    },
+    {
+      "id": "C02",
+      "scenario": "CR-RECLOSE-009 CR-RECLOSE-010 CR-RECLOSE-011 CR-RECLOSE-012",
+      "defect": "Cut revision o‘zgarishiga qaramay Reclose chiqarish",
+      "path": "src/core/production_map/reactivation.rs",
+      "find": "session.payload_json.get(key) != baseline.get(key)",
+      "replace": "key != \"rezka_output_revision\" && session.payload_json.get(key) != baseline.get(key)",
+      "failure": "CR-RECLOSE-009: changed revision",
+      "old_failure": "reclose|revision"
+    },
+    {
+      "id": "C03",
+      "scenario": "CR-RECLOSE-009 CR-RECLOSE-010 CR-RECLOSE-011 CR-RECLOSE-012",
+      "defect": "Birinchi Resume vaqtida ish boshlanganini qayd etmaslik",
+      "path": "src/core/production_map/queue/execution.rs",
+      "find": "session.payload_json[\"_reactivation_started\"] = serde_json::json!(true);",
+      "replace": "session.payload_json[\"_reactivation_started\"] = serde_json::json!(false);",
+      "failure": "CR-RECLOSE-009: first Resume must consume Reclose",
+      "old_failure": "reactivation_started|reclose"
+    },
+    {
+      "id": "C04",
+      "scenario": "CR-APPROVE-015 CR-APPROVE-016 CR-APPROVE-017 CR-APPROVE-018 CR-APPROVE-019 CR-APPROVE-020 CR-APPROVE-021 CR-APPROVE-022",
+      "defect": "Birinchi qaror egasini so‘rov muallifi bilan almashtirish",
+      "path": "src/core/production_map/progress_session/service_completion.rs",
+      "find": "decided_by_ref: actor.ref_.trim().to_string(),",
+      "replace": "decided_by_ref: request.worker_ref.clone(),",
+      "failure": "CR-APPROVE-015: reviewer",
+      "old_failure": "admin_approves_zero|admin_rejects_zero"
+    },
+    {
+      "id": "C05",
+      "scenario": "CR-APPROVE-015 CR-APPROVE-016 CR-APPROVE-017 CR-APPROVE-018 CR-APPROVE-019 CR-APPROVE-020 CR-APPROVE-021 CR-APPROVE-022",
+      "defect": "Tasdiqlangan qarorni yana pending sifatida qaytarish",
+      "path": "src/core/production_map/progress_session/notifications.rs",
+      "find": "!status.is_empty() && status != \"pending\"",
+      "replace": "!status.is_empty() && status != \"pending\" && status != \"approved\"",
+      "failure": "CR-APPROVE-015: pending after approval",
+      "old_failure": "admin_approves_zero"
+    },
+    {
+      "id": "C06",
+      "scenario": "CR-APPROVE-016 CR-APPROVE-017 CR-APPROVE-018 CR-APPROVE-020 CR-APPROVE-021 CR-APPROVE-022",
+      "defect": "Qaror berishni faqat adminga qoldirish",
+      "path": "src/http/handlers/admin/production_maps/completion_parts/send_production_map_live_message.rs",
+      "find": "&[Capability::AdminAccess, Capability::ProductionMapManage],\n    )\n    .await?;\n    let input: CompletionRequestDecisionRequest",
+      "replace": "&[Capability::AdminAccess],\n    )\n    .await?;\n    let input: CompletionRequestDecisionRequest",
+      "failure": "CR-APPROVE-01[67]: (approval|stale decision)",
+      "old_failure": "approves_zero|rejects_zero"
+    },
+    {
+      "id": "C07",
+      "scenario": "CR-APPROVE-015 CR-APPROVE-016 CR-APPROVE-017 CR-APPROVE-018 CR-APPROVE-019 CR-APPROVE-020 CR-APPROVE-021 CR-APPROVE-022",
+      "defect": "Ochiq berilgan nolni mavjud bo‘lmagan metrika deb hisoblash",
+      "path": "src/http/handlers/admin/production_maps/queue_action_completion_support.rs",
+      "find": ".is_some_and(|value| value == 0.0)",
+      "replace": ".is_some_and(|_| false)",
+      "failure": "CR-APPROVE-015",
+      "old_failure": "zero_metric|zero_output"
+    }
+  ],
+  "schema": [
+    {
+      "path": "src/core/production_map/reactivation.rs",
+      "find": "session.payload_json.get(\"_reactivation_started\").and_then(serde_json::Value::as_bool) == Some(true)",
+      "variant": "(!@C01@ && (session.payload_json.get(\"_reactivation_started\").and_then(serde_json::Value::as_bool) == Some(true)))"
+    },
+    {
+      "path": "src/core/production_map/reactivation.rs",
+      "find": "session.payload_json.get(key) != baseline.get(key)",
+      "variant": "(if @C02@ { key != \"rezka_output_revision\" && session.payload_json.get(key) != baseline.get(key) } else { session.payload_json.get(key) != baseline.get(key) })"
+    },
+    {
+      "path": "src/core/production_map/queue/execution.rs",
+      "find": "session.payload_json[\"_reactivation_started\"] = serde_json::json!(true);",
+      "variant": "if !@C03@ { session.payload_json[\"_reactivation_started\"] = serde_json::json!(true); } else { session.payload_json[\"_reactivation_started\"] = serde_json::json!(false); }"
+    },
+    {
+      "path": "src/core/production_map/progress_session/service_completion.rs",
+      "find": "decided_by_ref: actor.ref_.trim().to_string(),",
+      "variant": "decided_by_ref: if @C04@ {request.worker_ref.clone()} else {actor.ref_.trim().to_string()},"
+    },
+    {
+      "path": "src/core/production_map/progress_session/notifications.rs",
+      "find": "!status.is_empty() && status != \"pending\"",
+      "variant": "(if @C05@ { !status.is_empty() && status != \"pending\" && status != \"approved\" } else { !status.is_empty() && status != \"pending\" })"
+    },
+    {
+      "path": "src/http/handlers/admin/production_maps/completion_parts/send_production_map_live_message.rs",
+      "find": "&[Capability::AdminAccess, Capability::ProductionMapManage],\n    )\n    .await?;\n    let input: CompletionRequestDecisionRequest",
+      "variant": "if @C06@ { &[Capability::AdminAccess] } else { &[Capability::AdminAccess, Capability::ProductionMapManage] },\n    )\n    .await?;\n    let input: CompletionRequestDecisionRequest"
+    },
+    {
+      "path": "src/http/handlers/admin/production_maps/queue_action_completion_support.rs",
+      "find": ".is_some_and(|value| value == 0.0)",
+      "variant": ".is_some_and(|value| !@C07@ && value == 0.0)"
+    }
+  ]
+}

@@ -1,0 +1,150 @@
+{
+  "repo": "ERP",
+  "old": [
+    "--skip",
+    "cut_handoff::"
+  ],
+  "new": [
+    "cut_handoff::"
+  ],
+  "changes": [
+    {
+      "id": "T01",
+      "scenario": "CR-TEMP-003 CR-TEMP-005 CR-TEMP-006 CR-TEMP-007",
+      "defect": "To‘xtatuvchini joriy ish egasi qilib yozish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "let mut session = current.clone();",
+      "replace": "let mut session = current.clone(); session.worker_ref = actor.ref_.clone();",
+      "failure": "CR-TEMP-003: stop must retain the producer",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T02",
+      "scenario": "CR-TEMP-010 CR-TEMP-011 CR-TEMP-012 CR-TEMP-013 CR-TEMP-014 CR-TEMP-015",
+      "defect": "Stop tokenini sessiya ichidagi yangi o‘lchovdan so‘ng ham qabul qilish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "expected.token != token",
+      "replace": "false",
+      "failure": "CR-TEMP-010: refused stop",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T03",
+      "scenario": "CR-TEMP-010 CR-TEMP-011 CR-TEMP-012 CR-TEMP-013 CR-TEMP-014 CR-TEMP-015",
+      "defect": "Sessiya ID mosligini tekshirmaslik",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "expected.session_id != session_id",
+      "replace": "false",
+      "failure": "CR-TEMP-010: refused stop",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T04",
+      "scenario": "CR-TEMP-003 CR-TEMP-005 CR-TEMP-006 CR-TEMP-007",
+      "defect": "To‘xtatuvchi va egasi boshqa xodim bo‘lsa rad etish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "|| states.get(&current.order_id)",
+      "replace": "|| current.worker_ref != actor.ref_ || states.get(&current.order_id)",
+      "failure": "CR-TEMP-003: assigned stop",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T05",
+      "scenario": "CR-TEMP-016 CR-TEMP-019",
+      "defect": "Kvitansiyada tengdosh xodimlar farqini yo‘qotish",
+      "path": "src/core/production_map/memory_store/temporary_pause.rs",
+      "find": "event.actor.ref_ != actor.ref_",
+      "replace": "false",
+      "failure": "CR-TEMP-016: refused stop",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T06",
+      "scenario": "CR-TEMPRESUME-019 CR-TEMPRESUME-020 CR-TEMPRESUME-021 CR-TEMPRESUME-022 CR-TEMPRESUME-023 CR-TEMPRESUME-024",
+      "defect": "QRning o‘zi yuborilganida boshqa input bilan qaytishga ruxsat berish",
+      "path": "src/core/production_map/progress_session/service_progress_parts/build_resumed_progress.rs",
+      "find": "!progress.progress_batch_id.trim().is_empty() || !progress.qr_payload.trim().is_empty()",
+      "replace": "!progress.progress_batch_id.trim().is_empty()",
+      "failure": "CR-TEMPRESUME-019: fresh input /new-qr",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T07",
+      "scenario": "CR-TEMP-003 CR-TEMP-005 CR-TEMP-006 CR-TEMP-007",
+      "defect": "Amal tarixiga to‘xtatuvchi o‘rniga boshlaganni yozish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "actor: actor.clone(),",
+      "replace": "actor: QueueActionActor {ref_:current.worker_ref.clone(),..actor.clone()},",
+      "failure": "CR-TEMP-003: stop actor ref",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T08",
+      "scenario": "CR-TEMP-026",
+      "defect": "Admin uchun operatorga xos vaqtincha yechishni ochish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "matches!(actor.role.as_str(), \"aparatchi\" | \"rezka_master\")",
+      "replace": "matches!(actor.role.as_str(), \"aparatchi\" | \"rezka_master\" | \"admin\")",
+      "failure": "CR-TEMP-026: refused stop",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    },
+    {
+      "id": "T09",
+      "scenario": "CR-TEMP-001 CR-TEMP-003 CR-TEMP-004 CR-TEMP-005 CR-TEMP-006 CR-TEMP-007",
+      "defect": "Pauza paytida band qilingan vaqtni active qoldirish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "Some(ApparatusScheduleStatus::Paused)",
+      "replace": "None",
+      "failure": "CR-TEMP-001",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed|ProgressBatchNotResumable|panicked at tests/temporary_pause.rs"
+    }
+  ],
+  "cargo_test": "temporary_pause",
+  "schema": [
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "let mut session = current.clone();",
+      "variant": "let mut session = current.clone(); if @T01@ {session.worker_ref = actor.ref_.clone();}"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "expected.token != token",
+      "variant": "(!@T02@ && (expected.token != token))"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "expected.session_id != session_id",
+      "variant": "(!@T03@ && (expected.session_id != session_id))"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "|| states.get(&current.order_id)",
+      "variant": "|| (@T04@ && current.worker_ref != actor.ref_) || states.get(&current.order_id)"
+    },
+    {
+      "path": "src/core/production_map/memory_store/temporary_pause.rs",
+      "find": "event.actor.ref_ != actor.ref_",
+      "variant": "(!@T05@ && (event.actor.ref_ != actor.ref_))"
+    },
+    {
+      "path": "src/core/production_map/progress_session/service_progress_parts/build_resumed_progress.rs",
+      "find": "!progress.progress_batch_id.trim().is_empty() || !progress.qr_payload.trim().is_empty()",
+      "variant": "(if @T06@ { !progress.progress_batch_id.trim().is_empty() } else { !progress.progress_batch_id.trim().is_empty() || !progress.qr_payload.trim().is_empty() })"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "actor: actor.clone(),",
+      "variant": "actor: if @T07@ {QueueActionActor {ref_:current.worker_ref.clone(),..actor.clone()}} else {actor.clone()},"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "matches!(actor.role.as_str(), \"aparatchi\" | \"rezka_master\")",
+      "variant": "(if @T08@ { matches!(actor.role.as_str(), \"aparatchi\" | \"rezka_master\" | \"admin\") } else { matches!(actor.role.as_str(), \"aparatchi\" | \"rezka_master\") })"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": "Some(ApparatusScheduleStatus::Paused)",
+      "variant": "(if @T09@ { None } else { Some(ApparatusScheduleStatus::Paused) })"
+    }
+  ]
+}

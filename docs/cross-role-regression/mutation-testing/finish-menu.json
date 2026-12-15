@@ -1,0 +1,30 @@
+{
+  "repo": "V2",
+  "new": "CR-(?:REOPEN|RECLOSE)-",
+  "files": [
+    "test/admin_production_map_test_screen_test.dart"
+  ],
+  "pattern": "CR-REOPEN-|CR-RECLOSE-|assigned next shift can reopen|ordinary finish cannot reclose",
+  "changes": [
+    {
+      "id": "V21",
+      "scenario": "CR-RECLOSE-004 CR-RECLOSE-005 CR-RECLOSE-006",
+      "defect": "Ishni ochgan xodimni tekshirmay Reclose taklif qilish",
+      "path": "lib/src/features/production/presentation/orders/worker/reactivation_reclose.dart",
+      "find": "control?.reclose?.belongsTo(profile) != true",
+      "replace": "control?.reclose == null",
+      "failure": "CR-RECLOSE-00[456] Cut offers",
+      "old_failure": "ordinary finish cannot reclose"
+    },
+    {
+      "id": "V22",
+      "scenario": "CR-REOPEN-006",
+      "defect": "Kirgan masterdan oldingi master tugatgan WIPni yashirish",
+      "path": "lib/src/features/production/presentation/orders/wip/wip_history_sheet.dart",
+      "find": "producerApparatus: apparatusId,",
+      "replace": "producerApparatus: apparatusId,\n        ownWorkerOnly: profile.role == UserRole.rezkaMaster,",
+      "failure": "CR-REOPEN-006 Cut reopens",
+      "old_failure": "assigned next shift can reopen"
+    }
+  ]
+}

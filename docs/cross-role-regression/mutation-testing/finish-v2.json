@@ -1,0 +1,62 @@
+{
+  "repo": "V2",
+  "new": "CR-(?:REOPEN|RECLOSE|APPROVE)-",
+  "files": [
+    "test/work_reactivation_api_test.dart",
+    "test/work_reactivation_reclose_api_test.dart",
+    "test/cross_role/completion_test.dart"
+  ],
+  "pattern": null,
+  "changes": [
+    {
+      "id": "V16",
+      "scenario": "CR-REOPEN-007 CR-REOPEN-010",
+      "defect": "Bir xil rol ichida hisob almashtirganda preview ruxsatini saqlash",
+      "path": "lib/src/core/session/session_read_scope.dart",
+      "find": "profile?.ref,",
+      "replace": "'',",
+      "failure": "CR-REOPEN-0(07|10) Cut preview",
+      "old_failure": "reactivation|reclose"
+    },
+    {
+      "id": "V17",
+      "scenario": "CR-REOPEN-007 CR-REOPEN-008 CR-REOPEN-009 CR-REOPEN-010",
+      "defect": "Reopen so‘rovida oldingi bosqichni sessiya bilan almashtirish",
+      "path": "lib/src/core/api/admin/mobile_api_reactivation.dart",
+      "find": "'stage_node_id': stageNodeId,",
+      "replace": "'stage_node_id': sessionId,",
+      "failure": "CR-REOPEN-0(07|08|09|10) Cut preview",
+      "old_failure": "reactivation retains"
+    },
+    {
+      "id": "V18",
+      "scenario": "CR-RECLOSE-004 CR-RECLOSE-005",
+      "defect": "Reclose egasining rolini tekshirmaslik",
+      "path": "lib/src/core/api/admin/mobile_api_reactivation_reclose.dart",
+      "find": "userRoleToJson(profile.role) == workerRole;",
+      "replace": "true;",
+      "failure": "CR-RECLOSE-00[45] Reclose checks",
+      "old_failure": "reclose"
+    },
+    {
+      "id": "V19",
+      "scenario": "CR-RECLOSE-006",
+      "defect": "Masterda boshqa master xodimiga berilgan Reclose huquqini ochish",
+      "path": "lib/src/core/api/admin/mobile_api_reactivation_reclose.dart",
+      "find": "profile.ref == workerRef &&",
+      "replace": "(profile.role == UserRole.rezkaMaster || profile.ref == workerRef) &&",
+      "failure": "CR-RECLOSE-006 Reclose checks",
+      "old_failure": "reclose"
+    },
+    {
+      "id": "V20",
+      "scenario": "CR-APPROVE-015 CR-APPROVE-016 CR-APPROVE-017 CR-APPROVE-018 CR-APPROVE-019 CR-APPROVE-020 CR-APPROVE-021 CR-APPROVE-022",
+      "defect": "Yakun qarori muallifini xodim bilan almashtirish",
+      "path": "lib/src/core/api/admin/mobile_api_admin_order_lifecycle_declarations_part_01.dart",
+      "find": "decidedByRef: json['decided_by_ref']",
+      "replace": "decidedByRef: json['worker_ref']",
+      "failure": "CR-APPROVE-0(1[5-9]|2[0-2]) stale decision",
+      "old_failure": "completion|reactivation|reclose"
+    }
+  ]
+}

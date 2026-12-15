@@ -1,0 +1,22 @@
+{
+  "repo": "ERP",
+  "old": [
+    "core::production_map::tests::",
+    "core::production_map::queue::policy::tests::",
+    "http::router::mobile::brigader::tests::"
+  ],
+  "new": [
+    "::cross_role::resume::"
+  ],
+  "changes": [
+    {
+      "id": "R01",
+      "scenario": "CR-REPAUSE-004",
+      "defect": "Faqat rezka_master → aparatchi yo‘lini chiqarish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "if prepared.event.action != Action::Resume",
+      "replace": "if prepared.event.action != Action::Resume\n        || (previous.worker_role == \"rezka_master\" && prepared.event.actor.role == \"aparatchi\")",
+      "failure": "CR-REPAUSE-004.*: ordinary Cut Resume"
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "repo": "V2",
+  "files": [
+    "test/resume_re_pause_api_test.dart",
+    "test/cross_role/resume_test.dart"
+  ],
+  "pattern": null,
+  "new": "CR-REPAUSE-",
+  "changes": [
+    {
+      "id": "V01",
+      "scenario": "CR-REPAUSE-003 CR-REPAUSE-006",
+      "defect": "Boshqa xodimga ayni rol bilan boshqaruv berish",
+      "path": "lib/src/core/api/admin/mobile_api_re_pause.dart",
+      "find": "profile.ref == workerRef &&",
+      "replace": "",
+      "failure": "CR-REPAUSE-00[1346]",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    },
+    {
+      "id": "V02",
+      "scenario": "CR-REPAUSE-025",
+      "defect": "Bir xil ref bo‘lganda rolni tekshirmaslik",
+      "path": "lib/src/core/api/admin/mobile_api_re_pause.dart",
+      "find": "userRoleToJson(profile.role) == workerRole",
+      "replace": "true",
+      "failure": "CR-REPAUSE-00[14]",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    },
+    {
+      "id": "V03",
+      "scenario": "CR-REPAUSE-035 CR-REPAUSE-036",
+      "defect": "Juda uzun tokenni haqiqiy deb ko‘rsatish",
+      "path": "lib/src/core/api/admin/mobile_api_re_pause.dart",
+      "find": "id.length > 512 ||",
+      "replace": "",
+      "failure": "CR-REPAUSE-03[56]",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    },
+    {
+      "id": "V04",
+      "scenario": "CR-REPAUSE-035 CR-REPAUSE-036",
+      "defect": "Chegaradagi 512 belgili tokenni rad etish",
+      "path": "lib/src/core/api/admin/mobile_api_re_pause.dart",
+      "find": "resumeId.length > 512",
+      "replace": "resumeId.length >= 512",
+      "failure": "CR-REPAUSE-03[56]",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    },
+    {
+      "id": "V05",
+      "scenario": "CR-REPAUSE-025",
+      "defect": "Profil almashganda yozuvni yangi akkauntdan yuborish",
+      "path": "lib/src/core/api/admin/mobile_api_re_pause.dart",
+      "find": "scope != currentSessionReadScope()",
+      "replace": "false",
+      "failure": "CR-REPAUSE-0(09|11|12|25)",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    },
+    {
+      "id": "V06",
+      "scenario": "CR-REPAUSE-004",
+      "defect": "Aparatchi o‘z tokenidan foydalana olmasligi",
+      "path": "lib/src/core/api/admin/mobile_api_re_pause.dart",
+      "find": "!const {'aparatchi', 'rezka_master'}.contains(role)",
+      "replace": "role != 'rezka_master'",
+      "failure": "CR-REPAUSE-00[34]",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    }
+  ]
+}

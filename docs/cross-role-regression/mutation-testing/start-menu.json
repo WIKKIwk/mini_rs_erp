@@ -1,0 +1,20 @@
+{
+  "repo": "V2",
+  "new": "CR-CANCEL-",
+  "files": [
+    "test/admin_production_map_test_screen_test.dart"
+  ],
+  "pattern": "cancel start|CR-CANCEL-",
+  "changes": [
+    {
+      "id": "V12",
+      "scenario": "CR-CANCEL-003 CR-CANCEL-005",
+      "defect": "Cut menyusida masterga boshqa xodim Cancel Start tugmasini ko‘rsatish",
+      "path": "lib/src/features/production/presentation/orders/worker/cancel_start.dart",
+      "find": "control?.cancelStart?.workerRef != profile.ref ||",
+      "replace": "(profile.role != UserRole.rezkaMaster && control?.cancelStart?.workerRef != profile.ref) ||",
+      "failure": "CR-CANCEL-00[35] Cut hides",
+      "old_failure": "cancel start is hidden"
+    }
+  ]
+}

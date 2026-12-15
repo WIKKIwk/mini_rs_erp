@@ -1,0 +1,225 @@
+{
+  "repo": "ERP",
+  "old": [
+    "core::production_map::tests::",
+    "core::production_map::queue::policy::tests::",
+    "http::router::mobile::brigader::tests::"
+  ],
+  "new": [
+    "::cross_role::resume::"
+  ],
+  "changes": [
+    {
+      "id": "R02",
+      "scenario": "CR-REPAUSE-003",
+      "defect": "Bir roldagi o‘rinbosarni rad etish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "if prepared.event.action != Action::Resume",
+      "replace": "if prepared.event.action != Action::Resume\n        || (previous.worker_role == prepared.event.actor.role && previous.worker_ref != prepared.event.actor.ref_)",
+      "failure": "CR-REPAUSE-003.*: ordinary Cut Resume"
+    },
+    {
+      "id": "R03",
+      "scenario": "CR-REPAUSE-005",
+      "defect": "Avvalgi masterga tegishli ishni davom ettirishdan chiqarish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "!matches!(previous.worker_role.as_str(), \"aparatchi\" | \"rezka_master\")",
+      "replace": "previous.worker_role != \"aparatchi\"",
+      "failure": "CR-REPAUSE-004.*ordinary Cut Resume|CR-REPAUSE-005.*ordinary Cut Resume"
+    },
+    {
+      "id": "R04",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Yangi master uchun token bermaslik",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "!matches!(prepared.event.actor.role.as_str(), \"aparatchi\" | \"rezka_master\")",
+      "replace": "prepared.event.actor.role != \"aparatchi\"",
+      "failure": "CR-REPAUSE-001.*ordinary Cut Resume"
+    },
+    {
+      "id": "R05",
+      "scenario": "CR-REPAUSE-009",
+      "defect": "Boshqa xodimga ayni rol bilan bekor qilish imkonini berish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| checkpoint.control.worker_ref != actor.ref_",
+      "replace": "",
+      "failure": "CR-REPAUSE-009"
+    },
+    {
+      "id": "R06",
+      "scenario": "CR-REPAUSE-025",
+      "defect": "Bir xil ref bo‘lganda boshqa rolni o‘tkazish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| checkpoint.control.worker_role != actor.role",
+      "replace": "",
+      "failure": "CR-REPAUSE-025"
+    },
+    {
+      "id": "R07",
+      "scenario": "CR-REPAUSE-010",
+      "defect": "Tokenni yangi ijrochi o‘rniga avvalgisiga yozish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "worker_ref: session.worker_ref.clone(),",
+      "replace": "worker_ref: previous.worker_ref.clone(),",
+      "failure": "ordinary Cut Resume must issue"
+    },
+    {
+      "id": "R08",
+      "scenario": "CR-REPAUSE-035 CR-REPAUSE-036",
+      "defect": "Boshqa Resume ID ni qabul qilish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "if checkpoint.control.resume_id != resume_id\n        || !matches!",
+      "replace": "if !matches!",
+      "failure": "CR-REPAUSE-03[3-8]"
+    },
+    {
+      "id": "R09",
+      "scenario": "CR-REPAUSE-027",
+      "defect": "Material o‘zgargach ham bekor qilishni qoldirish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "&& checkpoint.resumed_fingerprint == fingerprint(session)",
+      "replace": "",
+      "failure": "CR-REPAUSE-027|CR-REPAUSE-036"
+    },
+    {
+      "id": "R10",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Vaqtinchalik pauzaga oddiy token berish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| super::temporary_pause::is_temporarily_paused(previous)",
+      "replace": "",
+      "failure": "CR-REPAUSE-001 temporary"
+    },
+    {
+      "id": "R11",
+      "scenario": "CR-REPAUSE-039",
+      "defect": "Biriktirish olib tashlanganda amalni o‘tkazish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| !assigned_apparatus.iter().any(|id| id == apparatus)",
+      "replace": "",
+      "failure": "CR-REPAUSE-039"
+    },
+    {
+      "id": "R12",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Nol miqdorli pauza tarixini tashlab ketish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "progress_event: Some(progress_event),",
+      "replace": "progress_event: None,",
+      "failure": "pause history missing|CR-REPAUSE-001.*Re-pause"
+    },
+    {
+      "id": "R13",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Cut revision ketma-ketligini buzish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "json!(revision + 1)",
+      "replace": "json!(revision)",
+      "failure": "restore reason and WIP"
+    },
+    {
+      "id": "R14",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Yangi WIP kirimidagi Resume ni qaytariladigan qilish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| !prepared.progress_batch_updates.is_empty()",
+      "replace": "",
+      "failure": "CR-REPAUSE-001 new_input"
+    },
+    {
+      "id": "R15",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Tugallangan sessiya uchun oddiy token yaratish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "previous.status,\n            OrderRunStatus::Paused | OrderRunStatus::RollDetached",
+      "replace": "previous.status,\n            OrderRunStatus::Paused | OrderRunStatus::RollDetached | OrderRunStatus::Completed",
+      "failure": "CR-REPAUSE-001 completed"
+    },
+    {
+      "id": "R16",
+      "scenario": "CR-REPAUSE-001",
+      "defect": "Smena topshirishda oddiy token yaratish",
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "            \"worker_handoff\",\n",
+      "replace": "",
+      "failure": "CR-REPAUSE-001 worker_handoff"
+    }
+  ],
+  "schema": [
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "if prepared.event.action != Action::Resume",
+      "variant": "if prepared.event.action != Action::Resume\n        || (@R02@ && (previous.worker_role == prepared.event.actor.role && previous.worker_ref != prepared.event.actor.ref_))"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "!matches!(previous.worker_role.as_str(), \"aparatchi\" | \"rezka_master\")",
+      "variant": "(if @R03@ { previous.worker_role != \"aparatchi\" } else { !matches!(previous.worker_role.as_str(), \"aparatchi\" | \"rezka_master\") })"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "!matches!(prepared.event.actor.role.as_str(), \"aparatchi\" | \"rezka_master\")",
+      "variant": "(if @R04@ { prepared.event.actor.role != \"aparatchi\" } else { !matches!(prepared.event.actor.role.as_str(), \"aparatchi\" | \"rezka_master\") })"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| checkpoint.control.worker_ref != actor.ref_",
+      "variant": "|| (!@R05@ && checkpoint.control.worker_ref != actor.ref_)"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| checkpoint.control.worker_role != actor.role",
+      "variant": "|| (!@R06@ && checkpoint.control.worker_role != actor.role)"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "worker_ref: session.worker_ref.clone(),",
+      "variant": "worker_ref: if @R07@ { previous.worker_ref.clone() } else { session.worker_ref.clone() },"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "if checkpoint.control.resume_id != resume_id\n        || !matches!",
+      "variant": "if (!@R08@ && checkpoint.control.resume_id != resume_id)\n        || !matches!"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "&& checkpoint.resumed_fingerprint == fingerprint(session)",
+      "variant": "&& (@R09@ || checkpoint.resumed_fingerprint == fingerprint(session))"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| super::temporary_pause::is_temporarily_paused(previous)",
+      "variant": "|| (!@R10@ && super::temporary_pause::is_temporarily_paused(previous))"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| !assigned_apparatus.iter().any(|id| id == apparatus)",
+      "variant": "|| (!@R11@ && !assigned_apparatus.iter().any(|id| id == apparatus))"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "progress_event: Some(progress_event),",
+      "variant": "progress_event: if @R12@ { None } else { Some(progress_event) },"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "json!(revision + 1)",
+      "variant": "json!(if @R13@ { revision } else { revision + 1 })"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "|| !prepared.progress_batch_updates.is_empty()",
+      "variant": "|| (!@R14@ && !prepared.progress_batch_updates.is_empty())"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "!matches!(\n            previous.status,\n            OrderRunStatus::Paused | OrderRunStatus::RollDetached\n        )",
+      "variant": "(!matches!(\n            previous.status,\n            OrderRunStatus::Paused | OrderRunStatus::RollDetached\n        ) && !(@R15@ && previous.status == OrderRunStatus::Completed))"
+    },
+    {
+      "path": "src/core/production_map/re_pause.rs",
+      "find": "            \"worker_handoff\",\n",
+      "variant": "            if @R16@ { \"__removed_worker_handoff\" } else { \"worker_handoff\" },\n"
+    }
+  ]
+}

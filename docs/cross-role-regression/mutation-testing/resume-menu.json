@@ -1,0 +1,30 @@
+{
+  "repo": "V2",
+  "files": [
+    "test/admin_production_map_test_screen_test.dart"
+  ],
+  "pattern": "re-pause|CR-REPAUSE-",
+  "new": "CR-REPAUSE-",
+  "changes": [
+    {
+      "id": "V07",
+      "scenario": "CR-REPAUSE-025",
+      "defect": "Menyuda ref ga qarab oldingi rolga tugma ko‘rsatish",
+      "path": "lib/src/features/production/presentation/orders/worker/re_pause.dart",
+      "find": "control?.rePause?.belongsTo(AppSession.instance.profile) != true",
+      "replace": "control?.rePause?.workerRef != AppSession.instance.profile?.ref",
+      "failure": "CR-REPAUSE-025",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    },
+    {
+      "id": "V08",
+      "scenario": "CR-REPAUSE-036",
+      "defect": "So‘rovda Resume ID o‘rniga order ID yuborish",
+      "path": "lib/src/features/production/presentation/orders/worker/re_pause.dart",
+      "find": "resumeId: checkpoint.resumeId",
+      "replace": "resumeId: orderId",
+      "failure": "CR-REPAUSE-03[56]",
+      "old_failure": "re-pause|Re-pause|temporary removal|ordinary finish"
+    }
+  ]
+}

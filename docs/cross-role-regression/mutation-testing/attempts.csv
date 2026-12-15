@@ -1,0 +1,4 @@
+id,attempt,old,new,old_passed,old_failed,new_passed,new_failed,restored_passed,reason
+R03,1,SURVIVED,INVALID,267,0,2,5,274,"A → R → R yo‘lida 'next checkpoint' xabari ssenariyni ajratmadi. Testga rol, xodim va CR ID bo‘yicha assert qo‘shildi. Qayta sinov asosiy jadvalda."
+S02,1,SURVIVED,SURVIVED,33,0,5,0,38,HTTP qatlamida amal biriktirish sababli baribir rad etildi. Navbat chegarasidagi tekshiruv alohida qo‘shildi. Eski tanlovga canonical ID testlari ham qo‘shildi. Kengaytirilgan tanlov asosiy jadvalda.
+S03,1,SURVIVED,SURVIVED,33,0,5,0,38,HTTP qatlamida amal biriktirish sababli baribir rad etildi. Navbat chegarasidagi tekshiruv alohida qo‘shildi. Eski tanlovga canonical ID testlari ham qo‘shildi. Kengaytirilgan tanlov asosiy jadvalda.

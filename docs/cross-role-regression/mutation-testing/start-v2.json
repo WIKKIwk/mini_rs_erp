@@ -1,0 +1,43 @@
+{
+  "repo": "V2",
+  "new": "CR-(CANCEL|PAUSE)-",
+  "files": [
+    "test/cancel_start_api_test.dart",
+    "test/temporary_pause_api_test.dart",
+    "test/rezka_output_report_api_test.dart",
+    "test/cross_role/start_pause_test.dart"
+  ],
+  "pattern": null,
+  "changes": [
+    {
+      "id": "V09",
+      "scenario": "CR-CANCEL-003 CR-CANCEL-005",
+      "defect": "Begona Cancel Start tokenini masterga jo‘natishga ruxsat berish",
+      "path": "lib/src/core/api/admin/mobile_api_cancel_start.dart",
+      "find": "profile?.ref != control.workerRef ||",
+      "replace": "(profile?.role != UserRole.rezkaMaster && profile?.ref != control.workerRef) ||",
+      "failure": "CR-CANCEL-00[35] Cut refuses",
+      "old_failure": "another worker cannot submit"
+    },
+    {
+      "id": "V10",
+      "scenario": "CR-PAUSE-001 CR-PAUSE-002",
+      "defect": "Oddiy pauzani smena topshirish deb yuborish",
+      "path": "lib/src/core/api/admin/mobile_api_admin_queue_action_result_backend.dart",
+      "find": "if (workerHandoff) 'worker_handoff': true,",
+      "replace": "if (workerHandoff || action == 'pause') 'worker_handoff': true,",
+      "failure": "CR-PAUSE-00[12] measured Cut Pause",
+      "old_failure": "temporary pause|worker_handoff"
+    },
+    {
+      "id": "V11",
+      "scenario": "CR-PAUSE-001 CR-PAUSE-002",
+      "defect": "Oxirgi Cut kadrini POSTdan chiqarib tashlash",
+      "path": "lib/src/core/api/admin/mobile_api_admin_queue_action_result_backend.dart",
+      "find": "'rezka_frames': rezkaFrames,",
+      "replace": "'rezka_frames': rezkaFrames.take(rezkaFrames.length - 1).toList(),",
+      "failure": "CR-PAUSE-00[12] measured Cut Pause",
+      "old_failure": "single roll save|completion sends the same cycle|individual issue"
+    }
+  ]
+}

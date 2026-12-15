@@ -1,0 +1,40 @@
+{
+  "repo": "V2",
+  "new": "CR-TEMP-",
+  "files": [
+    "test/admin_production_map_test_screen_test.dart"
+  ],
+  "pattern": "temporary removal|CR-TEMP-",
+  "changes": [
+    {
+      "id": "V13",
+      "scenario": "CR-TEMP-004 CR-TEMP-006 CR-TEMP-007",
+      "defect": "Masterga vaqtincha yechishni ko‘rsatmaslik",
+      "path": "lib/src/features/production/presentation/orders/worker/temporary_pause.dart",
+      "find": "profile?.role.isApparatusOperator != true",
+      "replace": "profile?.role != UserRole.aparatchi",
+      "failure": "CR-TEMP-00[467] Cut stopper",
+      "old_failure": "temporary removal"
+    },
+    {
+      "id": "V14",
+      "scenario": "CR-TEMP-003 CR-TEMP-005 CR-TEMP-006 CR-TEMP-007",
+      "defect": "Server bergan ruxsat bo‘lsa ham faqat boshlaganga tugma chiqarish",
+      "path": "lib/src/features/production/presentation/orders/worker/temporary_pause.dart",
+      "find": "assignedApparatus: profile!.assignedApparatus) ||",
+      "replace": "assignedApparatus: profile!.assignedApparatus) ||\n      (control?.workActivity != null && control?.workActivity?.workerRef != profile.ref) ||",
+      "failure": "CR-TEMP-00[3567] Cut stopper",
+      "old_failure": "temporary removal"
+    },
+    {
+      "id": "V15",
+      "scenario": "CR-TEMP-012 CR-TEMP-013",
+      "defect": "Eski token uchun 409 javobini tasdiq deb ko‘rsatish",
+      "path": "lib/src/core/api/admin/mobile_api_temporary_pause.dart",
+      "find": "if (response.statusCode != 200) {",
+      "replace": "if (response.statusCode == 409) return;\n    if (response.statusCode != 200) {",
+      "failure": "CR-TEMP-01[23] stale Cut stop",
+      "old_failure": "temporary removal stale response"
+    }
+  ]
+}

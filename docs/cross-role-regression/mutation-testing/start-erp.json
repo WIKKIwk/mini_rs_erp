@@ -1,0 +1,143 @@
+{
+  "repo": "ERP",
+  "old": [
+    "core::production_map::queue_state::apparatus::tests::",
+    "core::production_map::queue_state::tests::",
+    "core::production_map::queue::policy::tests::",
+    "::queue_progress::rezka::rezka_pause_records",
+    "::queue_progress::rezka::rezka_complete_requires",
+    "legacy_worker_pause_maps",
+    "queue_decision_requires_rezka_progress_metrics",
+    "rezka_explicit_frame_metrics_are_persisted"
+  ],
+  "new": [
+    "admin_route_tests::queue_progress::cross_role::",
+    "::cross_role::cancel::",
+    "::cross_role::start::",
+    "::cross_role::temporary::"
+  ],
+  "changes": [
+    {
+      "id": "S01",
+      "scenario": "CR-START-005 CR-START-008",
+      "defect": "InProgress holatidan yana Startga ruxsat berish",
+      "path": "src/core/production_map/queue/state.rs",
+      "find": "ApparatusQueueOrderState::Pending | ApparatusQueueOrderState::PrintPreflight,",
+      "replace": "ApparatusQueueOrderState::Pending | ApparatusQueueOrderState::PrintPreflight | ApparatusQueueOrderState::InProgress,",
+      "failure": "CR-START-005: running order",
+      "old_failure": "assertion .*failed|QueueActionNotAllowed"
+    },
+    {
+      "id": "S02",
+      "scenario": "CR-START-011 CR-START-013",
+      "defect": "Biriktirilgan istalgan uskuna bo‘lsa Cutga ruxsat berish",
+      "path": "src/core/production_map/queue/apparatus_identity.rs",
+      "find": "assigned.iter().any(|item| item.trim() == apparatus)",
+      "replace": "!assigned.is_empty()",
+      "failure": "CR-START-01[13]: (queue assignment|guard status|wrong guard)",
+      "old_failure": "assertion .*failed|ApparatusNotAssigned|apparatus_matches_assigned"
+    },
+    {
+      "id": "S03",
+      "scenario": "CR-START-017 CR-START-018 CR-START-019 CR-START-020",
+      "defect": "Rahbarning bo‘sh biriktirish doirasini umumiy qilish",
+      "path": "src/core/production_map/queue/support.rs",
+      "find": "!queue_state::apparatus_matches_assigned(apparatus, assigned_apparatus)",
+      "replace": "!assigned_apparatus.is_empty() && !queue_state::apparatus_matches_assigned(apparatus, assigned_apparatus)",
+      "failure": "CR-START-0(17|18|19|20): (queue assignment|guard status|wrong guard)",
+      "old_failure": "assertion .*failed|ApparatusNotAssigned|apparatus_matches_assigned"
+    },
+    {
+      "id": "S04",
+      "scenario": "CR-START-008 CR-PAUSE-002",
+      "defect": "Rezka masterga Cut ijrosini ham taqiqlash",
+      "path": "src/http/handlers/admin/production_maps/queue_actions.rs",
+      "find": "!apparatus.is_rezka()",
+      "replace": "true",
+      "failure": "CR-(START-008|PAUSE-002): .*forbidden",
+      "old_failure": "RezkaMaster|forbidden"
+    },
+    {
+      "id": "S05",
+      "scenario": "CR-PAUSE-002",
+      "defect": "Master oddiy pauzasini o‘lchangan DetachRoll o‘rniga Pause qilish",
+      "path": "src/http/handlers/admin/production_maps/queue_action_rules.rs",
+      "find": "principal.role.is_apparatus_operator()",
+      "replace": "principal.role == PrincipalRole::Aparatchi",
+      "failure": "CR-PAUSE-002",
+      "old_failure": "DetachRoll|roll_detached|rezka_progress_metrics_required"
+    },
+    {
+      "id": "S06",
+      "scenario": "CR-START-008 CR-PAUSE-002",
+      "defect": "Master bajargan ishni aparatchiga yozish",
+      "path": "src/http/handlers/admin/production_maps/helpers_parts/ambiguous_raw_material_apparatuses.rs",
+      "find": "PrincipalRole::RezkaMaster => \"rezka_master\",",
+      "replace": "PrincipalRole::RezkaMaster => \"aparatchi\",",
+      "failure": "CR-(START-008|PAUSE-002)",
+      "old_failure": "rezka_master"
+    },
+    {
+      "id": "S07",
+      "scenario": "CR-CANCEL-010 CR-CANCEL-011",
+      "defect": "Eski Start tokenini o‘sha egaga qaytganda qayta ishlatish",
+      "path": "src/core/production_map/cancel_start.rs",
+      "find": "control.token == fingerprint(session)",
+      "replace": "true",
+      "failure": "CR-CANCEL-010: (stale Start grant|fingerprint after return)",
+      "old_failure": "cancel_start"
+    },
+    {
+      "id": "T10",
+      "scenario": "CR-TEMPRESUME-031 CR-TEMPRESUME-032 CR-TEMPRESUME-033 CR-TEMPRESUME-034 CR-TEMPRESUME-035 CR-TEMPRESUME-036",
+      "defect": "Vaqtincha yechilganda avvalgi Resume checkpointini qoldirish",
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": ".map(|payload| payload.remove(super::re_pause::CHECKPOINT_KEY));",
+      "replace": ".map(|_| ());",
+      "failure": "CR-TEMPRESUME-031: old grant survived stop",
+      "old_failure": "checkpoint|resume_pause"
+    }
+  ],
+  "schema": [
+    {
+      "path": "src/core/production_map/queue/state.rs",
+      "find": "ApparatusQueueOrderState::Pending | ApparatusQueueOrderState::PrintPreflight,",
+      "variant": "ApparatusQueueOrderState::InProgress, ApparatusQueueAction::Start) if @S01@ => Ok(ApparatusQueueOrderState::InProgress),\n        (ApparatusQueueOrderState::Pending | ApparatusQueueOrderState::PrintPreflight,"
+    },
+    {
+      "path": "src/core/production_map/queue/apparatus_identity.rs",
+      "find": "assigned.iter().any(|item| item.trim() == apparatus)",
+      "variant": "(if @S02@ { !assigned.is_empty() } else { assigned.iter().any(|item| item.trim() == apparatus) })"
+    },
+    {
+      "path": "src/core/production_map/queue/support.rs",
+      "find": "!queue_state::apparatus_matches_assigned(apparatus, assigned_apparatus)",
+      "variant": "(if @S03@ { !assigned_apparatus.is_empty() && !queue_state::apparatus_matches_assigned(apparatus, assigned_apparatus) } else { !queue_state::apparatus_matches_assigned(apparatus, assigned_apparatus) })"
+    },
+    {
+      "path": "src/http/handlers/admin/production_maps/queue_actions.rs",
+      "find": "!apparatus.is_rezka()",
+      "variant": "(@S04@ || (!apparatus.is_rezka()))"
+    },
+    {
+      "path": "src/http/handlers/admin/production_maps/queue_action_rules.rs",
+      "find": "principal.role.is_apparatus_operator()",
+      "variant": "(if @S05@ { principal.role == PrincipalRole::Aparatchi } else { principal.role.is_apparatus_operator() })"
+    },
+    {
+      "path": "src/http/handlers/admin/production_maps/helpers_parts/ambiguous_raw_material_apparatuses.rs",
+      "find": "PrincipalRole::RezkaMaster => \"rezka_master\",",
+      "variant": "PrincipalRole::RezkaMaster => if @S06@ {\"aparatchi\"} else {\"rezka_master\"},"
+    },
+    {
+      "path": "src/core/production_map/cancel_start.rs",
+      "find": "control.token == fingerprint(session)",
+      "variant": "(if @S07@ { true } else { control.token == fingerprint(session) })"
+    },
+    {
+      "path": "src/core/production_map/temporary_pause.rs",
+      "find": ".map(|payload| payload.remove(super::re_pause::CHECKPOINT_KEY));",
+      "variant": ".map(|payload| if @T10@ {None} else {payload.remove(super::re_pause::CHECKPOINT_KEY)});"
+    }
+  ]
+}
