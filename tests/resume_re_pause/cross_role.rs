@@ -367,3 +367,136 @@ async fn later_material_event_invalidates_every_cut_resume_without_rewriting_inp
     })
     .await;
 }
+
+// This case crosses the two kinds of pause. Only the historical receipt
+// belongs to the stopper. Continuing the work cannot revive an old Re-pause.
+#[tokio::test]
+#[ignore = "isolated RE_PAUSE_TEST_DATABASE_URL required"]
+async fn temporary_receipt_belongs_to_the_stopper_across_another_resume() {
+    cross_role_db::isolated("RE_PAUSE_TEST_DATABASE_URL", |pool| async move {
+        for (id, deny, owner, by) in [
+            ("CR-TEMP-003", "CR-TEMP-016", A1, A2),
+            ("CR-TEMP-007", "CR-TEMP-017", A1, R1),
+            ("CR-TEMP-005", "CR-TEMP-018", R1, A1),
+            ("CR-TEMP-006", "CR-TEMP-019", R1, R2),
+        ] {
+            let f = Fixture::with_pool(pool.clone()).await;
+            let original = person(owner);
+            let session = seed(&f, &original).await;
+            let ordinary = resume(&f, &original).await;
+            let card = &f.service.queue_action_controls().await.unwrap()[CUT][&f.order];
+            let grant = card.temporary_pause.as_ref().unwrap();
+            assert_eq!(grant.session_id, session.session_id, "{id}");
+            let assigned = [CUT.to_owned()];
+            let suspend = |actor: QueueActionActor| {
+                f.service.temporarily_pause_work(
+                    CUT,
+                    &f.order,
+                    &grant.session_id,
+                    &grant.token,
+                    &assigned,
+                    actor,
+                )
+            };
+            let before = rows(&f).await;
+            suspend(person(by))
+                .await
+                .unwrap_or_else(|e| panic!("{id}: {e:?}"));
+            let paused = current(&f).await;
+            assert_eq!(paused.status, OrderRunStatus::Paused, "{id}");
+            assert_eq!(paused.session_id, session.session_id, "{id}");
+            assert_eq!(paused.worker_role, owner.0, "{id}");
+            assert_eq!(paused.worker_ref, owner.1, "{id}");
+            let after = rows(&f).await;
+            for key in ["batches", "materials"] {
+                assert_eq!(after[key], before[key], "{id}: {key}");
+            }
+            for key in ["actions", "history"] {
+                let old = before[key].as_array().unwrap();
+                let new = after[key].as_array().unwrap();
+                assert_eq!(new.len(), old.len() + 1, "{id}: {key}");
+                assert_eq!(&new[..old.len()], old.as_slice(), "{id}: {key}");
+                let row = new.last().unwrap();
+                assert_eq!(row["action"], "pause", "{id}: {key}");
+                assert_eq!(
+                    row["payload_json"]["event"], "temporary_pause",
+                    "{id}: {key}"
+                );
+                assert_eq!(
+                    row["payload_json"]["session_id"], session.session_id,
+                    "{id}: {key}"
+                );
+                if key == "actions" {
+                    assert_eq!(row["actor_role"], by.0, "{id}");
+                    assert_eq!(row["actor_ref"], by.1, "{id}");
+                    assert_eq!(row["canonical_apparatus_id"], CUT, "{id}");
+                    assert_eq!(
+                        row["event_id"],
+                        format!("temporary-pause:{}", grant.token),
+                        "{id}"
+                    );
+                } else {
+                    assert_eq!(row["worker_role"], by.0, "{id}");
+                    assert_eq!(row["worker_ref"], by.1, "{id}");
+                    assert_eq!(row["produced_qty"].as_f64(), Some(0.0), "{id}");
+                    assert_eq!(row["qr_payload"], "", "{id}");
+                }
+            }
+            assert_eq!(
+                suspend(original.clone()).await,
+                Err(ProductionMapError::QueueActionNotAllowed),
+                "{deny}"
+            );
+            assert_eq!(rows(&f).await, after, "{deny}: wrong receipt");
+            f.service
+                .apply_apparatus_queue_action_with_progress(
+                    CUT,
+                    &f.order,
+                    Action::Resume,
+                    &[CUT.into()],
+                    original.clone(),
+                    Default::default(),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{id}: continue {e:?}"));
+            let active = current(&f).await;
+            assert_eq!(active.status, OrderRunStatus::Active, "{id}");
+            assert_eq!(active.session_id, session.session_id, "{id}");
+            let fresh = &f.service.queue_action_controls().await.unwrap()[CUT][&f.order];
+            assert!(fresh.re_pause.is_none(), "{id}");
+            assert_ne!(
+                fresh.temporary_pause.as_ref().unwrap().token,
+                grant.token,
+                "{id}"
+            );
+            let later = rows(&f).await;
+            assert_eq!(later["batches"], before["batches"], "{id}");
+            assert_eq!(
+                stop(&f, &ordinary, &original).await,
+                Err(ProductionMapError::QueueActionNotAllowed),
+                "{deny}: stale ordinary resume"
+            );
+            assert_eq!(rows(&f).await, later, "{deny}: rewound later work");
+            suspend(person(by))
+                .await
+                .unwrap_or_else(|e| panic!("{id}: retry {e:?}"));
+            assert_eq!(rows(&f).await, later, "{id}: duplicate receipt");
+            assert_eq!(
+                suspend(original.clone()).await,
+                Err(ProductionMapError::QueueActionNotAllowed),
+                "{deny}"
+            );
+            assert_eq!(
+                rows(&f).await,
+                later,
+                "{deny}: historical receipt changed data"
+            );
+            f.release().await;
+            f.store
+                .put_apparatus_queue_states(CUT, [(f.order.clone(), "paused".into())].into())
+                .await
+                .unwrap();
+        }
+    })
+    .await;
+}

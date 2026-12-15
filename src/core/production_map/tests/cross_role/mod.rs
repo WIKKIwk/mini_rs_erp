@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 mod cancel;
 mod resume;
+mod start;
+mod temporary;
 
 const ORDER: &str = "zakaz-cross-cut";
 const CUT: &str = REZKA_ID;
@@ -47,6 +49,7 @@ macro_rules! forward {
             })+
 
             fn supports_resume_pause(&self) -> bool { true }
+            fn supports_temporary_pause(&self) -> bool { self.data.supports_temporary_pause() }
 
             async fn put_apparatus_queue_states_with_event_and_progress(
                 &self, write: &QueueActionProgressWrite,
@@ -74,6 +77,8 @@ macro_rules! forward {
 }
 
 forward! {
+    temporarily_pause_work(apparatus: &str, order: &str, session: &str, token: &str,
+        actor: &QueueActionActor, assigned: &[String], policy: ApparatusQueuePolicy) -> ();
     maps() -> Vec<ProductionMapDefinition>;
     put_map(map: ProductionMapDefinition) -> ();
     put_maps_batch(maps: &[ProductionMapDefinition]) -> ();

@@ -10,6 +10,8 @@ use queue_state::ApparatusQueueAction as Action;
 mod capacity;
 #[path = "temporary_pause/cross_role.rs"]
 mod cross_role;
+#[path = "temporary_pause/cut_handoff.rs"]
+mod cut_handoff;
 
 const PRESS: &str = "apparatus:default:bosma_7";
 const CUT: &str = "apparatus:default:asset-010";
@@ -700,8 +702,7 @@ async fn repeated_temporary_pauses_preserve_the_roll_but_ordinary_pause_still_re
     );
 }
 
-#[tokio::test]
-async fn rezka_temporary_pause_preserves_claimed_input_and_partially_recorded_output_cycle() {
+async fn cut_fixture() -> Fixture {
     let store = Arc::new(MemoryProductionMapStore::new());
     let service = ProductionMapService::new(store.clone(), resolver(QueueDiscipline::FreePick));
     service.upsert_map(map(A, true)).await.unwrap();
@@ -720,7 +721,12 @@ async fn rezka_temporary_pause_preserves_claimed_input_and_partially_recorded_ou
         "label_item_code":A, "label_item_name":"Printed roll", "executor_name":"Producer", "worker_role":"aparatchi", "worker_ref":"producer", "worker_display_name":"Producer",
         "finished_goods_meter":100.0, "finished_goods_kg":10.0, "payload_json":{"stage_node_id":"print", "next_stage_node_id":"cut"}
     })).unwrap()).await.unwrap();
-    let f = Fixture { service, store };
+    Fixture { service, store }
+}
+
+#[tokio::test]
+async fn rezka_temporary_pause_preserves_claimed_input_and_partially_recorded_output_cycle() {
+    let f = cut_fixture().await;
     f.run(
         CUT,
         A,
