@@ -1,0 +1,9 @@
+Locked,Input for both fields,canManageItems,canUnlock
+false,missing,true,false
+false,null,true,false
+false,false,false,false
+false,true,true,true
+true,missing,false,false
+true,null,false,false
+true,false,false,false
+true,true,false,true

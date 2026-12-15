@@ -1,0 +1,37 @@
+Apparatus,Assigned ID,ERP validate_queue_action_request,Dart parse + isAssignedWatchApparatus,Result
+apparatus:catalog:press-001,apparatus:catalog:press-001,true,true,mos
+apparatus:catalog:press-001,apparatus:catalog:press-002,false,false,mos
+apparatus:catalog:press-001,apparatus:catalog:a+2,false,false,mos
+apparatus:catalog:press-001,apparatus:catalog:қолип,false,false,mos
+apparatus:catalog:press-001,title,false,invalid,mos
+apparatus:catalog:press-001,,false,invalid,mos
+apparatus:catalog:press-002,apparatus:catalog:press-001,false,false,mos
+apparatus:catalog:press-002,apparatus:catalog:press-002,true,true,mos
+apparatus:catalog:press-002,apparatus:catalog:a+2,false,false,mos
+apparatus:catalog:press-002,apparatus:catalog:қолип,false,false,mos
+apparatus:catalog:press-002,title,false,invalid,mos
+apparatus:catalog:press-002,,false,invalid,mos
+apparatus:catalog:a+2,apparatus:catalog:press-001,false,false,mos
+apparatus:catalog:a+2,apparatus:catalog:press-002,false,false,mos
+apparatus:catalog:a+2,apparatus:catalog:a+2,false,true,format farqi
+apparatus:catalog:a+2,apparatus:catalog:қолип,false,false,mos
+apparatus:catalog:a+2,title,false,invalid,mos
+apparatus:catalog:a+2,,false,invalid,mos
+apparatus:catalog:қолип,apparatus:catalog:press-001,false,false,mos
+apparatus:catalog:қолип,apparatus:catalog:press-002,false,false,mos
+apparatus:catalog:қолип,apparatus:catalog:a+2,false,false,mos
+apparatus:catalog:қолип,apparatus:catalog:қолип,false,true,format farqi
+apparatus:catalog:қолип,title,false,invalid,mos
+apparatus:catalog:қолип,,false,invalid,mos
+title,apparatus:catalog:press-001,false,false,mos
+title,apparatus:catalog:press-002,false,false,mos
+title,apparatus:catalog:a+2,false,false,mos
+title,apparatus:catalog:қолип,false,false,mos
+title,title,false,invalid,mos
+title,,false,invalid,mos
+,apparatus:catalog:press-001,false,false,mos
+,apparatus:catalog:press-002,false,false,mos
+,apparatus:catalog:a+2,false,false,mos
+,apparatus:catalog:қолип,false,false,mos
+,title,false,invalid,mos
+,,false,invalid,mos

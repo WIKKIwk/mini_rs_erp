@@ -1,0 +1,281 @@
+Action ID,Actor role,Variable 1,Value 1,Variable 2,Value 2,ERP predicate,Dart predicate,Scope,Test key
+X142,admin,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,admin,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,admin,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,admin,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,aparatchi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,aparatchi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,aparatchi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,aparatchi,Assigned ID,true,"64 hex, aks holda 63",true,true,true,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,boyoqchi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,boyoqchi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,boyoqchi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,boyoqchi,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,brigader,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,brigader,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,brigader,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,brigader,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,chiqindi_qabulchi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,chiqindi_qabulchi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,chiqindi_qabulchi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,chiqindi_qabulchi,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,homashyo_rezkachi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,homashyo_rezkachi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,homashyo_rezkachi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,homashyo_rezkachi,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,material_taminotchi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,material_taminotchi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,material_taminotchi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,material_taminotchi,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,metalayzer,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,metalayzer,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,metalayzer,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,metalayzer,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,qolipchi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,qolipchi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,qolipchi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,qolipchi,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,rezka_master,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,rezka_master,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,rezka_master,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,rezka_master,Assigned ID,true,"64 hex, aks holda 63",true,true,true,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,sales_manager,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,sales_manager,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,sales_manager,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,sales_manager,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_ishchisi,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_ishchisi,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_ishchisi,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_ishchisi,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_masteri,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_masteri,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_masteri,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,tayyorlov_masteri,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,werka,Assigned ID,false,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,werka,Assigned ID,false,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,werka,Assigned ID,true,"64 hex, aks holda 63",false,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X142,werka,Assigned ID,true,"64 hex, aks holda 63",true,false,false,"valid_actor ↔ operator, isAssignedWatchApparatus va tryFromJson",temp
+X143,admin,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,admin,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,admin,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,admin,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,aparatchi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,aparatchi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,aparatchi,worker_ref,owner,worker_role,aparatchi,true,true,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,aparatchi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,boyoqchi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,boyoqchi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,boyoqchi,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,boyoqchi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,brigader,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,brigader,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,brigader,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,brigader,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,chiqindi_qabulchi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,chiqindi_qabulchi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,chiqindi_qabulchi,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,chiqindi_qabulchi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,homashyo_rezkachi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,homashyo_rezkachi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,homashyo_rezkachi,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,homashyo_rezkachi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,material_taminotchi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,material_taminotchi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,material_taminotchi,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,material_taminotchi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,metalayzer,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,metalayzer,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,metalayzer,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,metalayzer,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,qolipchi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,qolipchi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,qolipchi,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,qolipchi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,rezka_master,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,rezka_master,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,rezka_master,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,rezka_master,worker_ref,owner,worker_role,rezka_master,true,true,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,sales_manager,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,sales_manager,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,sales_manager,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,sales_manager,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_ishchisi,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_ishchisi,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_ishchisi,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_ishchisi,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_masteri,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_masteri,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_masteri,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,tayyorlov_masteri,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,werka,worker_ref,other,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,werka,worker_ref,other,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,werka,worker_ref,owner,worker_role,aparatchi,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X143,werka,worker_ref,owner,worker_role,rezka_master,false,false,restore ichidagi actor filtri ↔ belongsTo,rePause
+X148,admin,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,admin,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,admin,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,admin,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,aparatchi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,aparatchi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,aparatchi,worker_ref,owner,worker_role,aparatchi,true,true,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,aparatchi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,boyoqchi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,boyoqchi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,boyoqchi,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,boyoqchi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,brigader,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,brigader,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,brigader,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,brigader,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,chiqindi_qabulchi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,chiqindi_qabulchi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,chiqindi_qabulchi,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,chiqindi_qabulchi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,homashyo_rezkachi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,homashyo_rezkachi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,homashyo_rezkachi,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,homashyo_rezkachi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,material_taminotchi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,material_taminotchi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,material_taminotchi,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,material_taminotchi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,metalayzer,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,metalayzer,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,metalayzer,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,metalayzer,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,qolipchi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,qolipchi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,qolipchi,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,qolipchi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,rezka_master,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,rezka_master,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,rezka_master,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,rezka_master,worker_ref,owner,worker_role,rezka_master,true,true,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,sales_manager,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,sales_manager,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,sales_manager,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,sales_manager,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_ishchisi,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_ishchisi,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_ishchisi,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_ishchisi,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_masteri,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_masteri,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_masteri,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,tayyorlov_masteri,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,werka,worker_ref,other,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,werka,worker_ref,other,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,werka,worker_ref,owner,worker_role,aparatchi,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X148,werka,worker_ref,owner,worker_role,rezka_master,false,false,operator va reclose actor filtri ↔ belongsTo,reactivate
+X213,admin,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,admin,mover_ref,other,raw_material.assign,true,true,true,can_decide va raw ↔ _canDecide,link
+X213,admin,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,admin,mover_ref,owner,raw_material.assign,true,true,true,can_decide va raw ↔ _canDecide,link
+X213,aparatchi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,aparatchi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,aparatchi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,aparatchi,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,boyoqchi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,boyoqchi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,boyoqchi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,boyoqchi,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,brigader,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,brigader,mover_ref,other,raw_material.assign,true,true,true,can_decide va raw ↔ _canDecide,link
+X213,brigader,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,brigader,mover_ref,owner,raw_material.assign,true,true,true,can_decide va raw ↔ _canDecide,link
+X213,chiqindi_qabulchi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,chiqindi_qabulchi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,chiqindi_qabulchi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,chiqindi_qabulchi,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,homashyo_rezkachi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,homashyo_rezkachi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,homashyo_rezkachi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,homashyo_rezkachi,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,material_taminotchi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,material_taminotchi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,material_taminotchi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,material_taminotchi,mover_ref,owner,raw_material.assign,true,true,true,can_decide va raw ↔ _canDecide,link
+X213,metalayzer,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,metalayzer,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,metalayzer,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,metalayzer,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,qolipchi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,qolipchi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,qolipchi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,qolipchi,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,rezka_master,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,rezka_master,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,rezka_master,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,rezka_master,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,sales_manager,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,sales_manager,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,sales_manager,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,sales_manager,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_ishchisi,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_ishchisi,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_ishchisi,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_ishchisi,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_masteri,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_masteri,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_masteri,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,tayyorlov_masteri,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,werka,mover_ref,other,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,werka,mover_ref,other,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X213,werka,mover_ref,owner,raw_material.assign,false,false,false,can_decide va raw ↔ _canDecide,link
+X213,werka,mover_ref,owner,raw_material.assign,true,false,false,can_decide va raw ↔ _canDecide,link
+X257,admin,locked_by_ref,other,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,admin,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,admin,locked_by_ref,owner,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,admin,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,aparatchi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,aparatchi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,aparatchi,locked_by_ref,owner,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,aparatchi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,boyoqchi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,boyoqchi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,boyoqchi,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,boyoqchi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,brigader,locked_by_ref,other,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,brigader,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,brigader,locked_by_ref,owner,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,brigader,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,chiqindi_qabulchi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,chiqindi_qabulchi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,chiqindi_qabulchi,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,chiqindi_qabulchi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,homashyo_rezkachi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,homashyo_rezkachi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,homashyo_rezkachi,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,homashyo_rezkachi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,material_taminotchi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,material_taminotchi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,material_taminotchi,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,material_taminotchi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,metalayzer,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,metalayzer,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,metalayzer,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,metalayzer,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,qolipchi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,qolipchi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,qolipchi,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,qolipchi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,rezka_master,locked_by_ref,other,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,rezka_master,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,rezka_master,locked_by_ref,owner,free_movement_enabled,false,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,rezka_master,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,sales_manager,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,sales_manager,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,sales_manager,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,sales_manager,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_ishchisi,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_ishchisi,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_ishchisi,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_ishchisi,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_masteri,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_masteri,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_masteri,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,tayyorlov_masteri,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,werka,locked_by_ref,other,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,werka,locked_by_ref,other,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,werka,locked_by_ref,owner,free_movement_enabled,false,false,false,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint
+X257,werka,locked_by_ref,owner,free_movement_enabled,true,true,true,paddon_unlock_actor_allowed natijasini V2 o‘qishi,paddonPrint

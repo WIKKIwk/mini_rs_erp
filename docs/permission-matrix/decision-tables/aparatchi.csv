@@ -1,0 +1,620 @@
+Action ID,Title,API,System V2,System ERP,Unassigned V2,Unassigned ERP,Unassigned status,Reason
+X001,Permission katalogini olish,GET /v1/mobile/admin/capabilities,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X002,Tizim va custom paketlarni olish,GET /v1/mobile/admin/roles,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X003,Biriktirishlar ro‘yxati,GET /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X004,Custom paket yaratish,PUT /v1/mobile/admin/roles,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X005,Mavjud custom paketni tahrirlash,PUT /v1/mobile/admin/roles,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X006,Rol va uskuna scope biriktirish,PUT /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X007,Xodim yaratish uchun paket tanlash,GET /v1/mobile/admin/roles,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X008,Yangi ishlab chiqarish xodimiga paket berish,PUT /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X009,Ishchilar ro‘yxati,GET /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X010,Ishchi kiritish,POST /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X011,Ismni yangilash,PUT /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X012,Darajani o‘zgartirish,PUT /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X013,Telefonni yangilash,PUT /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X014,O‘chirish oldidan bog‘lanishlarni ko‘rish,GET /v1/mobile/admin/workers/delete-check,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X015,Ishchini o‘chirish va assignmentni bekor qilish,DELETE /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X016,Ishchi tafsiloti,GET /v1/mobile/admin/workers/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X017,Biriktirilgan mashinalar va faoliyat,GET /v1/mobile/admin/workers/profile-detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X018,Ishchi kirish kodini qayta berish,POST /v1/mobile/admin/workers/code/regenerate,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X019,Ishchi sozlamalarida joriy uskuna scope,GET /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X020,Aparatchi mashinalarini almashtirish,PUT /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X021,Uskuna ishchi guruhlari,GET /v1/mobile/admin/worker-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X022,"Guruh tarkibi, smena va jadvalni saqlash",PUT /v1/mobile/admin/worker-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X023,Tayyorlov jamoalarini olish,GET /v1/mobile/admin/preparation-teams,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X024,Jamoa masterini almashtirish,PUT /v1/mobile/admin/preparation-teams/{team_id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X025,Ishchini master jamoasiga o‘tkazish,PUT /v1/mobile/admin/preparation-teams/workers/{worker_id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X026,Native xodimlarni rol bo‘yicha olish,GET /v1/mobile/admin/system-users,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X027,Ishlab chiqarish uchun system user yaratish,POST /v1/mobile/admin/system-users,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X028,System user telefonini saqlash,PUT /v1/mobile/admin/system-users,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X029,System user tafsiloti,GET /v1/mobile/admin/system-users/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X030,System user kirish kodini qayta berish,POST /v1/mobile/admin/system-users/code/regenerate,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X031,Rezka xodimlari va faol kesish uskunalari,GET /v1/mobile/rezka-master/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X032,Cut uskunalarini qo‘shish yoki ko‘chirish,PUT /v1/mobile/rezka-master/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X033,Mashina turlari va mavjud parametrlar,GET /v1/mobile/admin/apparatus/options,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X034,Ishlab chiqarish mashinalari katalogi,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X035,Navbat uchun mashinalarni yuklash,GET /v1/mobile/admin/apparatus,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X036,Yangi mashina yaratish,POST /v1/mobile/admin/apparatus,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X037,Guruhlarni olish,GET /v1/mobile/admin/apparatus-collections,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X038,Guruh ochish,POST /v1/mobile/admin/apparatus-collections,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X039,Guruh nomi yoki tarkibini tahrirlash,PUT /v1/mobile/admin/apparatus-collections/{id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X040,Guruhni o‘chirish,DELETE /v1/mobile/admin/apparatus-collections/{id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X041,Joriy canonical projection,GET /v1/mobile/admin/apparatus/{id},?,1,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X042,Mashina draftini to‘liq almashtirish,PUT /v1/mobile/admin/apparatus/{id},?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X043,Mashina ishlatilishini yakunlash,DELETE /v1/mobile/admin/apparatus/{id},?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X044,Mashina parametrlari va material qoidasini yangilash,PATCH /v1/mobile/admin/apparatus/{id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X045,Zavod xaritasida mashina parametrini o‘zgartirish,PATCH /v1/mobile/admin/apparatus/{id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X046,AASX eksport,GET /v1/mobile/admin/apparatus/{id}/aasx,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X047,AASX bilan almashtirish,POST /v1/mobile/admin/apparatus/{id}/aasx,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X048,Sex va joylar,GET /v1/mobile/admin/factory-locations,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X049,Joy yaratish,POST /v1/mobile/admin/factory-locations,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X050,Joy nomini o‘zgartirish,PUT /v1/mobile/admin/factory-locations/{id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X051,Joydagi mashinalarni almashtirish,PUT /v1/mobile/admin/factory-locations/{id}/apparatus,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X052,Navbat intizomini ko‘rish,GET /v1/mobile/admin/production-maps/queue-policies,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X053,Tartibni majburiy yoki erkin qilish,PUT /v1/mobile/admin/production-maps/queue-policies,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X054,Quvvat va taqvim,GET /v1/mobile/admin/production-maps/capacity,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X055,Quvvat profilini saqlash,PUT /v1/mobile/admin/production-maps/capacity,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X056,To‘xtash vaqtini qayd qilish,POST /v1/mobile/admin/production-maps/capacity/downtime,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X057,To‘xtash vaqtini PUT bilan qayd qilish,PUT /v1/mobile/admin/production-maps/capacity/downtime,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X058,Buyurtmaga vaqt ajratish,POST /v1/mobile/admin/production-maps/schedule,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X059,Ajratilgan vaqtni bekor qilish,POST /v1/mobile/admin/production-maps/schedule/cancel,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X060,Qolipni avtomatik tasdiqlash · ko‘rish,GET /v1/mobile/admin/production-maps/qolip-start-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X061,Qolipni avtomatik tasdiqlash · saqlash,PUT /v1/mobile/admin/production-maps/qolip-start-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X062,Laminatsiya WIP va xomashyo yorliqlari · ko‘rish,GET /v1/mobile/admin/production-maps/lamination-settings,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X063,Laminatsiya WIP va xomashyo yorliqlari · saqlash,PUT /v1/mobile/admin/production-maps/lamination-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X064,Buyurtma parametrlarini hisoblash,POST /v1/mobile/calculate,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X065,Chop tomonini shablondan topish,POST /v1/mobile/calculate/print-side,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X066,Ishlab chiqarish uchun saqlangan shablonlar,GET /v1/mobile/calculate/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X067,Tezkor buyurtma shablonini saqlash,POST /v1/mobile/calculate/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X068,Saqlangan shablonni o‘chirish,POST /v1/mobile/calculate/orders/delete,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X069,Buyurtma rasmini biriktirish,POST /v1/mobile/calculate/orders/image,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X070,Saqlangan shablon rasmini olish,GET /v1/mobile/calculate/orders/image/view,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X071,Production Map ro‘yxati,GET /v1/mobile/admin/production-maps,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X072,Buyurtma xaritasini ID bo‘yicha ko‘rish,GET /v1/mobile/admin/production-maps,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X073,Tahrir uchun revision va qulflangan tugunlar,GET /v1/mobile/admin/production-maps,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X074,Yangi mustaqil xaritani saqlash,PUT /v1/mobile/admin/production-maps,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X075,Mavjud xarita va tugunlarni yangilash,PUT /v1/mobile/admin/production-maps,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X076,Xaritani run_map orqali hisoblash,POST /v1/mobile/admin/production-maps/run,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X077,Kalkulyatordan xarita bilan order ochish,PUT /v1/mobile/admin/production-maps/with-order,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X078,Muharrirdan draft bilan order ochish,PUT /v1/mobile/admin/production-maps/with-order,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X079,Orderga avtomatik marshrut ochish,POST /v1/mobile/admin/production-maps/auto-open,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X080,Kutilayotgan buyurtmalar,GET /v1/mobile/admin/pending-orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X081,Kutilayotgan buyurtma rasmi,GET /v1/mobile/admin/pending-orders/image,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X082,"Order sahifasi, filter va ro‘yxat",GET /v1/mobile/admin/production-maps/order-page,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X083,Yopilgan order tafsiloti,GET /v1/mobile/admin/production-maps/closed-order,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X084,Buyurtma hisobini o‘qish,GET /v1/mobile/admin/production-maps/order-summary,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X085,Bosqich qatnashchilarini ko‘rish,GET /v1/mobile/admin/production-maps/stage-participants,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X086,Workflow audit hisobotini olish,GET /v1/mobile/admin/production-maps/audit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X087,Order tahrir manbasi,GET /v1/mobile/admin/production-maps/order-edit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X088,Ochiq orderni qayta hisoblab saqlash,PUT /v1/mobile/admin/production-maps/order-edit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X089,Flexo lakni xarita bilan tahrirlash,PUT /v1/mobile/admin/production-maps/order-edit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X090,Hujjat raqami va revisionni olish,GET /v1/mobile/admin/production-maps/order-document-number,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X091,Hujjat raqamini o‘zgartirish,PUT /v1/mobile/admin/production-maps/order-document-number,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X092,Rezka orderlari sahifasi,GET /v1/mobile/rezka-master/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X093,Rezka takroriy yorliq va bobina opsiyasi,GET /v1/mobile/rezka-master/order-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X094,Rezka yorlig‘i yoki bobina vaznini hisoblashni sozlash,PUT /v1/mobile/rezka-master/order-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X095,Rezka uchun chop tomonini o‘zgartirish,PUT /v1/mobile/rezka-master/print-side,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X096,Navbat va orderlar snapshoti,GET /v1/mobile/admin/production-maps/sequence,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X097,Worker oynasi va tanlangan apparat,GET /v1/mobile/admin/production-maps/sequence,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X098,Worker buyurtmasi detail,GET /v1/mobile/admin/production-maps/sequence,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X099,Admin to‘liq detailga kengaytirish,GET /v1/mobile/admin/production-maps/sequence,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X100,Bitta orderni boshqa apparatga o‘tkazish,POST /v1/mobile/admin/production-maps/move,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X101,Bir nechta orderni guruhlab ko‘chirish,POST /v1/mobile/admin/production-maps/move-batch,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X102,Buyurtmaning apparatini almashtirish,POST /v1/mobile/admin/production-maps/apparatus-transfer,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X103,Navbatda oldinga yoki orqaga surish,POST /v1/mobile/admin/production-maps/sequence,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X104,Navbatni to‘liq almashtirish,PUT /v1/mobile/admin/production-maps/sequence,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X105,Navbat voqealarini qayta o‘qish,GET /v1/mobile/admin/production-maps/replay,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X106,Ishlab chiqarish live kanali uchun ticket,POST /v1/mobile/auth/live-ticket,1,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X107,Worker yoki umumiy jonli snapshot,GET /v1/mobile/admin/production-maps/live,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X108,Admin jonli sahifalar,GET /v1/mobile/admin/production-maps/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X109,Yakunlash xabarlari oqimi,GET /v1/mobile/admin/production-maps/live,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X110,Navbatdagi buyurtma rasmini ko‘rish,GET /v1/mobile/admin/production-maps/order-image/view,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X111,Ishchi yakunlagan buyurtmalar,GET /v1/mobile/admin/production-maps/completed-orders,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X112,Yakunlashga kelgan so‘rovlarni ko‘rish,GET /v1/mobile/admin/production-maps/completion-requests,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X113,Nol natijali yakunlash · approve,POST /v1/mobile/admin/production-maps/completion-requests/decision,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X114,Nol natijali yakunlash · reject,POST /v1/mobile/admin/production-maps/completion-requests/decision,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X115,Xodimning tasdiq yoki rad javoblari,GET /v1/mobile/admin/production-maps/completion-request-decisions,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X116,Yopilgan buyurtmalar tarixi,GET /v1/mobile/admin/production-maps/closed-orders,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X117,Butun order · freeze,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X118,Bosqich · freeze,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X119,Butun order · cancel_freeze,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X120,Bosqich · cancel_freeze,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X121,Butun order · unfreeze,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X122,Bosqich · unfreeze,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X123,Butun order · delete,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X124,Butun order · close_early,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X125,Chat kartasidan muzlatish so‘rovini bekor qilish,POST /v1/mobile/admin/production-maps/order-control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X126,Start,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X127,Pause · smenani topshirish,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X128,Detach Roll · rulonni olish,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X129,Resume · pauzadan,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X130,Resume · qayta navbatga olingan,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X131,Merge · kiruvchi rulonlarni ulash,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X132,Roll Complete · chiqish ruloni,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X133,Finish · normal,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X134,Finish · nol hisobot sababini kiritish,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X135,Finish · bosma avvalgi chiqishi bilan,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X136,Freeze · nosozlik,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X137,Freeze · so‘rov bo‘yicha xavfsiz to‘xtash,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X138,Freeze · chat kartasidan to‘xtash,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X139,Material yo‘qligi haqida signal,POST /v1/mobile/admin/production-maps/order-alert,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X140,Qolip yo‘qligi haqida signal,POST /v1/mobile/admin/production-maps/order-alert,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X141,Cancel Start · ishni boshlashni ortga olish,POST /v1/mobile/admin/production-maps/cancel-start,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X142,Temporary Pause · vaqtincha to‘xtatish,POST /v1/mobile/admin/production-maps/temporary-pause,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X143,Re-pause · Resume amalini qaytarish,POST /v1/mobile/admin/production-maps/re-pause,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X144,Bosma tarixidan · Reopen preview,POST /v1/mobile/admin/production-maps/reactivation/preview,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X145,Bosma tarixidan · Reopen tasdiqlash,POST /v1/mobile/admin/production-maps/reactivation,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X146,WIP tarixidan · Reopen preview,POST /v1/mobile/admin/production-maps/reactivation/preview,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X147,WIP tarixidan · Reopen tasdiqlash,POST /v1/mobile/admin/production-maps/reactivation,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X148,Reclose · boshlanmagan qayta ochishni yopish,POST /v1/mobile/admin/production-maps/reactivation/reclose,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X149,Skan qilingan WIP tarixi,GET /v1/mobile/admin/production-maps/scanned-wips,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X150,Skan qilingan WIPni qaytarish,POST /v1/mobile/admin/production-maps/scanned-wips/return,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X151,Uskuna bo‘yicha mahsulot statistikasi,GET /v1/mobile/admin/production-maps/output-stats,?,1,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X152,Opening WIP boshqaruv ro‘yxati,GET /v1/mobile/admin/production-maps/opening-wip,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X153,Bosqichdagi opening WIP tafsiloti,GET /v1/mobile/admin/production-maps/opening-wip,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X154,Boshlang‘ich WIP kiritish,POST /v1/mobile/admin/production-maps/opening-wip,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X155,Boshlang‘ich WIPni o‘chirish,DELETE /v1/mobile/admin/production-maps/opening-wip,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X156,Opening WIP yorlig‘ini chop etish,POST /v1/mobile/admin/production-maps/opening-wip/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X157,Skan uchun opening WIP nomzodlari,POST /v1/mobile/admin/production-maps/opening-wip/lookup,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X158,Opening WIP QR ni aniq tekshirish,POST /v1/mobile/admin/production-maps/opening-wip/lookup,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X159,Opening WIP QR pasporti,POST /v1/mobile/admin/production-maps/opening-wip/qr/report,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X160,Umumiy WIP va xaritadagi lokatsiya,GET /v1/mobile/admin/production-maps/wip-batches,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X161,Order xaritasidagi WIP tarixi,GET /v1/mobile/admin/production-maps/wip-batches,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X162,Tugallangan ish · producer apparat bo‘yicha smenalar,GET /v1/mobile/admin/production-maps/wip-batches,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X163,Ishchi skani uchun waiting WIP ro‘yxati,GET /v1/mobile/admin/production-maps/wip-batches,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X164,Skan oldidan snapshot va interaction,GET /v1/mobile/admin/production-maps/order-scan-bootstrap,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X165,QR bo‘yicha order va kontekst,GET /v1/mobile/admin/production-maps/order-scan-bootstrap,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X166,Rezka joriy chiqish hisoboti,GET /v1/mobile/admin/production-maps/rezka-output-report,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X167,QR bilan rulonni topish · umumiy,POST /v1/mobile/admin/production-maps/progress-qr/lookup,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X168,QR bilan WIPni tasdiqlash · scoped,POST /v1/mobile/admin/production-maps/progress-qr/lookup,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X169,Progress QR pasporti va lineage,POST /v1/mobile/admin/production-maps/progress-qr/report,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X170,Shaxsiy QR tarixi · sanasiz,GET /v1/mobile/admin/production-maps/progress-qr/history,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X171,Shaxsiy kunlik ishlab chiqarish,GET /v1/mobile/admin/production-maps/progress-qr/history,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X172,Rezka jamoasi · kunlik,GET /v1/mobile/admin/production-maps/progress-qr/history,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X173,"Kunlik jurnal · WIP vazn, uzunlik, tara va chiqindini tuzatish",POST /v1/mobile/admin/production-maps/progress-qr/correct,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X174,Ishchi tarixi · o‘z WIP yorlig‘i,POST /v1/mobile/admin/production-maps/progress-qr/reprint,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X175,Boshqaruv oynasi · WIP yorlig‘i,POST /v1/mobile/admin/production-maps/progress-qr/reprint,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X176,Rezka kadrini qayta chop etish,POST /v1/mobile/admin/production-maps/progress-qr/reprint,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X177,Laminatsiya chiqish yorlig‘ini qayta olish,POST /v1/mobile/admin/production-maps/progress-qr/reprint,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X178,Rang sinovi · hold,POST /v1/mobile/admin/production-maps/print-preflight,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X179,Rang sinovi · start,POST /v1/mobile/admin/production-maps/print-preflight,?,1,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X180,Rang sinovi · passed,POST /v1/mobile/admin/production-maps/print-preflight,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X181,Rang sinovi · failed,POST /v1/mobile/admin/production-maps/print-preflight,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X182,Rang sinovi · cancel,POST /v1/mobile/admin/production-maps/print-preflight,?,1,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X183,Rang sinovi · reopen,POST /v1/mobile/admin/production-maps/print-preflight,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X184,Qolip QR ni qo‘lda tekshirish,POST /v1/mobile/admin/production-maps/qolip-validate,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X185,Qolipni avtomatik tasdiq bilan boshlash yoki qayta davom ettirish,POST /v1/mobile/admin/production-maps/queue-action,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X186,Bosma astatka · smena hisoboti,POST /v1/mobile/admin/production-maps/bosma-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X187,Laminatsiya qoldig‘i · smena va receipt,GET /v1/mobile/admin/production-maps/laminatsiya-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X188,Laminatsiya astatka · smena hisoboti,POST /v1/mobile/admin/production-maps/laminatsiya-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X189,Rezka qoldig‘i · smena va receipt,GET /v1/mobile/admin/production-maps/rezka-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X190,Rezka astatka · smena hisoboti,POST /v1/mobile/admin/production-maps/rezka-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X191,Laminatsiya · qatlamli pause,POST /v1/mobile/admin/production-maps/laminatsiya-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X192,Laminatsiya · qatlamli complete,POST /v1/mobile/admin/production-maps/laminatsiya-astatka,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X193,Qatlam qoldig‘i tarixi,GET /v1/mobile/admin/production-maps/layer-remainders,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X194,Qatlam qoldig‘ini alohida yozish,POST /v1/mobile/admin/production-maps/layer-remainders,?,1,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X195,Qatlam yorlig‘ini qayta chiqarish,POST /v1/mobile/admin/production-maps/layer-remainders/reprint,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X196,Qatlam jurnali · joriy buyurtma,GET /v1/mobile/layer-roll-readings,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X197,Qatlam jurnali · yopilgan ish,GET /v1/mobile/layer-roll-readings,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X198,Qatlam jurnali · Rulonni ulash,POST /v1/mobile/layer-roll-readings,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X199,Qatlam jurnali · Rulonni almashtirish,POST /v1/mobile/layer-roll-readings,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X200,Qatlam jurnali · Oraliq qayd,POST /v1/mobile/layer-roll-readings,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X201,Qatlam jurnali · Oxirgi qiymat,POST /v1/mobile/layer-roll-readings,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X202,Start uchun xomashyo va skan talablari,GET /v1/mobile/admin/raw-material-start-requirements,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X203,Qo‘shimcha xomashyo nomzodlari,GET /v1/mobile/admin/raw-material-intake-candidates,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X204,Faol orderga qo‘shimcha material qabul qilish,POST /v1/mobile/admin/raw-material-intake,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X205,Startda yetkazib beruvchini aniqlash,GET /v1/mobile/admin/raw-material-start-receipt,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X206,Startda yetkazilgan rulonni tasdiqlash,POST /v1/mobile/admin/raw-material-start-receipt,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X207,Xodim foydalanishi mumkin bo‘lgan rulonlar,GET /v1/mobile/worker-material-use,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X208,Xodim QR bilan materialni bevosita ishlatadi,POST /v1/mobile/worker-material-use,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X209,Ishchining biriktirish so‘rovlari va nomzodlari,GET /v1/mobile/material-link-requests,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X210,Material bog‘lashni so‘rash,POST /v1/mobile/material-link-requests,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X211,O‘z bog‘lash so‘rovini bekor qilish,POST /v1/mobile/material-link-requests,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X212,Chatdan bog‘lash so‘rovini ochish,GET /v1/mobile/material-link-requests,1,1,1,0,Noma’lum,"UI filtri ochiq, ERP yopiq. Menyu, oldingi javob, haqiqiy target yoki holat tasdiqlanmagan."
+X213,Material so‘rovi · approve,POST /v1/mobile/material-link-requests,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X214,Material so‘rovi · reject,POST /v1/mobile/material-link-requests,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X215,Apparat uchun material talablarini ko‘rish,GET /v1/mobile/admin/raw-material-rules,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X216,"Material turi, scan va rulon qoidalarini o‘zgartirish",PUT /v1/mobile/admin/raw-material-rules,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X217,Hisob materiallari ro‘yxati,GET /v1/mobile/admin/calculate-materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X218,Hisob materiali va mikronni saqlash,PUT /v1/mobile/admin/calculate-materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X219,Hisob materiallarini tartiblash,PUT /v1/mobile/admin/calculate-materials/sequence,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X220,"Barcode bo‘yicha xomashyo, order va assignment",GET /v1/mobile/admin/raw-material-assignments/lookup,1,1,1,0,Noma’lum,"UI filtri ochiq, ERP yopiq. Menyu, oldingi javob, haqiqiy target yoki holat tasdiqlanmagan."
+X221,Xomashyo biriktiriladigan orderlar,GET /v1/mobile/admin/raw-material-assignments/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X222,Mos rulon nomzodlari,GET /v1/mobile/admin/raw-material-assignments/candidates,0,0,1,0,Noma’lum,"UI filtri ochiq, ERP yopiq. Menyu, oldingi javob, haqiqiy target yoki holat tasdiqlanmagan."
+X223,Rulonga mos buyurtmalar,GET /v1/mobile/admin/raw-material-assignments/candidate-orders,0,0,1,0,Noma’lum,"UI filtri ochiq, ERP yopiq. Menyu, oldingi javob, haqiqiy target yoki holat tasdiqlanmagan."
+X224,Nomzod bo‘lmagan rulon sababini ko‘rish,GET /v1/mobile/admin/raw-material-assignments/diagnostics,0,0,1,0,Noma’lum,"UI filtri ochiq, ERP yopiq. Menyu, oldingi javob, haqiqiy target yoki holat tasdiqlanmagan."
+X225,Order materiallari va joylashuvlar,GET /v1/mobile/admin/raw-material-assignments,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X226,Assignment oynasi · buyurtmaga biriktirish,POST /v1/mobile/admin/raw-material-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X227,Ta’minot navbati · buyurtmaga biriktirish,POST /v1/mobile/admin/raw-material-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X228,Ombor harakati · buyurtmaga biriktirish,POST /v1/mobile/admin/raw-material-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X229,Assignment oynasi · materialni ajratish,DELETE /v1/mobile/admin/raw-material-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X230,Order tafsiloti · materialni ajratish,DELETE /v1/mobile/admin/raw-material-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X231,Ombor harakati · materialni ajratish,DELETE /v1/mobile/admin/raw-material-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X232,Omborda ishlab chiqarish rulonlari,GET /v1/mobile/admin/raw-material-stock,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X233,Mavjud rulon kod yoki miqdorini tuzatish,PUT /v1/mobile/admin/raw-material-stock,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X234,Bo‘sh rulonni hisobdan chiqarish,DELETE /v1/mobile/admin/raw-material-stock,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X235,Rulon QR reprintni tayyorlash,POST /v1/mobile/admin/raw-material-stock/reprint/prepare,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X236,Rulon QR reprintni tasdiqlash,POST /v1/mobile/admin/raw-material-stock/reprint/confirm,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X237,Material tarixi va qabul qiluvchi,GET /v1/mobile/admin/raw-material-history,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X238,Paddonlar ro‘yxati va tanlanadiganlari,GET /v1/mobile/admin/production-maps/paddons,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X239,Faol paddonni o‘qish,GET /v1/mobile/admin/production-maps/paddons/active,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X240,Faol paddon · tanlash,PUT /v1/mobile/admin/production-maps/paddons/active,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X241,Faol paddon · almashtirish,PUT /v1/mobile/admin/production-maps/paddons/active,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X242,Faol paddon · tanlovni tozalash,PUT /v1/mobile/admin/production-maps/paddons/active,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X243,Paddon detail va mavjud WIP,GET /v1/mobile/admin/production-maps/paddons/detail,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X244,Paddon QR hisoboti,GET /v1/mobile/admin/production-maps/paddons/qr/report,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X245,Yangi paddon yaratish,POST /v1/mobile/admin/production-maps/paddons/create,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X246,Paddon o‘chirish,POST /v1/mobile/admin/production-maps/paddons/delete,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X247,Bitta WIP qo‘shish,POST /v1/mobile/admin/production-maps/paddons/items/add,?,1,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X248,Bir nechta WIP qo‘shish,POST /v1/mobile/admin/production-maps/paddons/items/add-batch,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X249,QR bilan WIP qo‘shish,POST /v1/mobile/admin/production-maps/paddons/items/add-batch,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X250,Bitta WIPni chiqarish,POST /v1/mobile/admin/production-maps/paddons/items/remove,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X251,Tanlangan WIPlarni chiqarish,POST /v1/mobile/admin/production-maps/paddons/items/remove-batch,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X252,Paddonlar orasida WIP ko‘chirish,POST /v1/mobile/admin/production-maps/paddons/items/transfer,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X253,Paddon QR chop etish · detail,POST /v1/mobile/admin/production-maps/paddons/qr/print,1,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X254,Paddon QR chop etish · scan report,POST /v1/mobile/admin/production-maps/paddons/qr/print,1,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X255,Chopni tasdiqlash va paddonni qulflash,POST /v1/mobile/admin/production-maps/paddons/qr/confirm,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X256,Qulflangandan keyin yangi faol paddon,POST /v1/mobile/admin/production-maps/paddons/active/next,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X257,Paddon qulfini ochish,POST /v1/mobile/admin/production-maps/paddons/unlock,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X258,Paddon siyosatlari,GET /v1/mobile/admin/production-maps/paddons/management-settings,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X259,Erkin ko‘chirish sozlamasi,PUT /v1/mobile/admin/production-maps/paddons/management-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X260,Boshqa ishchi paddonlarini ko‘rish sozlamasi,PUT /v1/mobile/admin/production-maps/paddons/management-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X261,Umumiy QR · WIP yoki paddon qabul qilishdan oldin,GET /v1/mobile/werka/qr/preview,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X262,WIP qabulini tasdiqlash,POST /v1/mobile/werka/wip/receive,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X263,Paddon qabulidan oldin ko‘rish,GET /v1/mobile/werka/paddons/preview,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X264,Paddon qabulini tasdiqlash,POST /v1/mobile/werka/paddons/receive,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X265,Tayyor mahsulotni to‘g‘ridan-to‘g‘ri qabul qilish,POST /v1/mobile/admin/production-maps/finished-goods/receive,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X266,qolip topshiriqlari · sahifalash va qidirish,GET /v1/mobile/production-tasks/window,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X267,qolip topshiriqlari · jonli yangilanish,GET /v1/mobile/production-tasks/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X268,material topshiriqlari · sahifalash va qidirish,GET /v1/mobile/production-tasks/window,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X269,material topshiriqlari · jonli yangilanish,GET /v1/mobile/production-tasks/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X270,Metalayzer · skan qilingan material,GET /v1/mobile/metalayzer/material,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X271,Metalayzer · belgilangan materiallar,GET /v1/mobile/metalayzer/materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X272,Metalayzer · ishlovni tugatib belgilash,POST /v1/mobile/metalayzer/complete,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X273,Xomashyo rezkachi · ombor va avvalgi kesimlar,GET /v1/mobile/raw-material-split/snapshot,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X274,Xomashyo rezkachi · manba rulonni skan qilish,GET /v1/mobile/raw-material-split/source,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X275,Xomashyo rezkachi · rulonni kesish,POST /v1/mobile/raw-material-split/split,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X276,Xomashyo rezkachi · bola rulon yorlig‘ini chiqarish,POST /v1/mobile/raw-material-split/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X277,Tayyorlov ishchisi · ombor va avvalgi kesimlar,GET /v1/mobile/raw-material-split/snapshot,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X278,Tayyorlov ishchisi · manba rulonni skan qilish,GET /v1/mobile/raw-material-split/source,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X279,Tayyorlov ishchisi · rulonni kesish,POST /v1/mobile/raw-material-split/split,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X280,Tayyorlov ishchisi · bola rulon yorlig‘ini chiqarish,POST /v1/mobile/raw-material-split/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X281,Kesish tarixi,GET /v1/mobile/raw-material-split/snapshot,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X282,Tarixdan bola rulon yorlig‘ini qayta chiqarish,POST /v1/mobile/raw-material-split/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X283,Xomashyo kesimidagi tafovutni rasmiylashtirish,POST /v1/mobile/raw-material-split/issues,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X284,Xomashyo paddonlari va qoldiqlar,GET /v1/mobile/raw-material-paddons,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X285,Kod bo‘yicha xomashyo paddoni,GET /v1/mobile/raw-material-paddons,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X286,Yangi xomashyo paddonini qabul qilish,POST /v1/mobile/raw-material-paddons,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X287,Rulonlarni joylash uchun paddon tanlash,POST /v1/mobile/raw-material-paddons/roll-options,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X288,Inventar rulonlarini paddonga biriktirish,POST /v1/mobile/raw-material-paddons/roll-attach,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X289,Inventar rulonlari izohlarini tahrirlash,PATCH /v1/mobile/raw-material-paddons/roll-notes,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X290,Paddon chiqim tarixi,GET /v1/mobile/raw-material-paddons/issues,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X291,Paddon chiqimi · ko‘chirishsiz,POST /v1/mobile/raw-material-paddons/issues,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X292,Paddon chiqimi · ombor yoki statega ko‘chirish,POST /v1/mobile/raw-material-paddons/issues,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X293,Chiqim yorlig‘i chop holatini qayd etish,POST /v1/mobile/raw-material-paddons/issues/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X294,Material joylashuvlari,GET /v1/mobile/admin/inventory/locations,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X295,"Rulon, qoldiq, holat va apparatdagi inventar",GET /v1/mobile/admin/inventory/assets,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X296,Inventar live yangilanishlari,GET /v1/mobile/admin/inventory/live,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X297,Bitta aktivni ombor ichida ko‘chirish,POST /v1/mobile/admin/inventory/relocations,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X298,Guruh bilan joyini o‘zgartirish,POST /v1/mobile/admin/inventory/relocations/batch,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X299,State dan omborga guruhlab qaytarish,POST /v1/mobile/admin/inventory/returns/batch,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X300,Kirim va chiqim transferlari tarixi,GET /v1/mobile/admin/inventory/transfers,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X301,Boshqa omborga transfer so‘rash,POST /v1/mobile/admin/inventory/transfers,0,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X302,Transfer · approve,POST /v1/mobile/admin/inventory/transfers/{id}/{action},1,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X303,Transfer · approve · muqobil usul,PUT /v1/mobile/admin/inventory/transfers/{id}/{action},?,0,?,1,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X304,Transfer · reject,POST /v1/mobile/admin/inventory/transfers/{id}/{action},1,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X305,Transfer · reject · muqobil usul,PUT /v1/mobile/admin/inventory/transfers/{id}/{action},?,0,?,1,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X306,Transfer · dispatch,POST /v1/mobile/admin/inventory/transfers/{id}/{action},1,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X307,Transfer · dispatch · muqobil usul,PUT /v1/mobile/admin/inventory/transfers/{id}/{action},?,0,?,1,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X308,Transfer · receive,POST /v1/mobile/admin/inventory/transfers/{id}/{action},1,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X309,Transfer · receive · muqobil usul,PUT /v1/mobile/admin/inventory/transfers/{id}/{action},?,0,?,1,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X310,Transfer · cancel,POST /v1/mobile/admin/inventory/transfers/{id}/{action},1,0,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X311,Transfer · cancel · muqobil usul,PUT /v1/mobile/admin/inventory/transfers/{id}/{action},?,0,?,1,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X312,Ishlab chiqarish omborlari katalogi,GET /v1/mobile/admin/warehouses,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X313,Ombor o‘zgarishini kuzatish,GET /v1/mobile/admin/warehouses/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X314,Ombor xulosalari,GET /v1/mobile/admin/warehouses/summary,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X315,Mahsulotlar sahifasi,GET /v1/mobile/admin/warehouses/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X316,Ombordagi rulonlar,GET /v1/mobile/admin/warehouses/items/rolls,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X317,Ombor-xodim biriktirishlari,GET /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X318,Ishlab chiqarish omborini yaratish yoki yangilash,POST /v1/mobile/admin/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X319,Chiqindi omborini yaratish,POST /v1/mobile/admin/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X320,Omborni o‘chirish,DELETE /v1/mobile/admin/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X321,Ishlab chiqarish xodimini omborga biriktirish,POST /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X322,Ombordan biriktirishni olib tashlash,DELETE /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X323,Tayyorlov qoldig‘i va mas’uliyatlari,GET /v1/mobile/preparation/snapshot,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X324,Tayyorlov apparat sozlamalarini olish,GET /v1/mobile/preparation/apparatus-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X325,Dastlabki apparat sozlamasini saqlash,PUT /v1/mobile/preparation/apparatus-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X326,Ishchi majburiyligini o‘zgartirish,PATCH /v1/mobile/preparation/apparatus-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X327,Rezka apparatini yoqish yoki o‘chirish,PATCH /v1/mobile/preparation/apparatus-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X328,CPP apparatini yoqish yoki o‘chirish,PATCH /v1/mobile/preparation/apparatus-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X329,Rezka eni va apparat konfiguratsiyasini yozish,PATCH /v1/mobile/preparation/apparatus-settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X330,Katta va kichik Rezka identifikatorlari,GET /v1/mobile/preparation/rezka-machines,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X331,Eski Rezka yo‘lak tartibini o‘qish,GET /v1/mobile/preparation/rezka-layout,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X332,Eski Rezka yo‘lak tartibini tasdiqlash,PUT /v1/mobile/preparation/rezka-layout,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X333,Faol ishchilar va qaysi maydonni kim tahrirlashi,GET /v1/mobile/preparation/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X334,Jamoaga yangi tayyorlov ishchisi,POST /v1/mobile/preparation/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X335,Ishchi darajasini o‘zgartirish,PATCH /v1/mobile/preparation/workers/{worker_id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X336,Ishchi nomini o‘zgartirish,PATCH /v1/mobile/preparation/workers/{worker_id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X337,Ishchi login holatini ko‘rish,GET /v1/mobile/preparation/workers/{worker_id}/login,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X338,Ishchi telefonini saqlash,PATCH /v1/mobile/preparation/workers/{worker_id}/login,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X339,Yangi kirish kodini yaratish,PATCH /v1/mobile/preparation/workers/{worker_id}/login,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X340,Ishchi loginini o‘chirish,PATCH /v1/mobile/preparation/workers/{worker_id}/login,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X341,Tayyorlov apparatiga biriktirish,PATCH /v1/mobile/preparation/workers/{worker_id}/apparatus,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X342,Katta yoki kichik Rezka tayinlash,PATCH /v1/mobile/preparation/workers/{worker_id}/apparatus,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X343,Ishchidan apparatni olib tashlash,PATCH /v1/mobile/preparation/workers/{worker_id}/apparatus,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X344,O‘z apparati va ish maydonini tanlash,GET /v1/mobile/preparation/worker-apparatus,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X345,Tayyorlov operatsiyalari tarixi,GET /v1/mobile/preparation/history,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X346,Material stock filtri,GET /v1/mobile/preparation/material-stock,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X347,Masterga mas’ul materiallar,GET /v1/mobile/admin/preparation/responsibilities,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X348,Masterga xomashyo oilasini berish,POST /v1/mobile/admin/preparation/responsibilities,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X349,Masterdan xomashyo oilasini olish,DELETE /v1/mobile/admin/preparation/responsibilities,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X350,Buyurtmalar · output jurnali,GET /v1/mobile/preparation/production/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X351,Buyurtma tafsiloti · output jurnali,GET /v1/mobile/preparation/production/order,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X352,Batch tafsiloti · output jurnali,GET /v1/mobile/preparation/production/batch,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X353,Batchlar · output jurnali,GET /v1/mobile/preparation/production/batches,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X354,Ishlab chiqarilgan rulonlar · output jurnali,GET /v1/mobile/preparation/production/rolls,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X355,Buyurtma output izohini o‘zgartirish,PATCH /v1/mobile/preparation/production/order/note,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X356,Batchlar uchun mos paddonni topish,POST /v1/mobile/preparation/production/paddon-options,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X357,Rulonlar uchun mos paddonni topish,POST /v1/mobile/preparation/production/paddon-options,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X358,Output rulonlarini paddonga biriktirish,POST /v1/mobile/preparation/production/paddon-attach,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X359,Bir martalik sinxronlash,POST /v1/mobile/preparation/production/sync,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X360,O‘zgarishlarni kutish,POST /v1/mobile/preparation/production/sync,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X361,Batch eslatmasi va ko‘rish doirasi,PATCH /v1/mobile/preparation/production/notes,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X362,Rulon eslatmasi va ko‘rish doirasi,PATCH /v1/mobile/preparation/production/notes,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X363,QR orqali tayyorlov eslatmasini olish,GET /v1/mobile/preparation/production/notes/scan,1,1,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X364,Tayyorlov buyurtmalar ro‘yxati,GET /v1/mobile/preparation/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X365,Tayyorlov buyurtmalar live,GET /v1/mobile/preparation/orders/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X366,Tayyorlov buyurtma tafsiloti,GET /v1/mobile/preparation/orders/{order_id},0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X367,Bichim rejasini ishchiga yuborish,POST /v1/mobile/preparation/cutting/submit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X368,Bichim navbati,GET /v1/mobile/preparation/cutting/queue,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X369,Bichim tarixi,GET /v1/mobile/preparation/cutting/history,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X370,Bichim va kesish kunlik hisobot,GET /v1/mobile/preparation/cutting/daily,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X371,Ishchi bichimi · start,POST /v1/mobile/preparation/cutting/queue/{id}/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X372,Ishchi bichimi · pause,POST /v1/mobile/preparation/cutting/queue/{id}/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X373,Ishchi bichimi · resume,POST /v1/mobile/preparation/cutting/queue/{id}/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X374,Ishchi bichimi · detach_roll,POST /v1/mobile/preparation/cutting/queue/{id}/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X375,Ishchi bichimi · remainder,POST /v1/mobile/preparation/cutting/queue/{id}/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X376,Ishchi bichimi · complete,POST /v1/mobile/preparation/cutting/queue/{id}/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X377,Tarixdan rulon yorlig‘ini qayta chop etish,POST /v1/mobile/preparation/cutting/queue/{id}/label,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X378,Bichim live ulanishi uchun ticket,POST /v1/mobile/auth/live-ticket,0,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X379,Bichim live obunasi,GET /v1/mobile/preparation/cutting/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X380,Bichim seriyosini almashtirish,POST /v1/mobile/preparation/cutting/work-map/{id}/seriyo,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X381,Master bichimi · freeze,POST /v1/mobile/preparation/cutting/work-map/{id}/control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X382,Master bichimi · cancel_freeze,POST /v1/mobile/preparation/cutting/work-map/{id}/control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X383,Master bichimi · unfreeze,POST /v1/mobile/preparation/cutting/work-map/{id}/control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X384,Master bichimi · cancel,POST /v1/mobile/preparation/cutting/work-map/{id}/control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X385,Master bichimi · close_early,POST /v1/mobile/preparation/cutting/work-map/{id}/control,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X386,Master ish xaritasi,GET /v1/mobile/preparation/cutting/work-map,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X387,Bichim tartibini almashtirish,POST /v1/mobile/preparation/cutting/work-map/sequence,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X388,Yakunlangan bichimlar,GET /v1/mobile/preparation/cutting/work-map/completed,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X389,Rejani tahrirga olish,GET /v1/mobile/preparation/cutting/work-map/{id}/edit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X390,Bichim kadrlarini saqlash,PUT /v1/mobile/preparation/cutting/work-map/{id}/edit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X391,Eski bichim omborini belgilash,PATCH /v1/mobile/preparation/cutting/work-map/{id}/edit,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X392,Eski formula buyurtma ro‘yxati,GET /v1/mobile/preparation/formula-orders,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X393,Formula katalogi,GET /v1/mobile/preparation/formula-catalog,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X394,Formula yangilanishlarini tinglash,GET /v1/mobile/preparation/formulas/live,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X395,Formula to‘plamlari,GET /v1/mobile/preparation/formula-sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X396,To‘plamni qayta nomlash,PATCH /v1/mobile/preparation/formula-sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X397,Buyurtma variantlari,GET /v1/mobile/preparation/formula-variants,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X398,Nomlangan variant yaratish,POST /v1/mobile/preparation/formula-variants,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X399,Variant nomini o‘zgartirish,PATCH /v1/mobile/preparation/formula-variants,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X400,Retsept qo‘shimchalarini almashtirish,PATCH /v1/mobile/preparation/formula-variants/additives,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X401,Saqlangan variantni qayta ishlatish,POST /v1/mobile/preparation/formula-variants/reuse,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X402,Variantni buyurtmadan uzish,DELETE /v1/mobile/preparation/formula-variants/order,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X403,Buyurtmaga variant tanlash,POST /v1/mobile/preparation/formula-variants/order,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X404,Saqlangan retsept detali,GET /v1/mobile/preparation/formulas/saved,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X405,Saqlangan retseptni tahrirlash,PATCH /v1/mobile/preparation/formulas/saved,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X406,Saqlangan retseptni o‘chirish,DELETE /v1/mobile/preparation/formulas/saved,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X407,Orderdagi ulushlarni saqlash,PATCH /v1/mobile/preparation/formulas/shares,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X408,Kutubxona ulushlarini saqlash,PATCH /v1/mobile/preparation/formulas/saved/shares,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X409,Order formulalarini o‘qish,GET /v1/mobile/preparation/formulas,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X410,Order formulasini yaratish yoki yangilash,POST /v1/mobile/preparation/formulas,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X411,Order formulasini o‘chirish,DELETE /v1/mobile/preparation/formulas,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X412,Orderdan mas’ul qatlamlarni olish,GET /v1/mobile/preparation/order-materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X413,Saqlangan kutubxona snapshoti,GET /v1/mobile/preparation/formula-catalog,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X414,Buyurtma kutubxona snapshoti,GET /v1/mobile/preparation/formula-sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X415,Seriyo yaratish,POST /v1/mobile/preparation/materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X416,O‘z seriyolarini ko‘rish,GET /v1/mobile/preparation/materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X417,Seriyo nomini almashtirish,PATCH /v1/mobile/preparation/materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X418,Seriyoni o‘chirish,DELETE /v1/mobile/preparation/materials,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X419,Seriyo ombor variantlarini olish,GET /v1/mobile/preparation/materials/warehouses,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X420,Seriyoning omborlarini o‘zgartirish,PATCH /v1/mobile/preparation/materials/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X421,Ichki ombor ochish,POST /v1/mobile/preparation/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X422,Ichki omborni qayta nomlash,PATCH /v1/mobile/preparation/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X423,Ichki omborni o‘chirish,DELETE /v1/mobile/preparation/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X424,Oddiy material kirimi,POST /v1/mobile/preparation/receipts,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X425,Qabul qilingan transferni tayyorlovga kirim qilish,POST /v1/mobile/preparation/transfers/{transfer_id}/accept,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X426,Kirimni bekor qilish,POST /v1/mobile/preparation/receipt-reversals,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X427,Orderga tayyorlov sarfi · birinchi yuborish,POST /v1/mobile/preparation/consumptions,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X428,Bo‘yoq qaytimi ro‘yxati,GET /v1/mobile/returned-paint/requests,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X429,Bo‘yoq qaytimini bevosita yaratish,POST /v1/mobile/returned-paint/requests,?,1,?,1,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X430,Kutilayotgan bo‘yoq hisobini yakunlash,POST /v1/mobile/returned-paint/requests/complete,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X431,Qaytim rasmini yuklash,POST /v1/mobile/returned-paint/images,1,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X432,Ishlatilmagan qaytim rasmini o‘chirish,DELETE /v1/mobile/returned-paint/images,1,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X433,Bo‘yoqchi qaytim rasmini ochishi,GET /v1/mobile/returned-paint/images/view,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X434,O‘z yuklagan qaytim rasmini ochish,GET /v1/mobile/returned-paint/images/view,1,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X435,Tarozi material katalogi,GET /v1/mobile/gscale/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X436,Rezka chiqishi uchun material katalogi,GET /v1/mobile/gscale/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X437,Topshiriqlar oynasi uchun order materiallari,POST /v1/mobile/gscale/material-tasks,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X438,To‘g‘ridan-to‘g‘ri QR material kirimi va print,POST /v1/mobile/gscale/material-receipt/print,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X439,Tayyorlov tarozisidan sodda kirim,POST /v1/mobile/gscale/material-receipt/simple,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X440,Batch boshlash,POST /v1/mobile/rps/batch/start,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X441,Batch holati,GET /v1/mobile/rps/batch/state,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X442,Faol batch kontekstini o‘zgartirish,POST /v1/mobile/rps/batch/update,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X443,Batch tarixi,GET /v1/mobile/rps/batch/history,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X444,Batchni to‘xtatish,POST /v1/mobile/rps/batch/stop,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X445,"Og‘irlik, tara, QR va server orqali chop etish",POST /v1/mobile/rps/batch/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X446,Lokal printerga tayyorlash,POST /v1/mobile/rps/batch/client-print/prepare,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X447,Lokal chop etishni tasdiqlash,POST /v1/mobile/rps/batch/client-print/confirm,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X448,Qayta qadoqlash uchun QR manbasi,GET /v1/mobile/rezka/source,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X449,Server orqali bo‘lish va chop,POST /v1/mobile/rezka/split,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X450,Lokal yorliqni oldindan tayyorlash,POST /v1/mobile/rezka/split/client-print/prepare,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X451,Bo‘lingan mahsulotlarni tasdiqlash,POST /v1/mobile/rezka/split/client-print/confirm,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X452,Stock entry bo‘yicha umumiy QR qidirish,GET /v1/mobile/stock-entry/lookup,0,1,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X453,Kunlik chiqindi yoki astatka,GET /v1/mobile/waste/daily,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X454,Qabulchining qutilar ro‘yxati,GET /v1/mobile/waste/bins,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X455,Operatorning bo‘sh quti tanlovi,GET /v1/mobile/waste/bins,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X456,Operator apparatidagi joriy quti,GET /v1/mobile/waste/bins/active,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X457,Quti va tanlangan sikl tafsiloti,GET /v1/mobile/waste/bins/detail,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X458,Quti tarixini ochish,GET /v1/mobile/waste/bins/history,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X459,Quti sozlamasida faol apparat va operator tanlovlari,GET /v1/mobile/waste/bins/options,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X460,Quti ro‘yxatdan o‘tkazish,POST /v1/mobile/waste/bins/register,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X461,Qutini sozlash,POST /v1/mobile/waste/bins/configure,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X462,Qutini apparatga qo‘yish,POST /v1/mobile/waste/bins/assign,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X463,Qutini topshirish,POST /v1/mobile/waste/bins/submit,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X464,Qutini almashtirish,POST /v1/mobile/waste/bins/submit,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X465,Qaydlarni qutiga bog‘lash,POST /v1/mobile/waste/bins/reconcile,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X466,Chiqindi qabul omborlari,GET /v1/mobile/waste/warehouses,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X467,Tarozi orqali qabul,POST /v1/mobile/waste/bins/receive,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X468,Qo‘lda vazn bilan qabul,POST /v1/mobile/waste/bins/receive,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X469,Eski qabulga ombor belgilash,POST /v1/mobile/waste/bins/destination,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X470,Qutini bo‘shatish,POST /v1/mobile/waste/bins/reset,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X471,Qolipli mahsulotlar va qidiruv,GET /v1/mobile/qolip/products,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X472,Uyasiga joylash uchun mahsulot tanlash,GET /v1/mobile/qolip/products,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X473,Katalog sahifasi,GET /v1/mobile/qolip/products/page,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X474,Mahsulot kodi bo‘yicha tafsilot,GET /v1/mobile/qolip/products/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X475,Katalog rasmini olish,GET /v1/mobile/qolip/products/cover,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X476,Mahsulot axborotini ochish,GET /v1/mobile/qolip/products/information,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X477,Mahsulot matn va ilovasini saqlash,PUT /v1/mobile/qolip/products/information,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X478,Mahsulot ilovasini yuklab olish,GET /v1/mobile/qolip/products/information/attachment,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X479,Orderlarga ulangan qoliplar,POST /v1/mobile/qolip/order-products,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X480,Bitta qolip spetsifikatsiyasini saqlash,POST /v1/mobile/qolip/product-specs,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X481,Eski specs o‘chirish API,DELETE /v1/mobile/qolip/product-specs,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X482,Spetsifikatsiyalarni paketda saqlash,POST /v1/mobile/qolip/product-specs/batch,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X483,Umumiy to‘plamni identifikator bilan aniqlash,GET /v1/mobile/qolip/shared-sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X484,Order tafsilotida biriktirilgan qoliplar,GET /v1/mobile/qolip/shared-sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X485,Mavjud to‘plamni mahsulotda qayta ishlatish,POST /v1/mobile/qolip/shared-sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X486,Boshqariladigan to‘plamlar,GET /v1/mobile/qolip/sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X487,To‘plamga qolip qo‘shish,POST /v1/mobile/qolip/sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X488,To‘plamdan qolipni chiqarish,POST /v1/mobile/qolip/sets,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X489,Nomli qolip to‘plamini yaratish,POST /v1/mobile/qolip/sets/create,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X490,Qolip to‘plami nomini saqlash,POST /v1/mobile/qolip/sets/rename,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X491,Mahsulotga yangi qolip bog‘lash,POST /v1/mobile/qolip/product-molds,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X492,Mahsulotdan tanlangan qoliplarni uzish,POST /v1/mobile/qolip/product-molds,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X493,Qoliplarni bir mahsulotdan boshqasiga o‘tkazish,POST /v1/mobile/qolip/product-transfer,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X494,Qayta ishlashdagi qoliplar,GET /v1/mobile/qolip/reworks,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X495,Qolipni qayta ishlashga yuborish,POST /v1/mobile/qolip/reworks/send,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X496,Qayta ishlashdan to‘liq yoki qisman qaytarish,POST /v1/mobile/qolip/reworks/return,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X497,Qolip kodining metraj tarixi,GET /v1/mobile/qolip/mileage,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X498,Qolip paddonlar ro‘yxati,GET /v1/mobile/qolip/paddons,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X499,Joriy qolip paddoni axborotini ochish,GET /v1/mobile/qolip/paddons/information,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X500,Joriy qolip paddoni matn va ilovasini saqlash,PUT /v1/mobile/qolip/paddons/information,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X501,Joriy qolip paddoni ilovasini yuklab olish,GET /v1/mobile/qolip/paddons/information/attachment,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X502,Arxiv tashrifidagi paddon axborotini ochish,GET /v1/mobile/qolip/archive/paddons/information,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X503,Arxiv tashrifidagi paddon matn va ilovasini saqlash,PUT /v1/mobile/qolip/archive/paddons/information,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X504,Arxiv tashrifidagi paddon ilovasini yuklab olish,GET /v1/mobile/qolip/archive/paddons/information/attachment,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X505,Paddon tarkibi va yangi revision,GET /v1/mobile/qolip/paddons/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X506,Tanlash uchun mavjud qoliplar,GET /v1/mobile/qolip/paddons/molds,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X507,Paddon · yaratish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X508,Paddon · qo‘shish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X509,Paddon · chiqarish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X510,Paddon · qulflash,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X511,Paddon · qulfni ochish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X512,Paddon · tarkibni tekshirish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X513,Paddon · arxivlash,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X514,Paddon · arxivdan qaytarish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X515,Paddon · o‘chirish,POST /v1/mobile/qolip/paddons/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X516,Qolip paddoni QR chop etish,POST /v1/mobile/qolip/paddons/qr/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X517,Qolip arxivi va tashriflar,GET /v1/mobile/qolip/archive,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X518,Qolip ombori revisionini kutish,GET /v1/mobile/qolip/storage/revision,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X519,Alohida qoliplarni arxivlash,POST /v1/mobile/qolip/archive/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X520,Arxivdagi alohida qoliplarni qaytarish,POST /v1/mobile/qolip/archive/action,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X521,Ko‘rinadigan blok va omborlar,GET /v1/mobile/qolip/blocks,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X522,Yangi blok yaratish,POST /v1/mobile/qolip/blocks,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X523,Blok nomini o‘zgartirish,PUT /v1/mobile/qolip/blocks,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X524,Bo‘sh blokni o‘chirish,DELETE /v1/mobile/qolip/blocks,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X525,Blokdagi uyalar va qoldiq,GET /v1/mobile/qolip/locations,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X526,Qolipni uyaga joylashtirish,POST /v1/mobile/qolip/locations,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X527,Qolipni uyalar o‘rtasida ko‘chirish,POST /v1/mobile/qolip/locations/move,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X528,Bir nechta qolipni ko‘chirish,POST /v1/mobile/qolip/locations/move-batch,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X529,Uya kodini umumiy skanerda o‘qish,GET /v1/mobile/qolip/scan,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X530,Qolip kodini umumiy skanerda o‘qish,GET /v1/mobile/qolip/scan,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X531,Uya QR dan manzil topish,GET /v1/mobile/qolip/cell-qr,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X532,Uya QR chop etish,POST /v1/mobile/qolip/cell-qr/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X533,Qolip yorlig‘ini katalogdan chop etish,POST /v1/mobile/qolip/code-qr/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X534,Orderga ulangan qolip QR ni qayta chiqarish,POST /v1/mobile/qolip/code-qr/print,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X535,Qolip oluvchi ishchini tanlash,GET /v1/mobile/qolip/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X536,Qolip qarz daftari,GET /v1/mobile/qolip/checkouts,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X537,Bitta qolipni ishchiga berish,POST /v1/mobile/qolip/checkouts,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X538,Bir nechta tanlangan qolipni ishchiga berish,POST /v1/mobile/qolip/checkouts,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X539,Qolip qaytarishdan oldin tekshiruv,GET /v1/mobile/qolip/checkouts/return-preview,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X540,Qolipni qaytarish,POST /v1/mobile/qolip/checkouts/return,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X541,Rol oynasi uchun yetkazuvchilar,GET /v1/mobile/admin/suppliers/list,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X542,Rol oynasi uchun mijozlar,GET /v1/mobile/admin/customers/list,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X543,Rol oynasi uchun rezka xodimlari,GET /v1/mobile/admin/users/list,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X544,Ishlab chiqarish xodimlari katalogi,GET /v1/mobile/admin/users/list,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X545,Aparatchi uchun asosiy katalog yozuvini yaratish,POST /v1/mobile/admin/customers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X546,Aparatchiga kirish kodi yaratish,POST /v1/mobile/admin/customers/code/regenerate,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X547,Maxsus material ta’minotchilar katalogi,GET /v1/mobile/admin/material-taminotchilar,?,0,?,0,Noma’lum,Faol V2 chaqiriq nuqtasi tasdiqlanmadi. Bu mobil taqiq degani emas.
+X548,Material ta’minotchi yaratish,POST /v1/mobile/admin/material-taminotchilar,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X549,Material xodimi profilini olish,GET /v1/mobile/admin/material-taminotchilar/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X550,Material xodimi telefonini yangilash,PUT /v1/mobile/admin/material-taminotchilar/phone,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X551,Material guruhlarini almashtirish,PUT /v1/mobile/admin/material-taminotchilar/item-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X552,Material xodimi kodini yangilash,POST /v1/mobile/admin/material-taminotchilar/code/regenerate,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X553,Combo tarkibi va tooling tafsiloti,GET /v1/mobile/admin/combos,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X554,Ko‘p mahsulotli order uchun Combo yaratish yoki yangilash,POST /v1/mobile/admin/combos,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X555,Katalogdan ishlab chiqarish mahsulotini qidirish,GET /v1/mobile/admin/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X556,Ishlab chiqarish uchun mahsulot yaratish,POST /v1/mobile/admin/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X557,Yangi mahsulot o‘lchov birliklari,GET /v1/mobile/admin/items/uoms,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X558,Mahsulot tafsiloti,GET /v1/mobile/admin/items/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X559,Mahsulot nomi va parametrlarini tahrirlash,PUT /v1/mobile/admin/items/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X560,Mahsulot guruhini o‘zgartirish,PUT /v1/mobile/admin/items/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X561,Mahsulotni o‘chirish,DELETE /v1/mobile/admin/items/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X562,Mahsulot muqovasini ochish,GET /v1/mobile/admin/items/image/view,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X563,Mahsulot muqovasini yangilash,PUT /v1/mobile/admin/items/image,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X564,Tanlangan mahsulotlarni guruhga ko‘chirish,POST /v1/mobile/admin/items/bulk-move-group,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X565,Guruhlar daraxti,GET /v1/mobile/admin/item-groups/tree,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X566,Guruhlarni olish va assignment tanlovi,GET /v1/mobile/admin/item-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X567,Yangi material guruhini yaratish,POST /v1/mobile/admin/item-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X568,Guruhni boshqa ota guruhga o‘tkazish,PUT /v1/mobile/admin/item-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X569,Rol oynasi uchun umumiy sozlama,GET /v1/mobile/admin/settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X570,Ishlab chiqarishda qo‘llanadigan standart ombor va birlik,GET /v1/mobile/admin/settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X571,Standart ombor va birlikni saqlash,PUT /v1/mobile/admin/settings,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X572,Barcha orderlar uchun favqulodda reset,POST /v1/mobile/admin/emergency-reset/orders,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X573,Yangi login orqali profil olish,POST /v1/mobile/auth/login,1,1,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X574,Joriy profilga huquq va assignmentlarni olish,GET /v1/mobile/profile,1,1,1,1,Mos,Ikkala ruxsat filtri o‘tadi. Obyekt va holat shartlari saqlanadi.
+X575,Ish yo‘riqnomasi uchun mos apparatlar,GET /v1/mobile/admin/apparatus,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X576,Rol berishdagi mashina tanlovi,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X577,Bo‘yoqchi qaytimida apparat nomini ko‘rsatish,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X578,Factory locations uchun mashinalar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X579,Xarita muharririda active apparatlar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X580,Xodim sozlamalarida mashina tanlovi,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X581,Kunlik ish jurnalidagi apparat nomlari,GET /v1/mobile/admin/apparatus,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X582,Paddon uchun ishlash apparatini tanlash,GET /v1/mobile/admin/apparatus,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X583,Paddon detailida berilmagan apparatni aniqlash,GET /v1/mobile/admin/apparatus,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X584,QR pasporti uchun apparatlar,GET /v1/mobile/admin/apparatus,1,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X585,Xomashyo qoidalari uchun apparat tanlash,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X586,Xomashyo qoidalari uchun guruh daraxti,GET /v1/mobile/admin/item-groups/tree,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X587,Material biriktirish uchun apparatlar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X588,Ombordagi material joylashuvi uchun apparatlar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X589,Zavod xaritasi uchun apparatlar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X590,Joylashtirish intizomi uchun apparat tanlash,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X591,Yakunlash so‘rovida apparatni aniqlash,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X592,Opening WIPda apparat tanlash,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X593,WIP Batch ro‘yxatida apparatlar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X594,Ta’minot ketma-ketligi uchun apparatlar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X595,Orderlar uchun apparat katalogi,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X596,Aparatchi va ta’minotchi kartasidagi mashinalar,GET /v1/mobile/admin/apparatus,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X597,Xodim kartasidagi joriy uskuna scope,GET /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X598,Aparatchi kartasidan apparatlarni saqlash,PUT /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X599,Ta’minotchi kartasidan apparatlarni saqlash,PUT /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X600,Katalog filtrida xodim assignmentlari,GET /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X601,Katalogdagi xodim turini yuklash,GET /v1/mobile/admin/workers,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X602,Ombor uchun mas’ul ishchi nomzodlari,GET /v1/mobile/admin/users/list,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X603,Ombor uchun xodim rollarini aniqlash,GET /v1/mobile/admin/role-assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X604,Kalkulyatorda mijozlarni saralash,GET /v1/mobile/admin/customers/list,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X605,Tanlangan mijozga biriktirilgan mahsulotlar,GET /v1/mobile/admin/customers/detail,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X606,Kalkulyatorda umumiy mahsulot qidirish,GET /v1/mobile/admin/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X607,Kalkulyatorda mahsulot qo‘shish,POST /v1/mobile/admin/items,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X608,Kalkulyatordan yangi mahsulot birligini olish,GET /v1/mobile/admin/items/uoms,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X609,Material guruhlarini biriktirish ro‘yxati,GET /v1/mobile/admin/item-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X610,Mavjud mahsulotni yangi guruhga o‘tkazish ro‘yxati,GET /v1/mobile/admin/item-groups,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X611,Ta’minotchi kartasida mavjud omborlarni tanlash,GET /v1/mobile/admin/warehouses,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X612,GScale omborlar ro‘yxatini yuklash,GET /v1/mobile/admin/warehouses,0,1,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X613,Xodim kartasidan biriktirilgan omborlarni olish,GET /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X614,Xodim kartasi · ombor biriktirish,POST /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X615,Material ta’minotchisi kartasi · ombor biriktirish,POST /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X616,Xodim kartasi · omborni olib tashlash,DELETE /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X617,Material ta’minotchisi kartasi · omborni olib tashlash,DELETE /v1/mobile/admin/warehouses/assignments,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.
+X618,Ombor rezervlari uchun joylashuvlar,GET /v1/mobile/admin/inventory/locations,0,0,0,1,Noma’lum,"ERP filtri ochiq, ushbu UI yo‘li yopiq. Intent yoki real obyekt ochiq qolgan."
+X619,Orderga tayyorlov sarfi · saqlanib qolgan so‘rovni takrorlash,POST /v1/mobile/preparation/consumptions,0,0,0,0,Mos,Ikki tomonda ham bu kontekst yopiq. Rad etish sababi farq qilishi mumkin.

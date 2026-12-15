@@ -1,0 +1,103 @@
+Family,Actions,ERP Positive,ERP Negative,ERP Boundary,ERP Role,ERP Custom,ERP Nearby,V2 Positive,V2 Negative,V2 Boundary,V2 Role,V2 Custom,V2 Nearby,ERP tests,Of which ignored,V2 tests,Evidence
+rolecat,X001 X002 X004 X005,+,+,+,+,+,+,+,+,-,+,+,-,3,0,3,"Admin va supplier katalog, takroriy kod va eski system ID filtri. Flutterda route hamda CRUD alohida."
+rolemap,X003 X006 X007 X008 X019 X020 X576 X597 X598 X599 X600 X603,+,+,+,+,+,+,+,-,+,+,+,-,8,0,5,"Assignment custom role, login va brigader subset. V2 rol saqlash mock. Bir xil end-to-end fixture ko‘rsatilmagan."
+worker,X009 X010 X011 X012 X013 X014 X015 X016 X017 X018 X601,+,+,+,+,-,+,+,-,+,+,-,+,11,0,4,"Ochiq ish, aloqa tasdig‘i, dublikat, eski ref va brigaderning rezerv targeti. Detail ekran testlari API huquqini isbotlamaydi."
+worker-group,X021 X022,+,+,+,+,-,+,+,-,+,-,-,-,2,0,1,"Takroriy worker va guruh nomi, id mosligi."
+team,X023 X024 X025,-,-,-,-,-,-,-,-,-,-,-,-,0,0,0,Admin team endpointining ikki tomondagi aynan bir xil huquq testi tasdiqlanmadi.
+cut-worker,X031 X032,+,+,+,+,-,+,+,+,+,+,-,+,3,0,2,"Cut scope, oldingi tanlov va bo‘sh ro‘yxat. Admin assignment bilan tenglashtirilmasin."
+native,X026 X027 X028 X029 X030,+,+,+,+,+,+,+,+,-,+,-,+,3,0,3,Shaxsiy rol va himoyalangan identity. Har bir system role uchun alohida test emas.
+mach,X033 X034 X035 X036 X037 X038 X039 X040 X041 X042 X043 X044 X045 X046 X047 X578 X579 X580 X581 X582 X583 X584 X585 X587 X588 X589 X590 X591 X592 X593 X594 X595 X596,+,+,+,+,+,+,+,-,+,-,-,+,5,0,6,"Queue reader ko‘radi, yarata olmaydi. Model ID, revision va projection testlari."
+factory,X048 X049 X050 X051,+,-,+,-,-,-,+,+,+,+,+,-,1,0,4,"Joy identifikatori saqlanishi, dublikat va route."
+cap,X054 X055 X056 X057 X058 X059,-,-,-,-,-,-,-,-,-,-,-,-,1,0,1,Yaqin canonical navbat sinovlari. Quvvat va rezervni yozish huquqi alohida tasdiqlanmagan.
+settings,X060 X061 X062 X063,+,+,+,+,-,+,+,-,+,-,-,+,2,1,2,Yorliq sozlamalari va avtomatik qolip qoidasi. Manba testi DBga ulangani yo‘q.
+qp,X052 X053,-,-,-,-,-,-,-,-,+,-,-,-,1,0,2,Sequence reorder testi navbat siyosati PUT huquqini tasdiqlamaydi.
+map,X071 X072 X073 X074 X075 X076 X110,+,+,+,+,+,+,+,+,+,+,+,+,5,0,5,"Read-only queue, manage yoki admin, sales mavjud xarita, o‘zgarmas order raqami. Bitta map.edit bo‘yicha to‘liq oqim yo‘q."
+create,X064 X077 X078 X079,+,+,+,+,-,+,+,-,-,-,-,-,7,0,2,"Creator principal, avtomatik marshrut va atomik saqlash xatosi. UI alohida hisob."
+edit,X084 X087 X088 X089,+,+,+,+,-,+,+,-,+,+,-,+,4,0,5,"Stale form va material cheklovi, sales/brigader. Widget xato dialogi 403 kontraktini to‘liq tekshirmaydi."
+doc,X090 X091,-,-,-,-,-,-,+,-,+,-,-,+,2,0,3,"Yaqin order-edit testlari alohida order-document-number yo‘lining sales holatini isbotlamaydi. Oddiy order raqami va bekor qilish sinovi bor, S va haqiqiy middleware jufti topilmadi."
+template,X065 X066 X067 X068 X069 X070,+,+,+,+,-,+,+,+,+,+,-,+,5,0,4,SQLite umumiy va begona shablon/rasm. PostgreSQLda shu holatlar bajarilmadi.
+pending,X080 X081,+,+,+,+,-,+,+,-,-,-,-,-,2,1,2,Worker deny va atomik completion. Flutter API va widget.
+page,X082 X083 X086 X099 X108 X111 X116,+,-,+,+,-,+,+,-,+,-,-,+,5,0,4,"Sahifa va detail, noaniq snapshot va qayta yuklash, scope qisman."
+participants,X085,+,+,+,+,-,-,+,-,-,-,-,-,1,0,1,"Bosqich identifikatori, noto‘g‘ri rol va UI. Brigader uchun alohida tasdiq kerak."
+rzorder,X092 X093 X094 X095,+,+,+,+,-,+,+,+,-,+,-,-,2,0,1,Uskuna va order flag. Alohida print-side kombinatsiyalariga to‘liq emas.
+seq,X096 X097 X098 X100 X101 X102 X103 X104 X105 X106 X107,+,+,+,+,+,+,+,+,+,+,-,+,8,0,3,"Read, reorder va sales chegarasi. Operator hamda maxsus paketlarning har biriga reorder widget sinovi tasdiqlanmadi."
+control,X117 X118 X119 X120 X121 X122 X123 X124 X125 X138,+,+,+,-,-,+,+,+,+,+,-,+,6,0,6,Order/stage izolyatsiyasi va chat kartasi. Read-only custom tasdig‘i yo‘q.
+confirm,X109 X112 X113 X114 X115 X134,+,+,+,-,-,+,-,-,-,-,-,-,4,0,0,"Nol chiqim, sabab va tasdiq/rad. Panelda read-only ruxsatga alohida test kerak."
+queue,X126 X127 X128 X129 X130 X131 X132 X133 X135 X136 X137,+,+,+,+,+,+,+,-,+,-,-,+,7,0,5,Policy va ID testlari izolyatsiyada. Read-only POST cheklovi uchun qo‘shni backend test. Widgetda faqat read berilgan biriktirilgan operatorning barcha tugmalari tekshirilmagan.
+alert,X139 X140,+,+,+,+,-,+,+,+,+,-,-,+,5,0,7,"Print, material va qolip. Xato, dedup, disabled hamda test mode. Maxsus qm-only juftlik topilmadi."
+cancel,X141,+,+,+,+,-,+,+,+,+,+,-,+,2,2,3,Boshlangan ishni orqaga olish va checkpoint. R va A ref bir xil bo‘ladigan holat ochiq.
+temp,X142,+,+,+,+,-,+,+,+,+,-,-,+,5,0,4,"Token, assignment, state va oldingi rollni saqlash. Boshqa real ref bilan birinchi marta to‘xtatish alohida sinov."
+rePause,X143,+,+,+,+,-,+,+,+,+,+,-,+,6,6,5,"Davom ettirgan actor, wrong owner, chiqim poygasi. A → A va A → R mavjud. R → A hamda R → R alohida tasdiqlanmagan."
+reactivate,X144 X145 X146 X147 X148,+,+,+,+,-,+,+,+,+,+,-,+,7,7,7,"Cut va print, qayta yopish, receipt va downstream. Faqat read bilan preview yoki reclose sinovi topilmadi."
+scanned,X149 X150,+,+,+,+,-,+,+,+,+,-,-,+,7,7,3,"Ishlatilgan, boshqa xodim, stale, double return. R uchun legacy claim va checkpoint alohida kerak."
+wip,X160 X161 X162 X163,+,+,+,+,-,+,+,+,+,+,-,+,7,0,3,"Assigned, boshqa smena, mapdan foydalanish, begona apparat, paged. O‘sha orderdagi boshqa producer chegarasi kerak."
+opening,X152 X153 X154 X155 X156 X157 X158 X159,+,+,+,+,-,+,+,+,+,-,-,+,10,0,9,"Waiting, locked, QR exact, idempotency. Faqat production.map.manage bilan delete to‘liq juftlik emas."
+reportQR,X167 X168 X169,+,+,+,+,-,+,+,+,+,-,-,+,7,0,9,"Order frozen, report, lineage, own va other reprint. Lookup va report turli ruxsatlar."
+reprint,X174 X175 X176 X177,+,-,+,+,-,+,+,+,+,+,-,+,3,0,3,ERP src/http/admin_route_tests/queue_progress/report.rs:508–571 boshqa xodim yorlig‘i ham OK. UI tarixida own-only. Boshqa UI kirish nuqtasi alohida.
+daily,X170 X171 X172,+,+,+,+,-,+,+,+,+,+,-,+,2,0,4,"Rezka team va shaxsiy, paginatsiya, vaqt chegaralari. Brigader to‘g‘ridan-to‘g‘ri route juftligi tasdiqlanmagan."
+correction,X173,+,+,+,-,-,+,+,-,-,+,-,-,6,0,2,"Egasi, waiting, revision, yalpi va tara. Faqat qr bilan write uchun biznes tasdig‘i kerak."
+bootstrap,X164 X165 X166,+,+,+,+,+,+,+,+,+,-,-,+,9,0,7,"Top-level scope, bo‘limlar, assignment, authorization o‘zgarishi va typed fallback."
+stats,X151,+,+,+,+,-,+,-,-,-,-,-,-,5,0,0,ERP assignment va vaqt zonasi. V2 da mos literal yo‘l chiqmadi.
+preflight,X178 X179 X180 X181 X182 X183,+,+,+,-,-,+,+,+,+,+,-,+,7,0,5,"Revision, faol ish, qo‘shni order, hold va admin reopen. Faqat pm bilan assignment masalasi ochiq."
+moldstart,X184 X185,+,+,+,+,-,+,+,+,+,-,-,+,8,0,3,"Automatic confirmation, stale, band qolip, rework va resume. Manual validate UI bo‘yicha alohida custom sinov kerak."
+astatka,X186 X187 X188 X189 X190 X191 X192,+,+,+,-,-,+,+,+,+,-,-,+,4,1,10,"Session, retry va hisob-kitoblar. Uch xil uskuna uchun bir xil rol/paket sinovi yo‘q."
+layer,X193 X194 X195,+,+,+,-,-,+,+,+,+,-,-,+,5,0,7,"Qoldiq, tarozi, kg, receipt va reprint. Alohida POST helper UI bilan bog‘lanmadi."
+journal,X196 X197 X198 X199 X200 X201,+,+,+,+,-,+,+,+,+,-,-,+,1,1,3,Owner joriy hisoblagichni o‘zgartiradi. Almashtiruvchi yakuniy qiymatni kiritishi mumkin. History readOnly.
+supply,X202 X203 X204 X205 X206,+,+,+,+,-,+,+,+,+,-,-,+,6,0,4,"Assign, deliverer va frozen. Aktiv intake va yetkazish ikkita yo‘l."
+link,X209 X210 X211 X212 X213 X214,+,+,+,+,-,+,+,+,+,+,-,+,4,0,8,"Requester, mover, admin, explicit subset, pending va stale. Custom rolda qo‘shimcha qaror kerak."
+use,X207 X208,+,+,+,-,-,+,+,+,+,-,-,+,1,0,3,"Uskuna ruxsati, placement version, scanner va boshqa akkaunt. Role va custom alohida takrorlanmagan."
+raw,X220 X221 X222 X223 X224 X225 X226 X227 X228 X229 X230 X231,+,+,+,+,-,+,+,+,+,+,-,+,11,0,8,"Active, groups, pastki scope, width, frozen, duplicate, unlink va stale. Scope bo‘yicha bir-biriga mosligi alohida sinov emas."
+stock,X232 X233 X234 X235 X236 X237,+,+,+,+,-,+,-,-,-,-,-,-,6,0,2,"M tuzatish, ruxsatli ombor va admin reprint. V2 assignment yaqin, stock write huquqini isbotlamaydi."
+materialRules,X215 X216 X217 X218 X219,+,+,+,+,-,+,+,+,+,-,-,+,2,0,4,Materiallar tartibi va raw qoida bu bir xil permission emas. Rule-only custom alohida kerak.
+paddon,X238 X239 X240 X241 X242 X243 X244 X245 X246 X258 X259 X260,+,+,+,+,-,+,+,+,+,+,-,+,8,0,13,"Actor, apparat, visibility va delete. src/http/admin_route_tests/active_paddon.rs:158 dagi create dan so‘ng har bir Cut o‘z ro‘yxatini ko‘radi. O‘chirishda tasdiq, bekor qilish va 409 alohida. UI create yoki batch uchun read-only holati alohida tasdiqlanmagan. Create FAB va muvaffaqiyatli javob sinovi mavjud. Snapshotda can_manage_items va can_unlock alohida tekshiriladi. can_unlock yo‘q holat yopiq. Yo‘q can_manage_items uchun alohida assert tasdiqlanmadi."
+paddonItems,X247 X248 X249 X250 X251 X252,+,+,+,+,-,+,+,+,+,+,-,+,3,0,8,"Free movement, assigned, boshqa apparat, seal va QR. R boshqa egadan transfer holati uchun juft sinov kerak."
+paddonPrint,X253 X254 X255 X256 X257,+,+,+,+,-,+,+,+,+,+,-,+,7,0,12,"Qayta chop etishga kirish va tasdiqlash alohida. V2 sinovi bevosita detaildan kiradi, scan report orqali kirish tasdiqlanmadi. Lock egasi, printer, retry. Unlock, permission rad etilishi, egasi almashishi va yo‘q can_unlock bo‘yicha alohida testlar bor."
+receive,X261 X262 X263 X264 X265,+,+,+,+,-,+,+,-,-,-,-,+,7,0,3,Faqat tayyor mahsulot/WIP va paddon qabuliga tutash yo‘llar. Warehouse projection tekshirilgan.
+supplyTask,X266 X267 X268 X269,+,+,+,+,-,+,+,+,+,+,-,+,3,0,8,"Kind, role, actor, missing contract va stale. Compact view grant queue write bermaydi."
+metal,X270 X271 X272,+,+,+,+,+,+,+,+,+,+,+,+,6,1,6,"Custom grant, wrong role, ombor kesimi, yuborish va idempotency."
+split,X273 X274 X275 X276 X277 X278 X279 X280 X281 X282 X283,+,+,+,+,-,+,+,+,+,+,-,+,6,0,10,"Width, guided, issue, retry va printer. Tayinlangan ishchi uchun erkin split taqiqlangan."
+rawp,X284 X285 X286 X287 X288 X289 X290 X291 X292 X293,+,+,+,+,-,+,+,-,-,+,-,+,1,1,2,"Rolga tegishli paddonlar va packing. Material read, print, inv va pack kombinatsiyasini to‘liq ajratgan widget sinovi tasdiqlanmadi."
+inv,X294 X295 X296 X297 X298 X299 X300 X301 X302 X303 X304 X305 X306 X307 X308 X309 X310 X311 X618,+,+,+,+,-,+,+,+,+,+,-,+,7,0,10,"T scope, ikki ombor, internal, stale va chat model. Chat target bilan ombor vakilini alohida taqqoslash kerak."
+ware,X312 X313 X314 X315 X316 X317 X318 X319 X320 X321 X322 X611 X612 X613 X614 X615 X616 X617,+,+,+,+,-,+,+,+,+,+,-,+,15,0,5,"M va Werka assignment, delete, chiqindi ombori va faol Q. Non-catalog custom huquqi uchun widget+server juftligi topilmadi."
+pset,X323 X324 X325 X326 X327 X328 X329 X330 X331 X332 X345 X346,+,+,-,+,-,+,+,-,+,+,-,+,3,1,3,"Master sozlamasi, ombor va navigatsiya. Eski layout uchun yangi chaqiruv topilmadi."
+pteam,X333 X334 X335 X336 X337 X338 X339 X340 X341 X342 X343 X344,+,+,-,+,-,+,+,-,+,+,-,+,3,1,2,"Ishchi uchun scope va apparat, master onboarding. Boshqa masterga tegishli login hamda credential almashtirishning to‘liq juftligi noma’lum."
+presp,X347 X348 X349,-,-,+,-,-,+,-,-,-,-,-,+,2,0,1,Responsibility key normallashuvi va yaqin ombor tahriri. Brigader → master detali uchun to‘liq test aniqlanmadi.
+pj,X350 X351 X352 X353 X354 X355 X356 X357 X358 X359 X360 X361 X362,+,+,+,+,-,+,+,-,+,+,-,+,6,1,4,"Owner ajratish, output note va sync delta. Eslatma auditoriyasining barcha custom kesishmalari qoplanmagan."
+pscan,X363,+,+,+,+,-,+,+,-,-,+,-,+,5,1,3,"Scan viewer/assignment va rol bo‘yicha null natija alohida. Journal testlari yaqin nazorat. 401, Customer uchun 403 va A/R/H o‘qiganidan so‘ng PATCH bloklanadi. src/http/admin_route_tests/preparation.rs:197–221 da turli viewerlar uchun matn va null ajratiladi. A/R skanida GET va dialog, mutation bo‘lmasligi tasdiqlanadi."
+pord,X364 X365 X366,+,+,+,+,-,+,+,-,-,-,-,+,8,0,2,"Sahifa, scope almashishi, faol rol va apparat. Kirish va custom grantli ikkala tomon birga ishlatilmagan."
+pcut,X367 X368 X369 X370 X371 X372 X373 X374 X375 X376 X377 X380 X381 X382 X383 X384 X385 X386 X387 X388 X389 X390 X391,+,+,+,+,-,+,+,-,+,+,-,+,2,0,5,"Master reja, ishchi va navbat. Har command uchun boshqa owner, stale, head va releaseRequested juft tekshiruvi zarur."
+plive,X378 X379,+,+,-,+,-,+,+,+,+,+,-,+,5,0,6,"Mavjud scope, mock socket va umumiy ticket testlari bor. I + cutting/live ticket 200 ni tasdiqlovchi juft test ko‘rilmadi. Private live ticket boshqa roldagi scope testi, tayyorlov ishchisida aynan shu POST emas."
+formula,X392 X393 X394 X395 X396 X404 X405 X406 X409 X410 X411 X412 X413 X414,+,+,+,-,-,+,+,-,+,-,-,+,5,3,8,"Owner, alohida material scopes, saqlangan retsept va bir xil snapshot. Custom role bo‘yicha UI + HTTP isboti yo‘q."
+variant,X397 X398 X399 X400 X401 X402 X403 X407 X408,+,+,+,-,-,+,+,+,+,-,-,+,5,2,6,"Nom, reuse, order va share uchun variant ID. Role gate uchun maxsus test deb sanalmadi."
+pmat,X415 X416 X417 X418 X419 X420 X421 X422 X423,+,+,+,+,-,+,+,+,+,+,-,+,3,1,9,"Owned material, root/shared warehouse va o‘z bolasi. Custom T foydalanuvchi + noto‘g‘ri grant holati alohida."
+prec,X424 X425 X426,+,+,+,+,-,+,+,-,+,+,-,+,5,0,8,"Receipt replay, reversal, material contract va qabul qilingan transfer. O‘zganing stocki hamda eskirgan KG juftligini tekshirish kerak."
+ink,X428 X429 X430 X431 X432 X433 X434,+,+,+,+,-,+,+,-,+,-,-,+,7,0,6,"A va Y standart, boshqa reader, image-only va Bosma. Model/draft testlari Y custom read yo‘qligini isbotlamaydi."
+gc,X435 X436 X437 X438 X439,+,+,+,+,-,+,+,-,+,+,-,+,8,0,11,"Order material, micron, T manzil hamda katalog. Bitta katalog granti va RPS start birga tekshirilmagan."
+rp,X440 X441 X442 X443 X444 X445 X446 X447,+,+,+,+,-,+,+,-,+,-,-,+,13,0,6,"Active batch, owner, stale, duplicate, confirm va payload. RPS-only, scale-only va print-only ajratilgan juftlik kerak."
+rep,X448 X449 X450 X451,+,-,+,-,-,+,+,+,-,+,+,+,6,0,3,"Repack, scrap, kg balansi, route custom va Brigader yopilishi. Rezka master nomi split capability o‘rnini bosmaydi."
+stk,X452,+,-,+,-,-,+,+,-,+,-,-,+,4,0,3,"Invalid barcode, mavjud/not found, source tanlovi. Ishlab chiqarish actorida werka.access yo‘q holatga maxsus test kerak."
+wdaily,X453,-,+,-,+,-,+,+,-,-,+,-,+,2,0,1,ERP src/http/admin_route_tests/preparation_orders.rs:701–703 I va T uchun 403 kutadi. V2 A kg va I metrni mock 200 bilan kutadi. Qaysi qaror biznes talabi ekanligi noma’lum.
+wop,X455 X456 X462 X463 X464 X465,+,+,+,+,-,+,+,+,-,+,-,+,3,0,4,"T, H, operatorning biriktirilmagan apparati, qabulchi flagi. R yopiq middleware va A faqat qr bo‘yicha maxsus juftlik topilmadi."
+wrecv,X454 X457 X458 X459 X460 X461 X466 X467 X468 X469 X470,+,+,+,+,-,+,+,+,+,+,-,+,5,1,7,"Native qabulchi, quti, bo‘shatish, assigned warehouse va expected KG. Custom paketdagi har bir kombinatsiya sinov bilan isbotlanmagan."
+qcat,X471 X472 X473 X474 X475 X479,+,+,+,+,-,+,+,-,+,-,-,+,7,2,8,"Catalog scope, native Q, exact va revalidation. Admin workspace bilan V2 direct route farqi uchun juft test kerak."
+qinfo,X476 X477 X478 X499 X500 X501 X502 X503 X504,+,+,-,+,-,+,+,-,+,-,-,+,4,1,3,Paddon va product visibility qo‘shni guardlar. Axborot va attachmentga boshqa owner bilan alohida test kerak.
+qspec,X480 X481 X482 X483 X484 X485,+,+,+,-,-,+,+,+,+,-,-,+,5,0,7,"Bir nechta mahsulot, kod, takroriy tanlov va UI. Admin hamda material fallback coverage cheklangan."
+qedit,X486 X487 X488 X489 X490 X491 X492,+,+,+,-,-,+,+,+,+,-,-,+,4,0,6,"To‘plamni nomlash, bir nechta stock va variant. Boshqa ombordan setni o‘zgartirish uchun role-custom fixture aniqlanmadi."
+qtransfer,X493,+,+,+,+,-,+,+,+,+,+,-,+,4,3,3,"Qolipchi va admin ajratiladi, EPC va bandlik nazorati bor."
+qrepair,X494 X495 X496 X497,+,+,+,+,-,+,+,-,+,-,-,+,7,0,7,"Rework, partial return, shared mold va qaytarishda metraj. Har bir kodning assigned scope juftligi qoladi."
+qps,X498 X505 X506 X507 X508 X509 X510 X511 X512 X513 X514 X515 X516 X518,+,+,+,+,-,+,+,+,+,-,-,+,11,3,9,"Unrelated role, warehouse, locked, expected_revision, selection va duplicate request. Empty lock/archive uchun UI testi kerak."
+qar,X517 X519 X520,+,+,+,+,-,+,+,+,+,-,-,+,7,2,7,"Archive restore ID, eski server fallback, versiya va tashriflar. Yangi grantga alohida juft test yo‘q."
+qblock,X521 X522 X523 X524 X525 X526 X527 X528,+,+,+,-,-,+,+,+,+,-,-,+,6,0,6,"Rename, stock joylari, eski server cross block va batch. Alohida non-owner assignment bilan qo‘shimcha test kerak."
+qqr,X529 X530 X531 X532 X533 X534,+,+,+,+,-,+,+,-,+,-,-,+,8,0,4,"Forbidden block, legacy code, offline tayyorlash va uyani ajratish. M istisnosi hamda custom direct print holati alohida."
+qchk,X535 X536 X537 X538 X539 X540,+,+,+,+,-,+,+,-,+,-,-,+,8,0,4,"Physical issue/return, print activity, rollback va daftar. Har bir block va code kesishmasi uchun mobil test aniqlanmadi."
+people,X545 X546 X547 X548 X549 X550 X551 X552,+,+,+,+,+,+,+,-,+,+,-,+,9,0,5,"Standart M, assignment custom va guruh tahriri alohida. Guruhni tahrirlash custom paketni saqlaydimi degan integratsiya aniqlanmadi. 404 bo‘lganda material guruhi assignment orqali saqlanadi, custom rolning oldingi va keyingi holati tasdiqlanmagan. Material guruhlari, ombor va apparat saqlanishi tekshiriladi."
+lookups,X541 X542 X543 X544 X602 X604,+,+,-,+,-,+,+,-,-,+,-,+,6,0,4,Katalog sahifalari va rolling mock. Bir grant yetishmasa Future.wait rad etilishini ko‘rsatadigan yagona fixture kerak.
+combo,X553 X554,+,+,+,+,-,+,+,+,+,+,-,+,6,1,5,"Order va katalog identity, unauthorized va unassigned tooling, workerga yopiq. O‘zi create huquqisiz combo saqlashni solishtirish kerak."
+icat,X555 X556 X557 X558 X559 X560 X561 X562 X563 X564 X565 X566 X567 X568 X586 X607 X608 X609 X610,+,+,+,+,-,+,+,+,+,-,-,+,7,0,9,"Cover, finished goods, group parent, selection, bulk. M va faqat catalog.item.read uchun dialog va endpoint parity to‘liq emas. Cover upload permission va payload testi mavjud."
+cfg,X569 X570 X571,-,-,-,+,-,+,+,-,-,-,-,+,2,0,3,Yaqin rol va route testlari. Faqat settings.read bo‘lganda Save ni turli tomonda tekshiruvchi test topilmadi. Settings read va write JSON testi ham bor.
+reset,X572,+,-,-,+,-,+,+,+,-,+,-,+,2,0,2,"Faqat test kodi o‘qildi. Haqiqiy backup, reset, restore yoki DB operatsiyasi bajarilmadi."
+sign,X573 X574,+,+,+,+,+,+,+,+,+,+,+,+,8,0,11,"Principal, login, custom grants, session parse va route tekshiruvlari alohida. Real hisob va token ishlatilmadi."
+instr,X575,+,-,-,+,-,-,+,-,+,+,-,-,2,0,1,Katalog uchun endpoint sinovlari va biriktirilgan apparat bo‘yicha yo‘riqnoma. Worker manage-only va katalogning rad qilinishi bilan birgalikda tekshirilmagan.
+picker,X605 X606,+,-,-,+,-,+,+,-,+,-,-,-,2,0,1,Sales mijoz va tayyor mahsulotlari hamda combo picker. Bitta create kodi bilan CustomerDirectoryRead yo‘qligi qamralmagan.
+paintlabels,X577,-,-,-,+,-,+,+,+,-,+,-,+,2,0,2,"Login, returned-paint va route nazorati. Boyoqchi + admin/apparatus javobiga bevosita test aniqlanmadi."
+consume,X427 X619,+,+,+,+,-,+,+,-,+,-,-,+,2,0,2,"FIFO, takroran yozish va eskirgan expected_order_kg Rust fixtureda. V2 testi ekranni bevosita quradi. Faol menyudan birinchi kirish ochiq masala."
