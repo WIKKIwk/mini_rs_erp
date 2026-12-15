@@ -71,7 +71,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let pool = pool().await;
+        Self::with_pool(pool().await).await
+    }
+
+    async fn with_pool(pool: sqlx::PgPool) -> Self {
         let store = Arc::new(PostgresProductionMapStore::new(pool.clone()));
         let service = ProductionMapService::new(
             store.clone(),
@@ -803,3 +806,8 @@ async fn re_pause_http_authorizes_worker_and_rejects_client_metrics() {
     let _ = task.await;
     f.release().await;
 }
+
+#[path = "support/cross_role_db.rs"]
+mod cross_role_db;
+#[path = "resume_re_pause/cross_role.rs"]
+mod cross_role;

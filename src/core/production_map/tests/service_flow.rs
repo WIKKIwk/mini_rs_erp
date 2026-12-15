@@ -34,6 +34,8 @@ mod material_assignment_alternatives;
 mod queue_display_recency;
 #[path = "resume_work_session.rs"]
 mod resume_work_session;
+#[path = "cross_role/mod.rs"]
+mod cross_role;
 #[path = "qr_usage_errors.rs"]
 mod qr_usage_errors;
 #[path = "cold_glue_workflow.rs"]
