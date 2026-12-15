@@ -5,6 +5,7 @@ use crate::core::production_map::{re_pause, store_port::StoreResult};
 use queue_state::{ApparatusQueueAction as Action, ApparatusQueueOrderState as State};
 use serde_json::{Value, json};
 
+mod cancel;
 mod resume;
 
 const ORDER: &str = "zakaz-cross-cut";

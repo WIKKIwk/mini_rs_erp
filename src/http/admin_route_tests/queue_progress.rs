@@ -4,6 +4,7 @@ mod basic;
 mod bosma;
 mod bosma_astatka;
 mod correction_integrity;
+mod cross_role;
 mod laminatsiya;
 mod laminatsiya_notices;
 mod qolip_chain;
