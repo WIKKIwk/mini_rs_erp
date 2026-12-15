@@ -1,0 +1,18 @@
+# 8. Javob yo‘qligida uch xil haqiqat
+
+Server bajargan effekt, telefon olgan tasdiq va operator ko‘rgan holat alohida. [73 amal × 9 vaqt nuqtasi](scenarios.csv) bo‘yicha **657 shartli variant**, 9 mustaqil tarmoq hodisasi turi. Birinchi tur 73 ta takroriy bosish yo‘li. Qo‘shimcha shartlar — jo‘natishdan oldin, server qabul qilgach, commitdan oldingi timeout, commitdan keyingi timeout, ilova yopilishi, qayta ochish, boshqa telefon va teskari kelgan javoblar. Takroriy bosish va commitdan keyingi timeout bir hodisadan boshlanishi mumkin. Bular 657 real uzilish yoki 657 xil nuqson emas. [Har bir amalning server tomoni](../idempotency-matrix.csv) alohida 232 ta. [Mijoz bo‘yicha qisqa yo‘llar](../recovery/paths.md).
+
+## Finish tugmasi yana bosilsa
+
+1. Operator `complete` ni tanlaydi. `V:lib/src/features/production/presentation/orders/detail/read_only_sheet.dart:3151-3238` joriy control, Reclose va laminatsiya tarmoqlarini ajratadi. Oddiy Finish deb faraz qilamiz.
+2. `production_orders_state.dart:1092-1145` bitta apparat va orderga shu State ichida ikkinchi amalni to‘sadi. `V:lib/src/core/api/admin/mobile_api_admin_queue_action_result_backend.dart:74-157` tanada WIP yoki kadr guvohlari bo‘lishi mumkin. Hammasiga birdek saqlanadigan Finish niyat IDsi topilmadi.
+3. `OP-FINISH-001` yo‘lida status, sessiya va tanlangan progress tarmog‘i saqlanadi. [Chegara](../transactions/critical.md), [ikki Finish va Reopen](../timelines/session.md). Faqat shu tarmoqqa tegishli chiqim va tarix yozuvlarini tekshirish kerak. Har bir Finishda barcha stock va jurnal qatorlari majburan yoziladi degan qoida yo‘q.
+4. Commitdan keyin aloqa uzildi. Hatto statusni qayta o‘qishning o‘zi ham ERPda xato berishi mumkin. Telefon kutishi tugaydi. [Dart Future.timeout](https://api.dart.dev/dart-async/Future/timeout.html) manba future keyin tugashiga yo‘l qo‘yadi. Bu ma’lumotlar omborining rollback signali emas.
+5. `read_only_sheet.dart:1976-2067` eski controlni olib tashlaydi. `app_localizations__productionTranslations_resplit_collection_07.dart:108-114` matni server tasdig‘i kelmaganini aytadi, lekin notice rangi success. Ro‘yxat worker rejimida noaniq xatoda reconcile belgilaydi, foregroundda GETni so‘raydi. Bu avtomatik ikkinchi Complete emas.
+6. Yangi snapshot joriy yakunni ko‘rsatsa ikkinchi tugma ochilmasligi kerak. Ikkinchi HTTP baribir kelsa, aynan o‘sha yopilgan sessiyaning oddiy o‘tishi current state sababli rad etiladi. B bu radni olib A ham bajarilmagan deb xulosa qila olmaydi. Birinchi javobni qaytarib berish kafolati yo‘q.
+7. Orada Reopen, boshqa bosqich, approval yoki yangi ijro boshlangan bo‘lsa precondition qayta tekshiriladi. Eski formani yangi davrga bog‘lash mumkin degan xulosa ham, har doim rad etiladi degan xulosa ham chiqarilmaydi. Reclose tanlansa receipt va no-work holati, laminatsiyada `request_result` alohida.
+8. Asl sessiya, queue event, progress, QR, waste, material, jurnal, order va keyingi claimni solishtiring. Saqlangan QR va yo‘q yorliq bo‘lsa faqat mavjud natija uchun ruxsatli reprint ko‘rib chiqiladi. [Tiklash tartibi](../recovery/README.md).
+
+## Shartlarni sinovga aylantirish
+
+`NET-…-REPEAT-001` da A yozuvi saqlangandan keyin adapter javobni ushlab qoladi. Bga avval aynan bir xil kalit, keyin alohida fixtureda tugma yasagan yangi kalit bering. `INFLIGHT` uchun A birinchi tegishli DMLdan so‘ng to‘xtaydi. B GETni bir marta A commitdan oldin, bir marta keyin tugating. Hali commit qilmagan A yo‘qligini oldingi GET bilan isbotlab bo‘lmaydi. `ORDERING` da R1 va R2ga alohida completer ishlating. `CLOSE`, `RESTART` va `PHONE` saqlash kontekstini navbati bilan dispose, qayta yuklangan prefs va bo‘sh prefs bilan sinaydi. Har birida DB, UI va fizik yorliq sonini alohida qayd eting. Real trafik yuborilmadi.

@@ -1,0 +1,353 @@
+refs|engine|order|cats|ops|invariants|pairs|extra|checks
+E42|FAKE|GATE|C|SCALE-PRINT|EPC|||Driver sekin bo‘lganda draft boshlanganini, submit printdan so‘ngligini Notify bilan tekshiradi
+E488|UNIT|LOCK_TIME|CL|START|WIP QUEUE|||Teskari resurs tartibi va cancel bo‘lgan waiter, lokal lock bo‘shashi
+E656|MEM|JOIN|C|SEQ-MOVE|SEQUENCE|SEQ-MOVE:SEQ-MOVE:SEQUENCE||Bir xil oldingi versiyada faqat bitta ko‘chirish
+E739 E751|MEM|JOIN|CM|START|WIP|START:START:WIP||Alternative yo‘ldagi bir rulonga ikki da’vo, bitta egasi
+E744|MEM|JOIN|CDIY|REZKA|REPORT|REZKA:REZKA:REPORT||Ayni request bir hisobot, boshqa request alohida
+E831|MEM|JOIN|C|MOLD-REWORK|MOLD-REWORK|MOLD-REWORK:MOLD-REWORK:MOLD-REWORK||Bitta ochiq rework
+E881|FAKE|GATE|CO|PREP-LOGIN WORKER-OFF|CREDENTIAL|||Session managerda revoke vaqtida eski cache qaytmasligi. Credential handleri to‘liq ishlatilmaydi
+E1017|MEM|JOIN|C|GROUP|GROUP|GROUP:GROUP:GROUP||Ikki guruh tahriri saqlanadi, bitta worker scope PUT emas
+E1032|PG|JOIN|CQ|MACHINE-PATCH|APP HEAD|MACHINE-PATCH:MACHINE-PATCH:APP||Bir xil placementga ikki apparat, bitta g‘olib va ikkinchisining rollbacki
+E1036 E1335|PG|JOIN|C|MACHINE-PATCH|HEAD|MACHINE-PATCH:MACHINE-PATCH:HEAD||Bir revisionda ikkita patchdan bitta muvaffaqiyat
+E1044|PG|JOIN|CDI|COMBO|COMBO|COMBO:COMBO:COMBO||Bir xil quantity save qaytgan revisionlar teng
+E1159|PG|JOIN|CDI|SWITCH|QUEUE WIP|SWITCH:SWITCH:QUEUE||Mustaqil servicelar, bir xil printing transfer va WIP replay
+E1165|PG|LOCK_TIME|C|START|MOLD-SPEC MOLD-OUT|||Qolip seti uchun raqib sessiya reject_qolip_in_use_tx ichida kutadi
+E1168|PG|LOCK_TIME|C|MOLD-SPEC|MOLD-SPEC|MOLD-SPEC:MOLD-SPEC:MOLD-SPEC||Birinchi qabulda set egaligi ajralib ketmasligi
+E1175|PG|LOCK_TIME|C|MOLD-SETTING START|MOLD-AUTO|MOLD-SETTING:START:MOLD-AUTO||Qabul qilingan Start fonida avtomatik policy kutishi
+E1186|PG|JOIN|CQDIKF|SEQ-MOVE|SEQUENCE|SEQ-MOVE:SEQ-MOVE:SEQUENCE||Teng replay va yakuniy receipt CHECK xatosida queue qaytishi
+E1187|PG|JOIN|C|SEQ-MOVE|SEQUENCE|SEQ-MOVE:SEQ-MOVE:SEQUENCE||Distinct client bir oldingi versiondan conflict
+E1188|PG|LOCK_OBS|C|SEQ-MOVE|SEQUENCE QUEUE|||Qulf kutayotgani tekshiriladi, keyin saqlangan o‘zgarish qayta validatsiya qilinadi
+E1195|PG|JOIN|CDIM|START|WIP QUEUE|START:START:WIP||Bir WIP, ikki alternativ apparat, yutqazganini va replayni qayta tekshirish
+E1196|PG|LOCK_TIME|C|START|QUEUE|||Peer lock turibdi, boshqa apparatning mustaqil commiti
+E1200|PG|LOCK_TIME|C|MAP START|MAP WIP|MAP:START:MAP||Route qulfida eski preview bilan kutgan Start rad
+E1206|PG|JOIN|CDI|MOLD-PALLET|MOLD-STORE|MOLD-PALLET:MOLD-PALLET:MOLD-STORE||Bir xil create replay, raqib add uchun bitta muvaffaqiyat
+E1207|PG|JOIN|C|MOLD-PALLET|MOLD-STORE|MOLD-PALLET:MOLD-PALLET:MOLD-STORE||Qolip paddoni add va delete terminal natijasi
+E1211|PG|JOIN|CK|MOLD-SET-NAME|MOLD-NAME|MOLD-SET-NAME:MOLD-SET-NAME:MOLD-NAME||Case-insensitive nomlar to‘qnashuvi
+E1225|PG|JOIN|CMY|START FINISH|QUEUE WIP SESSION|START:START:SESSION||Tayyorlangan ikki claim, keyingi alohida hisobotlar va restart
+E1233|PG|JOIN|CQDIFY|LINK-ASK LINK-APPROVE LINK-REJECT LINK-CHECK|LINK BARCODE|LINK-APPROVE:LINK-REJECT:LINK||Card insert xatosi, request replay, stale reconcile va parallel qaror
+E1243 E1249|PG|JOIN|CL|PALLET-MOVE|PALLET-ITEM PALLET|PALLET-MOVE:PALLET-MOVE:PALLET-ITEM||Bitta batchni turli paddonga ko‘chirish, timeout bilan lock tartibi va yakuniy a’zolik
+E1245|PG|LOCK_TIME|C|PALLET-DELETE PALLET-ADD|PALLET PALLET-ITEM|PALLET-ADD:PALLET-DELETE:PALLET||Bo‘shlik tekshiruvi va parallel membership
+E1246|PG|JOIN|CQ|PALLET-ADD PALLET-MOVE|PALLET-ITEM|PALLET-ADD:PALLET-ADD:PALLET-ITEM||Bulk failure barcha movega, parallel add faqat bitta a’zolikka olib borishi
+E1247|PG|JOIN|CDI|PALLET-PRINT PALLET-NEXT|PALLET ACTIVE-PALLET|PALLET-NEXT:PALLET-NEXT:ACTIVE-PALLET||Bir xil successor creation va yangi output uchun tanlov
+E1248|PG|JOIN|CDI|PALLET-RECEIVE|PALLET GOODS|PALLET-RECEIVE:PALLET-RECEIVE:PALLET||Parallel mos receipt, ikki storeda bir martalik qabul
+E1250|PG|JOIN|CD|PALLET-UNLOCK|PALLET|PALLET-UNLOCK:PALLET-UNLOCK:PALLET||Double unlock, receipt va ega guardi
+E1256|PG|JOIN|CQDI|RECEIPT CONSUME|PREP-REQUEST AVAILABLE LOT ALLOCATION|RECEIPT:RECEIPT:PREP-REQUEST CONSUME:CONSUME:AVAILABLE||Parallel receipt replay, rollback lot, bir qoldiqqa ikki order
+E1261|PG|LOCK_TIME|C|RECEIPT WAREHOUSE-REVOKE|WAREHOUSE-ROLE|RECEIPT:WAREHOUSE-REVOKE:WAREHOUSE-ROLE||Qabul assignment qatorini kutganda revoke g‘olib keladi
+E1278|PG|LOCK_TIME|C|MOLD-IN RESUME SEQ-MOVE|MOLD-OUT|||Fizik qaytarish qulf kutgach Resume va navbatni yangidan ko‘radi
+E1282|PG|JOIN|CQDIKF|SPLIT SPLIT-ISSUE RAW-ISSUE|SPLIT SPLIT-ISSUE PALLET-RAW AVAILABLE|SPLIT:SPLIT:SPLIT SPLIT-ISSUE:SPLIT-ISSUE:SPLIT-ISSUE SPLIT:RAW-ISSUE:PALLET-RAW|850-913|Issue va split request replay, DB radlari, packed-cut va issue birga
+E1288|PG|BARRIER|C|WAREHOUSE-DROP TRANSFER|WAREHOUSE|WAREHOUSE-DROP:TRANSFER:WAREHOUSE||Warehouse delete va transfer create uchun barrier, ikkala natija tekshiriladi
+E1291|PG|BARRIER|C|GROUP WORKER-OFF|GROUP WORKER|GROUP:GROUP:GROUP GROUP:WORKER-OFF:GROUP||Mustaqil group edit, keyin deactivate bilan roster edit
+E1292|PG|JOIN|C|START FINISH|QUEUE SESSION HISTORY|START:START:QUEUE START:START:SESSION FINISH:FINISH:QUEUE|260-304,344-380|AppState guarddan tashqarida tayyorlangan ikkita Start va ikkita Complete, bir g‘olib
+E1383|PG|JOIN|CD|LAYER-JOURNAL|LAYER|LAYER-JOURNAL:LAYER-JOURNAL:LAYER|115-160|Ikki bir xil layer switch, qaytgan holatlarni tekshiradi
+E1446|PG|JOIN|CQDI|PENDING|ORDER MAP|PENDING:PENDING:ORDER||Oldingi qisman yozuv yo‘q, ikkita teng with-order chaqiruvi
+E1457|PG|JOIN|CM|CUT CUT-START CUT-FINISH|CUT CUT-EVENT|CUT-START:CUT-START:CUT||Ikki worker bir jobni boshlaydi, OK va Forbidden, haqiqiy roll va worker izi
+E1559|ROUTE|JOIN|C|MOLD-SET-NAME|MOLD-NAME|MOLD-SET-NAME:MOLD-SET-NAME:MOLD-NAME||HTTP statuslar orqali nom to‘qnashuvi
+E1586|HYBRID|JOIN|C|CORRECT|OUTPUT CORRECTION|CORRECT:CORRECT:CORRECTION||Ikki description replace, bitta audit. Default xotira, ixtiyoriy PG
+E1616|ROUTE|JOIN|CD|OUTPUT|SESSION OUTPUT|OUTPUT:OUTPUT:OUTPUT||Ikki Rezka card request, mode guard va bir xil slotni qayta olish
+E1810|FAKE|TIME_WINDOW|C|BATCH-STOP BATCH-PRINT|BATCH|BATCH-STOP:BATCH-PRINT:BATCH||Sekin driver va in-flight printdan so‘ng bitta partiya to‘xtashi
+E2108|PG|JOIN|CQDIF|PENDING|ORDER|PENDING:PENDING:ORDER|103-170|Telegramdan kelgan xuddi shu draftni ikki marta saqlash, mahsulot yozuvida CHECK xatosi. Ichki yo‘l
+E2164|PG|JOIN|CDI|START CANCEL|SESSION WIP|CANCEL:CANCEL:SESSION||Ayni checkpoint bilan parallel cancel ikkala javobi va tiklangan WIP
+E2172|PG|JOIN|CDI|MERGE SCAN-RETURN|CLAIM WIP|SCAN-RETURN:SCAN-RETURN:CLAIM||Birinchi noto‘g‘ri inputni ikkita qaytarish va oxirgi ownerni bo‘shatish
+E2178|PG|LOCK_TIME|CDIY|ALERT|ALERT|ALERT:ALERT:ALERT||DM send_message darajasi, bir xil client message va ikkita store. To‘liq recipient fanout emas
+E2208|PG|JOIN|CDI|METAL|AVAILABLE|METAL:METAL:AVAILABLE||Mark uchun bir barcode ikki registrda, oldingi maydonlar saqlanadi
+E2220 E2245|MEM|GATE|C|START|WIP MOLD-SPEC|||Parallel yordamchi o‘qishlar va tayyorgarlik, write commitgacha bormaydi
+E2221 E2239|MEM|GATE|C|ASSIGN START|ASSIGN|ASSIGN:START:ASSIGN||Tayyorgarlikdan qaytganda worker assignmentni yangidan tekshiradi
+E2222 E2223 E2226 E2241 E2246|MEM|GATE|CY|START|QUEUE WIP|||O‘qish o‘rtasida revision yoki kontekst o‘zgarishi, qayta urinish va cheklov
+E2224|MEM|GATE|CF|START|QUEUE|||Bloklangan yordamchi qism qolgan bundle bilan qisman muvaffaqiyat bermaydi
+E2233|MEM|GATE|CFY|START|QUEUE HISTORY|||Saqlangach qo‘shimcha control timeoutda ACK saqlanadi. Mobil tarmoq uzilmagan
+E2235|MEM|GATE|C|ASSIGN START|ASSIGN QUEUE|ASSIGN:START:ASSIGN||Reauthdan keyin control ko‘rsatilmaydi, durable ACK o‘zgarmaydi
+E2240|MEM|GATE|C|START ORDER-FREEZE|GLOBAL|START:ORDER-FREEZE:GLOBAL||QR tayyorlash o‘rtasida freeze, avvalgi validatsiya tashlanadi
+E2253|PG|JOIN|C|FORMULA-SET|FORMULA-SET||297-311|Ikki formula uchun bir vaqtda SQL INSERT, umumiy set identity
+E2254|PG|JOIN|CDI|VARIANT-REUSE|RECIPE SELECTION||371-398|Bitta reuse requesti parallel yuboriladi, traceability sinovi
+E2257|PG|JOIN|CQDI|VARIANT VARIANT-REUSE|VARIANT RECIPE|VARIANT:VARIANT:VARIANT VARIANT-REUSE:VARIANT-REUSE:VARIANT|388-410,469-495|Bir xil variant va reuse retry, muvaffaqiyatsiz reuse izini tekshiradi
+E2262|PG|JOIN|C|PREP-RENAME PREP-DELETE PREP-LINK RECEIPT|MATERIAL-CATALOG WAREHOUSE|PREP-RENAME:PREP-RENAME:MATERIAL-CATALOG PREP-DELETE:RECEIPT:MATERIAL-CATALOG|362-413,520-581|Rename va deletega parallel kirim, scope yangilanishi
+E2263|PG|JOIN|C|ORDER-NOTE|NOTE|ORDER-NOTE:ORDER-NOTE:NOTE|350-392|Production journal note uchun ikki service eski revision bilan
+E2265|PG|JOIN|C|FORMULA-SHARE|RECIPE|FORMULA-SHARE:FORMULA-SHARE:RECIPE|290-317|Ikki ulushlar jamlanmasi parallel saqlanadi
+E2266|PG|JOIN|CQF|PREP-WH|WAREHOUSE WAREHOUSE-ROLE|PREP-WH:PREP-WH:WAREHOUSE|136-178|Assignment trigger Err butun child warehouse yaratishni bekor qiladi, keyin bir nomga ikki da’vo
+E2277|PG|LOCK_OBS|C|MOLD-OUT MOLD-IN|MOLD-LOCATION MOLD-OUT|MOLD-OUT:MOLD-OUT:MOLD-LOCATION MOLD-IN:MOLD-IN:MOLD-OUT|293-318|Advisory lock kutayotgan ikkita caller, bitta fizik checkout va bitta qaytish
+E2283|MEM|GATE|CAF|START|QUEUE SESSION|||Saqlagach status o‘qilishini semaphoreda ushlab task abort, snapshot invalidation qoladi. TCP qatnashmaydi
+E2287|PG|JOIN|CDIM|RAW-PALLET RAW-ATTACH RAW-ISSUE PREP-ATTACH RECEIPT ACCEPT|PALLET-RAW AVAILABLE PREP-REQUEST|RAW-ISSUE:RAW-ISSUE:PALLET-RAW RAW-ATTACH:RAW-ATTACH:PALLET-RAW RECEIPT:RECEIPT:PREP-REQUEST|149-177,260-285,598-616,696-720,810-833,1155-1183,1264-1295,1580-1609,1660-1680|Receipt, transfer accept va prepared roll attach retry, qisman issue, ikki rol doirasi
+E2290|PG|JOIN|CDI|REPAUSE RESUME|SESSION REPORT|REPAUSE:REPAUSE:SESSION||Bir resume tokenini ikki marta bekor qilish, keyingi resume sikli
+E2294|PG|JOIN|C|REPAUSE DETACH|SESSION|REPAUSE:DETACH:SESSION||Re-pause va RollDetachdan faqat bittasi, batch soni tekshiriladi
+E2296|PG|JOIN|CQDIKFY|REZKA|REPORT|REZKA:REZKA:REPORT||Restart va replay, operation yozuvida majburiy CHECK xatosi
+E2324 E2325|MEM|GATE|CY|HOLD|PREFLIGHT|||Hold snapshot yoki keshni qayta qurish paytida parallel readerlar
+E2336|SQLITE|BARRIER|C|TEMPLATE|TEMPLATE|TEMPLATE:TEMPLATE:TEMPLATE||SQLite alohida servicelarda turli owner, PostgreSQL semantikasiga dalil emas
+E2339|PG|JOIN|CDIF|TEMPLATE|TEMPLATE|TEMPLATE:TEMPLATE:TEMPLATE||HTTP template fork oldin rad, keyin parallel retry
+E2360|PG|JOIN|CDI|TEMP-PAUSE RESUME|SESSION HISTORY|TEMP-PAUSE:TEMP-PAUSE:SESSION||Bitta receipt, o‘sha boshlangan ishga keyingi Resume
+E2365|PG|LOCK_OBS|C|START RESUME|QUEUE OCCUPANCY SESSION|RESUME:START:OCCUPANCY RESUME:RESUME:QUEUE|22-62|pg_locksda ikki da’voni kutadi, qarama-qarshi ishga bitta o‘tish
+E2366|PG|LOCK_OBS|C|START RESUME RESERVE|RESERVE OCCUPANCY|START:RESERVE:RESERVE RESUME:RESERVE:RESERVE|22-62|Tayyorlash vaqtida keyingi reservation egallanganini qayta tekshiradi
+E2368|PG|LOCK_OBS|C|RESUME RESERVE|RESERVE OCCUPANCY|RESUME:RESERVE:RESERVE|22-62|Schedule oldini olish yoki yangilashda lock kutayotgan Resume
+E2369|PG|LOCK_OBS|C|DOWNTIME RESUME|DOWNTIME|DOWNTIME:RESUME:DOWNTIME|22-62|Resume orderni kutganda qo‘shilgan maintenance
+E2371|PG|LOCK_OBS|CY|MAP RESUME|MAP|MAP:RESUME:MAP|22-62|Eski map bilan Resume rad, yangi client bilan o‘tadi
+E2372|PG|LOCK_OBS|CI|DOWNTIME RESERVE|DOWNTIME|DOWNTIME:RESERVE:DOWNTIME|22-62|Maintenance avval commit, stale slot rad, keyingi retry vaqtini tekshiradi
+E2377|MEM|JOIN|CDIY|WIP-RECEIVE|GOODS|WIP-RECEIVE:WIP-RECEIVE:GOODS||Mustaqil servicelar ayni saqlangan WIP receiptini olishi
+E2380|PG|JOIN|CDI|BIN-REGISTER BIN-ASSIGN BIN-RECEIVE|BIN CYCLE CREDIT|BIN-REGISTER:BIN-REGISTER:BIN BIN-ASSIGN:BIN-ASSIGN:CYCLE|424-453,511-541|Registration retry, ikki apparat uchun shared bin va qabul neti
+E2385|PG|JOIN|CDIY|REOPEN|SESSION WIP|REOPEN:REOPEN:SESSION||Ikkita service ayni targetni qayta ochadi, oldingi tarix va rezerv
+E2405|PG|JOIN|CDI|RECLOSE|SESSION REPORT|RECLOSE:RECLOSE:SESSION||Yangi ishsiz bir xil reclose, hisobot va output soni
+E2408|PG|JOIN|C|RESUME RECLOSE|SESSION QUEUE|RESUME:RECLOSE:SESSION||Ikki mustaqil serviceda Resume va Reclose ikkalasi birga muvaffaqiyatli bo‘lmaydi
+E44|FAKE|SEQ|R|SCALE-PRINT|EPC|||Ongli nusxalar alohida EPC oladi, bir niyat retryidan farqli
+E249|MEM|SEQ|QF|RELOCATE-BATCH|PLACE|||Bitta asset yaroqsiz bo‘lsa batch relocation atomic
+E253|MEM|SEQ|QF|TRANSFER-APPROVE|TRANSFER-STOCK PLACE|||Band qilingan asset yo‘qolgan bo‘lsa transferni tasdiqlash atomic
+E314|MEM|SEQ|DI|RESERVE|RESERVE CAPACITY|||Bandlik va ayni request uchun reservation_id
+E340|UNIT|SEQ|R|REMAINDER|REMAINDER|||Eski fizik roll ID rad etiladi
+E404|UNIT|SEQ|D|MERGE|WIP|||Ikki faol input yoki bir xil roll source bilan lineage rad
+E405|UNIT|SEQ|D|OUTPUT|OUTPUT WIP|||Output lineage uchun bir xil sequence rad
+E517|UNIT|SEQ|DR|FINISH|REPORT|||Retry oxirgi report tartibini egallab olmaydi
+E524 E526|MEM|SEQ|DR|OUTPUT|OUTPUT|||Audit tekshiruvi takror QRni ko‘radi, DB cheklovi emas
+E567 E571|MEM|SEQ|DI|OPEN-WIP|OPENING|||Bir xil kalitning mos va zid payloadlari
+E610|MEM|SEQ|R|MOVE-BATCH|MAP SEQUENCE|||Batch tarmog‘ida holatning bir qismi saqlanib qolmasligi
+E613|MEM|SEQ|R|MOVE MOVE-BATCH|MAP SEQUENCE|||Stale queue bilan umumiy put_maps_with_sequences rad
+E621|MEM|SEQ|R|HOLD PREFLIGHT|PREFLIGHT|||Stale colour so‘rovi yoki boshlangan ish rad
+E628|MEM|SEQ|DI|SWITCH|SESSION WIP|||Failoverdan keyin replay yangi ishni bosmaydi
+E655|MEM|SEQ|DIY|SEQ-MOVE|SEQUENCE|||Keyingi ko‘chirishni eski command qaytarmaydi
+E677|MEM|SEQ|R|SWITCH|SESSION QUEUE|||Paused order va queue bilan atomar ko‘chirish natijasi
+E701|MEM|SEQ|R|START RESUME|QUEUE SEQUENCE|||Strict Bosma eski tartibda ikkala action rad
+E703 E704|MEM|SEQ|R|FINISH OUTPUT|SESSION OUTPUT|||Yakun va avval chiqarilgan natija qayta olinmaydi yoki stale rad
+E745|MEM|SEQ|DIY|REZKA REOPEN|REPORT|||Eski formani rad, asl receipt saqlanadi
+E757|MEM|SEQ|R|START|WIP|||Band yoki processed rollni boshqa yo‘l qayta olmaydi
+E802|MEM|SEQ|D|MOLD-SPEC|MOLD-SPEC|||Ikkinchi marta xuddi shu qolip kodi bilan save rad
+E803|MEM|SEQ|R|MOLD-SPEC|MOLD-SPEC|||Rename eski kodni qoldirmaydi
+E808|MEM|SEQ|R|MOLD-DELETE|MOLD-SPEC MOLD-OUT|||Open checkoutdagi delete rad
+E814|MEM|SEQ|DI|MOLD-IN|MOLD-OUT|||Bir xil qaytish mileage davrini reset qilmaydi
+E821|UNIT|SEQ|R|MOLD-PALLET|MOLD-STORE|||Version bo‘lmagan action rad
+E827|MEM|SEQ|DIR|MOLD-REWORK MOLD-RESTORE|MOLD-REWORK|||Mos va zid replay, tanlangan qaytish va stale id
+E830|MEM|SEQ|IR|MOLD-REWORK|MOLD-REWORK|||Noto‘g‘ri set yoki yangi scope va rework retry
+E835|MEM|SEQ|R|MOLD-BATCH|MOLD-SPEC|||Spec batch birgalikda o‘zgarishi
+E1013|MEM|SEQ|D|GROUP|GROUP|||Rosterda duplicate worker rad
+E1021|PG|SEQ|QF|CALC-SEQUENCE|CALC|||Trigger xatosida eski tartib tiklanadi
+E1023|PG|SEQ|QKF|MACHINE-IMPORT|HEAD APP|||Cutover snapshot o‘zgargani va o‘rtada uniqueness xatosini tekshiradi
+E1024|PG|SEQ|QF|MACHINE-CREATE MACHINE-PATCH|HEAD APP||1-19|Canonical repository fault nuqtalarida baseline bilan solishtirish
+E1025|PG|SEQ|K|MACHINE-PATCH|HEAD APP|||Projectionga ruxsatsiz direct DML rad
+E1045|PG|SEQ|DI|STOCK-PRINT|STOCK-PRINT|||Engine reservation va event API. Reprint handlerida aynan reserve ishlatiladi degani emas
+E1070|DDL|SEQ|K|MACHINE-PATCH RAW-LINK RAW-INTAKE|APP BARCODE AVAILABLE|||0062 migration matnidagi besh indeks. DDL ishlatilmaydi
+E1122|PG|SEQ|K|MACHINE-PATCH RAW-LINK RAW-INTAKE|APP BARCODE AVAILABLE|||0062 positive va negative PG fixture. Current schema bo‘yicha umumiy test emas
+E1123|PG|SEQ|QY|TRANSFER|TRANSFER|||Transaction rollback va ikki listenerga faqat committed signal
+E1130|PG|SEQ|QF|ORDER-EDIT|ORDER MAP|||Tarix guardi, conflict va private calculation yozuvida majburiy CHECK
+E1143|PG|SEQ|DIY|FINISH|HISTORY SESSION|||Stage lifecycle va reconcile takrori
+E1144|PG|SEQ|R|FINISH|SESSION HISTORY|||Yangi partial oldingi completionning kuchini cheklaydi
+E1145|PG|SEQ|Q|OUTPUT|WIP|||WIP projectionni rollbackdan so‘ng tekshirish
+E1154|UNIT|SEQ|DI|ORDER-FREEZE ORDER-THAW|GLOBAL|||So‘rov statusi va repeated control yordamchi funksiyasi
+E1155|PG|SEQ|QDI|EARLY|GLOBAL|||Control record uchun aniq rollback, commit va retry
+E1158|PG|SEQ|R|PALLET-ACTIVE OUTPUT|ACTIVE-PALLET|||Faol tanlov doirasi va eskirgan output
+E1160|PG|SEQ|QF|SWITCH|QUEUE MAP SESSION|||Material transfer xatosida karta, queue va session oldingi holatda
+E1176|UNIT|SEQ|DI|START FINISH|HISTORY|||Event replay uchun asl stage va payload talabi
+E1177|UNIT|SEQ|R|MERGE|WIP SESSION|||Current input o‘zgargan merge tarmog‘i
+E1183|PG|SEQ|QY|SEQ-MOVE|SEQUENCE|||Ikki readerning commit, rollback va reconnecti. Parallel ikkita yozuvchi emas
+E1185|PG|SEQ|QDIF|SEQ-MOVE|SEQUENCE|||Outbox va receipt xatosi, notification yuborilmasligi
+E1193|PG|JOIN|CDI|FLEXO|MAP WIP|FLEXO:FLEXO:MAP||Bir xil token bilan parallel tasdiqlar va saqlangan graf
+E1194|PG|SEQ|R|FLEXO|MAP WIP|||Mapni o‘zgartirishda ishlatilgan va eski roll. spawn harnessning o‘zi ikki yozuvchi emas
+E1197 E1198|PG|SEQ|R|MAP|MAP WIP|||Destructive map tahriri va oldingi QR hamda callerning mosligi
+E1199|PG|SEQ|DI|START|WIP HISTORY|||Stale claim, correction va teng committed event
+E1201|PG|SEQ|R|OUTPUT|OUTPUT|||Prepare va save orasidagi o‘zgargan mode stale outputni o‘tkazmaydi
+E1204|PG|SEQ|DI|MOLD-ARCHIVE|MOLD-STORE|||Paddon arxiviga mos retry va snapshotlarni solishtirish
+E1205|PG|SEQ|R|MOLD-ARCHIVE|MOLD-STORE|||Alohida archive va reverse
+E1230|PG|SEQ|DI|RELOCATE RELOCATE-BATCH|PLACE|||Ko‘chirish va bir xil replaydagi joy va version. Orada boshqa mutatsiya yo‘q
+E1242|PG|SEQ|Q|PALLET-MOVE|PALLET-ITEM|||Aralash batch rollbacki
+E1257|PG|SEQ|R|REVERSE|ALLOCATION LOT|||Kirim reversal tarixi va ishlatilgan lot guardi
+E1266|PG|SEQ|K|START|SESSION|||Session stage identity haqiqiy ustunlar bilan
+E1267|PG|SEQ|K|OUTPUT|WIP|||Progress batch va typed payload mosligi
+E1268|PG|SEQ|K|OUTPUT|WIP|||Eski apparat ustunini olib tashlash migration guardi
+E1270|PG|SEQ|QF|MAP-ORDER|MAP|||Yaroqsiz JSON batchni bekor qiladi
+E1271|PG|SEQ|K|START|SESSION WIP|||Source link strukturasini DB yozuvida rad
+E1273|PG|SEQ|QF|FREEZE|SESSION MOLD-OUT|||Bitta qolip qaytishidagi xato boshqa checkout va sessionga ta’sir qilmaydi
+E1274|PG|SEQ|DIY|FREEZE|SESSION MOLD-OUT|||Oldingi egani tuzatishdan keyin reconcile qaytadan zararsiz
+E1277|PG|SEQ|QDF|MOLD-IN|MOLD-LOCATION MOLD-OUT|||Restore uchun joy yo‘qolsa checkout rollback va ikkinchi qaytish cheklovi
+E1280|PG|SEQ|R|MOLD-IN RESUME|MOLD-OUT SESSION|||Resume tayyorlangandan keyin fizik checkout qaytadi
+E1285|PG|SEQ|QF|OUTPUT|PALLET-ITEM OUTPUT|||Yo‘q paddonda butun Rezka yozuvi qaytishi
+E1293|PG|SEQ|QDIF|WORKER-USE|MATERIAL PLACE||185-206,230-269|Usage event trigger xato bersa stock saqlanmasligi va mos replay
+E1348|ROUTE|SEQ|R|MOVE-BATCH|MAP SEQUENCE|||Katta batchda tartib yaxlitligi nazorati
+E1349|ROUTE|SEQ|DI|SWITCH|SESSION QUEUE|||Paused buyurtma ko‘chirishni takrorlash
+E1370 E1572|FAKE|SEQ|FY|PAUSE|QUEUE HISTORY|||Progress chop xatosidan keyingi Pause holati va log
+E1400|FAKE|SEQ|DI|ALERT|ALERT|||Bitta recipientlar to‘plami uchun qayta ishlatilgan request identifikatori
+E1402|FAKE|SEQ|DIFY|ALERT|ALERT|||Ikkinchi recipient xatosidan keyin ayni token bilan fanoutni tiklash. Telegram enqueue xatosi boshqa nuqta
+E1408 E1410|ROUTE|SEQ|R|ORDER-EDIT|ORDER MAP|||Eski forma va material guardi
+E1474|ROUTE|SEQ|DI|PREFLIGHT HOLD|PREFLIGHT|||Eski retry so‘nggi colour qarorini qaytarmaydi
+E1483 E1484|ROUTE|SEQ|Y|START|QUEUE|||Worker reconnect uchun retained cursor yoki canonical read. Mutation ACK yo‘qolishi emas
+E1503|ROUTE|SEQ|DI|SEQ-MOVE|SEQUENCE|||HTTP command versioni, retry va input
+E1510|FAKE|SEQ|QF|MAP-ORDER|MAP TEMPLATE|||Template store ataylab yiqiladi. Map qolmaganini o‘qiydi, parallel B yo‘q
+E1524|ROUTE|SEQ|R|START MOLD-SETTING|MOLD-AUTO MOLD-SPEC|||Stale policy yoki o‘zgargan set rad
+E1544|MEM|SEQ|QF|START|MOLD-OUT SESSION|||Queue commit nosozligida checkout yo‘q
+E1551|PG|SEQ|R|MOLD-TRANSFER|MOLD-OVERRIDE|||Product transfer QR, stock va tarixga oid nazorat
+E1556|MEM|SEQ|R|MOLD-MOVE-BATCH|MOLD-LOCATION|||Atomar ko‘chirish, A/B teskari tartib sinovi emas
+E1589|MEM|SEQ|QFM|ORDER-FREEZE FREEZE|GLOBAL SESSION|||Queue commit fault, almashtiruvchi worker yakunlashini ajratadi
+E1592|FAKE|SEQ|FY|FINISH|SESSION OUTPUT|||Laminatsiya yakunida printer xatosi asosiy muvaffaqiyatni qaytarmaydi
+E1609|ROUTE|SEQ|DI|REZKA|REPORT|||Ayni session va requestni qayta olish
+E1612|FAKE|SEQ|DI|OUTPUT|OUTPUT PALLET-ITEM|||Bitta Rezka frame replayda yangi batch chiqmaydi
+E1613|FAKE|SEQ|Y|OUTPUT|OUTPUT|||Reprintni kutib bir marta dispatch
+E1615|MEM|SEQ|QF|OUTPUT|OUTPUT|||Commit failureda prepared label va saved output yo‘qligi
+E1617 E1622 E1623|ROUTE|SEQ|DR|OUTPUT FINISH|OUTPUT||104-460|Bir yoki ko‘p label bo‘lganda Rezka batchlarining soni va final bosqich
+E1648|MEM|SEQ|QF|START|MATERIAL QUEUE|||fail_next_queue_progress_commitdan keyin available va bo‘sh rezerv
+E1663|MEM|SEQ|R|REZKA-ASSIGN|ASSIGN|||Master doirasida eski tanlovga conflict. Umumiy PUTga dalil emas
+E1755|ROUTE|SEQ|D|WORKER-PHONE|WORKER|||Telefon takrorlanganda update rad
+E1759|ROUTE|SEQ|D|GROUP|WORKER GROUP|||Guruh rosterida worker takrorlansa rad
+E1790|FAKE|SEQ|R|SCALE-PRINT|EPC|||Driver-first tartibi, late submit fault mustaqil o‘lchanmaydi
+E1804|FAKE|SEQ|R|BATCH-PRINT|BATCH|||Stale print kontekstda yon ta’sir bo‘lmaydi
+E1806|FAKE|SEQ|R|BATCH-PRINT|BATCH EPC|||Nusxa soni va distinct product hamda EPC
+E1807|FAKE|SEQ|R|BATCH-CONFIRM|BATCH EPC|||Client prepare va confirm ketma-ketligi
+E1809|FAKE|SEQ|R|BATCH-PRINT|BATCH EPC|||Sekin receipt store tugaguncha print javobi kutadi
+E1808|FAKE|SEQ|D|BATCH|BATCH|||Ochiq cycle ustiga yangi batch rad
+E1811|FAKE|SEQ|FY|BATCH-PRINT|BATCH EPC|||FailingSubmitStore FailedDependency va batchni to‘xtatish, saqlangan stockdan keyingi Err emas
+E1857|UNIT|SEQ|D|LINK-APPROVE|LINK|||Takror va stale selection
+E2102|LOCAL|SEQ|DIY|ALERT|ALERT|||Telegram alert store saqlashi va restart, tashqi xabar sinovi emas
+E2165 E2166|PG|SEQ|R|CANCEL|SESSION WIP|||Stale yoki ruxsatsiz Cancel Start to‘siladi
+E2167 E2168 E2171|PG|SEQ|R|CANCEL START|SESSION MATERIAL OPENING|||Checkpoint bilan biznes bekori, SQL transaction rollback sifatida hisoblanmadi
+E2169 E2170 E2173 E2174 E2175|PG|SEQ|R|SCAN-RETURN|CLAIM WIP|||Skan da’vosi, legacy output, boshqa actor yoki stale return
+E2198|PG|SEQ|DI|REMAINDER|REMAINDER WIP||96-210,680-747|Astatka manbasi va kg balansi, retry va correction conflict
+E2199|PG|SEQ|R|REMAINDER|OPENING REMAINDER|||Opening kirimdan qoldiq bilan keyingi ish
+E2205|MEM|SEQ|R|RESUME SCAN-RETURN|CLAIM WIP|||Paused inputni qayta skan qilish originalni takror olmaydi
+E2214|PG|SEQ|QF|RESET|HISTORY ORDER|||Disposable PG uchun tayyorlangan kech DELETE triggerida butun reset to‘xtashi
+E2232|MEM|SEQ|D|START|QUEUE HISTORY|||ACK cursor va rad etilgan replaydan keyin yozuv yo‘q
+E2251|PG|SEQ|QF|MOVE|MAP SEQUENCE||174-204|Kechki queue xatosini trigger qiladi va avvalgi map qolgani tekshiriladi
+E2272|PG|SEQ|R|RESUME|MOLD-OUT SESSION|||Freeze ortidan fizik setni to‘liq olish
+E2273|PG|SEQ|R|MOLD-OUT|MOLD-OUT MOLD-SPEC|||Transferdagi qolip oddiy katalog materiali deb qabul qilinmaydi
+E2274|PG|SEQ|R|MOLD-OUT|MOLD-OUT MOLD-SPEC|||Transferdan oldin tayyorlangan checkout rad
+E2275|PG|SEQ|R|START MOLD-OUT|MOLD-OUT MOLD-SPEC|||Avvalgi checkout qaytgach prepared Start qayta tekshiriladi
+E2276|PG|SEQ|R|START|MOLD-OUT MOLD-SPEC|||Ikkinchi mahsulot uchun shared link o‘zgargach Start qayta tekshiriladi
+E2278|PG|SEQ|R|START MOLD-OUT|MOLD-OUT MOLD-SPEC|||Avval katalogda bo‘lgan set a’zosi transferga o‘tganida Start saqlanmaydi
+E2279|PG|SEQ|Q|START|MOLD-OUT SESSION|||Transferga o‘tgan qolip Startni butunligicha rad ettiradi
+E2282|MEM|SEQ|AFY|START|QUEUE|||Commitdan so‘ng status o‘qishi Err, invalidation bor. Haqiqiy tarmoq emas
+E2291 E2292|PG|SEQ|M|REPAUSE RESUME|SESSION ASSIGN|||Boshqa operator yoki master resume qilgandan keyin re-pause vakolati
+E2293 E2295|PG|SEQ|R|REPAUSE|SESSION REPORT|||Eski resume yoki o‘zgargan ish belgilarida rad
+E2362 E2364|PG|SEQ|R|TEMP-PAUSE RESUME|SESSION MATERIAL|||Stale token, tayyorlangan Resume yoki stock guard
+E2367|PG|SEQ|R|RESERVE RESUME|RESERVE|||Boshqaga ketgan rezervga Resume bilan double booking yo‘q
+E2370|PG|SEQ|DI|RESERVE UNRESERVE|RESERVE|||Reservation va cancel replay
+E2375 E2376|MEM|SEQ|R|WIP-RECEIVE|WIP GOODS|||Takror QR, correction va qayta urinish chegarasi
+E2386 E2389|PG|SEQ|R|REOPEN|WIP SESSION|||Busy yoki stale target, opening route tekshiruvi
+E2387|PG|SEQ|DI|REOPEN|RAW-HISTORY MATERIAL|||Avvalgi sarfga qarshi yozuv dubl stock bermaydi
+E2388 E2390|PG|SEQ|R|REOPEN OUTPUT FINISH|SESSION OUTPUT WIP|||Continuation faqat qo‘shimcha ishlab chiqarishni yozadi, oldingi natija bir marta bo‘shaydi
+E2391|PG|SEQ|DIY|REOPEN FINISH|SESSION HISTORY|||Yangi yakun ortidan oldingi reopen receiptini qayta so‘rash
+E2392 E2393 E2395|PG|SEQ|R|REOPEN|WIP SESSION|||Downstream tomonidan olingan yoki almashtirilgan natija va eski preview
+E2394|PG|SEQ|M|REOPEN|ASSIGN SESSION|||Boshqa xodim yakunini vakolat bo‘yicha ochish
+E2396 E2397 E2398 E2399 E2400 E2401|PG|SEQ|R|REOPEN|WIP MATERIAL|||Qoldiq, nol va yetishmagan dalil bo‘yicha qaysi input qaytishi
+E2402|PG|SEQ|DI|PAUSE FINISH|WIP HISTORY|||Ikki kg maydoni va barqaror qayta topshirish
+E2403 E2404 E2406 E2407|PG|SEQ|R|RECLOSE|WIP SESSION REPORT|||Avvalgi report, yangi ish, owner va mavjud qoldiqni ajratish
+V15|WIDGET|GATE|CO|PALLET-ACTIVE|ACTIVE-PALLET|||Eski apparat javobi yangi tanlov ustidan yozilmaydi
+V17|WIDGET|SEQ|Y|PALLET-ACTIVE|ACTIVE-PALLET|||Ayni account 401dan qaytganda save tasdiqlanadi
+V237|TESTMODE|SEQ|DI|OPEN-WIP|OPENING|||Test modeda opening WIP kaliti, qayta olish va QR
+V320|WIDGET|GATE|CO|ORDER|ORDER|||Orders sheet yopilishi yoki kontekst o‘zgarishi eski detail javobini to‘sadi
+V336|WIDGET|GATE|CO|SEQUENCE|SEQUENCE ORDER|||Eski Sequence javobi yangiroq Audit epochini bosmasligi
+V352|WIDGET|GATE|CO|ORDER|ORDER|||Eski accountdan kelgan Orders prefetch tashlanadi. Read
+V360|WIDGET|GATE|CO|ORDER|ORDER|||Eski search yangi javobdan keyin ko‘rsatilmaydi. Read
+V381|WIDGET|SEQ|AY|CANCEL|SESSION WIP||1-114|Fake server cancel commitidan so‘ng javob uziladi, WIP va amal menyusi tekshiriladi
+V411|WIDGET|SEQ|TFY|EARLY|GLOBAL|||Yopilgach archive timeout, GET retryda POST soni 1
+V460|TESTMODE|SEQ|DI|SWITCH|QUEUE SESSION|||Pechat transfer, saqlangan state va idempotency
+V467|TESTMODE|SEQ|QF|MAP-ORDER|MAP TEMPLATE|||Template upsert xatosida TestMode rollback, PGning fizik isboti emas
+V468|TESTMODE|SEQ|F|SEQUENCE|SEQUENCE|||Save xatosi server tartibini saqlab qolishi
+V507|WIDGET|SEQ|AY|PREFLIGHT|PREFLIGHT||1-105|Colour reopen commitidan keyingi uzilish yoki rad, yangi holat
+V508|WIDGET|GATE|CO|PREFLIGHT|PREFLIGHT|||Kech muvaffaqiyatdan keyin ham yangi live approval saqlanadi
+V535|WIDGET|SEQ|AY|REPAUSE RESUME|SESSION WIP||1-125|Lost variantda yangi snapshot va takror resume sikli
+V539|WIDGET|SEQ|Y|REPAUSE|REPORT SESSION|||Stale checkpoint rad va write replaysiz refresh
+V540|WIDGET|GATE|CO|REPAUSE|SESSION|||Account o‘zgargach eski completion notice chiqmaydi
+V541 V547|WIDGET|SEQ|AY|RECLOSE|SESSION REPORT||1-90|Javob uzilganda aynan bitta reclose, waste va output formasiz
+V543 V544 V546 V549|WIDGET|SEQ|R|RECLOSE|SESSION|||Keyingi resume, account yoki stale control bilan eski reclose yozuvi va yangi reportga tushishni tekshirish
+V545|WIDGET|GATE|CB|RECLOSE|SESSION|||Ikkinchi tap birinchi javobga qadar. Reclose bitta chaqiriq
+V550|WIDGET|SEQ|M|REOPEN|ASSIGN SESSION|||Keyingi smena tayinlangan xodimining qayta ochishi
+V552|WIDGET|SEQ|R|REOPEN|SESSION|||Tasdiqqa qadar account yoki context o‘zgarishi
+V555|WIDGET|GATE|CB|REOPEN|SESSION|||Takror long press bir preview, commit yuborilishi emas
+V571|WIDGET|GATE|CB|RESUME|WIP SESSION|||Mutation pending, tugma disabled va call soni bir
+V572|WIDGET|SEQ|R|MERGE|WIP|||Merge rad sababini saqlash
+V573 V574|WIDGET|SEQ|R|REZKA|REPORT|||Account almashishi va stale sessiondan keyingi yangi forma
+V575|WIDGET|SEQ|ADIY|REZKA|REPORT||1-144|Fake commit bo‘lgan va bo‘lmagan uzilish, SharedPreferences kaliti va request
+V576|WIDGET|SEQ|Y|REZKA|REPORT|||Noaniq retryga auth rad, oldingi intent saqlangan
+V599|WIDGET|GATE|CFY|OUTPUT|OUTPUT SESSION|||Rezka frame va confirmation recoverysi, printer xatosi, in-flight UI. Bitta parametrli deklaratsiya
+V612|WIDGET|GATE|CO|START|WIP|||Scan bootstrapda o‘zgargan maqsad uchun kech kelgan javob
+V616|WIDGET|SEQ|AY|SCAN-RETURN|CLAIM WIP||1-109|So‘nggi return response yo‘q, qayta GET va claim holati
+V617|WIDGET|SEQ|Y|SCAN-RETURN|CLAIM|||Scan tarixi qayta yuklanadi, to‘liq orderga bog‘liq emas
+V624|WIDGET|GATE|CY|SEQ-MOVE|SEQUENCE|||Serverdagi tartib va optimistik reordering natijasini solishtiradi
+V625|HTTP|SEQ|I|SEQ-MOVE|SEQUENCE|||Idempotent command shakli va javob tekshiruvi
+V654|WIDGET|SEQ|AY|TEMP-PAUSE|SESSION WIP||1-100|Fake lost ACKdan keyin tugallanmagan roll va UI status
+V657|WIDGET|SEQ|Y|TEMP-PAUSE|SESSION|||Stale response yozuvni qaytarmasdan yarashtiriladi
+V824 V825 V826 V833 V835 V837|WIDGET|SEQ|Y|START|QUEUE|||Qayta ulanish, app lifecycle, denied yoki dispose holatidan keyin queue read tiklanishi
+V827 V828 V829 V836|WIDGET|GATE|CY|START|QUEUE|||Timeout, pending sibling va subscription retry boshqaruvi
+V871 V872|WIDGET|SEQ|TY|START|WIP|||Scanner o‘qish xatosi va TimeoutException, yozuv natijasi tekshirilmaydi
+V961|HTTP|SEQ|IY|MACHINE-CREATE|HEAD|||Auth retryda ikki marta bir xil key va draft
+V962|HTTP|SEQ|R|MACHINE-PATCH|HEAD|||Patch idempotency key mavjudligi, server dedupiga dalil emas
+V963|HTTP|SEQ|R|POLICY|POLICY|||Queue policy requestga key qo‘shilgan
+V964|HTTP|SEQ|R|CAPACITY|CAPACITY|||Capacity requestiga key qo‘shilgan, downtime alohida
+V1182|WIDGET|JOIN|CD|PALLET-ADD-BATCH|PALLET-ITEM|||Future.wait bilan beshta scan, alias va dubl, bitta bulk
+V1184|WIDGET|GATE|CD|PALLET-ADD-BATCH|PALLET-ITEM|||Scanner duplicate yoki tez tushgan qatorlar, bitta bulk confirmation
+V1186|WIDGET|SEQ|Y|PALLET-ADD-BATCH|PALLET-ITEM|||Pending ro‘yxat muvaffaqiyatsiz savedan keyin qoladi
+V1215|WIDGET|GATE|CATY|PALLET-REMOVE|PALLET-ITEM|||Bitta inputni yechish TimeoutException, bitta write va UI olish
+V1225|WIDGET|SEQ|AY|PALLET-REMOVE-BATCH PALLET-ADD-BATCH|PALLET-ITEM|||Batch add yoki remove javobi yo‘qolganda totals yangilanadi
+V1330|HTTP|SEQ|ATIY|SWITCH|MAP QUEUE|||Timeoutdan keyin asl commandni responsegacha tutadi
+V1331|HTTP|SEQ|Y|SWITCH|QUEUE|||Aniq rad bilan server xatosida commandga turli munosabat
+V1332|DART|JOIN|CI|SWITCH|MAP|||Ikki pending chaqiruvda kalitlar teng, boshqa account ajratiladi
+V1504|DART|SEQ|DI|MACHINE-PATCH|APP|||Oldin bajarilgan binding uchun yozuv yo‘q
+V1508|DART|GATE|CB|MACHINE-PATCH|APP|||Ikki save, bitta mutation va busy
+V1510|DART|SEQ|AY|MACHINE-PATCH|APP|||Yo‘qolgan ACK, qayta PATCHsiz serverni o‘qish
+V1514 V1515|DART|SEQ|R|MACHINE-PATCH|APP HEAD|||Permission rad yoki racing revision optimistic write bilan bosilmaydi
+V1615|WIDGET|SEQ|Y|BATCH|BATCH|||Aktiv manual batchni qayta olish
+V1620 V1623|DART|SEQ|Y|BATCH BATCH-PRINT|BATCH|||Batch faol yoki kech xatodagi model qarori, PG emas
+V1626|DART|SEQ|O|BATCH-STOP|BATCH|||Live merge stopped batchni tiriltirmaydi
+V1718|HTTP|SEQ|I|REMAINDER|REMAINDER|||Net kg bilan revision va intent identity
+V1725|WIDGET|SEQ|FY|REMAINDER|REMAINDER|||Kirimdan keyingi history reload xatosi saqlangan QRni yo‘qotmaydi
+V1733|TESTMODE|JOIN|CI|TEMPLATE|TEMPLATE|||Linked template fork retry va source mustaqilligi
+V1774 V1775 V1778 V1779|WIDGET|SEQ|R|LINK-ASK|LINK BARCODE|||Talab bekor bo‘lishi, background va account scope orqali oldingi inputni ajratish
+V1776 V1777|WIDGET|GATE|CO|LINK-ASK LINK-CHECK|LINK|||Oldingi order javobi yoki oldingi refresh yozuvdan keyingi tekshiruvni bosmaydi
+V1821|WIDGET|SEQ|Y|METAL|AVAILABLE|||Mark xato bo‘lsa UI false va explicit retry
+V1831|HTTP|SEQ|TY|||||Transport GET xatosi va chegaralangan retry. Write coveragega ulanmagan
+V1832|HTTP|SEQ|Y|||||GET retry cheklovi va HTMLni decoderga o‘tkazmaslik
+V1834|HTTP|GATE|T|||||HTTP GET deadline oldingi urinishni abort qiladi
+V1836|HTTP|SEQ|Y|RAW-UNLINK|BARCODE|||GET retry bilan assignment DELETE yoki unlink yozuvini qaytarmaslik
+V1840 V1842|HTTP|SEQ|Y|||||401 va faol account tokenni yangilash yoki bekor qilish. Business write ishlatilmagan
+V1841|HTTP|JOIN|C|||||Ikki 401 bir saved-account login bilan. POST actor equalityni tekshirmaydi
+V1846|HTTP|GATE|CO|||||Profile almashuvi vaqtida eski 401 boshqa sessiyani tozalamaydi
+V1883|HTTP|SEQ|F|||||Native javob parse yoki gzip xatosi write qayta jo‘natmaydi
+V1913|HTTP|SEQ|R|ORDER-EDIT|ORDER|||Conflict ortidan tasodifiy create qilmaydi
+V1919|DART|SEQ|T|ORDER-EDIT|ORDER|||Noaniq natija matni, timeout haqidagi xabar. Real transport emas
+V1930|WIDGET|SEQ|IY|ALERT|ALERT|||Retryda bitta ID va muddatidan avval success yo‘q
+V2031|WIDGET|SEQ|AY|PALLET-MOVE|PALLET-ITEM|||A javob yo‘q, yangi membership bir GET bilan o‘qiladi, yozuv soni 1
+V2131|WIDGET|SEQ|AIY|VARIANT|VARIANT|||Noaniq yaratishda oldingi request_id, bitta variant
+V2183|DART|GATE|CO|CUT|CUT|||Tayyorlov orderlarida account o‘zgargach oldingi response tashlanadi
+V2240|HTTP|SEQ|AIY|RECEIPT|PREP-REQUEST|||ClientExceptiondan keyin pending, teng request body bilan retry va kalit tozalash
+V2244 V2245|HTTP|SEQ|Y|RECEIPT|PREP-REQUEST|||Aniq rad va scope switchda pending command saqlanishi yoki chiqarilishi
+V2249|HTTP|GATE|CBY|RECEIPT|PREP-REQUEST|||Parallel save to‘siladi va auth radida oldingi command qoladi
+V2331|DART|SEQ|Y|SEQ-MOVE|SEQUENCE|||Minimal ACK sahihligi buzilganda eski ro‘yxat saqlanadi
+V2415 V2416 V2417 V2419|DART|GATE|CO|START|QUEUE|||Snapshot saqlashni ketma-ket bajarish va oldingi disk ishini invalidatsiya qilish
+V2427 V2429|DART|SEQ|FY|START|QUEUE|||Snapshot storage interruption va kesilgan fayldan recovery. Business command yozuvi emas
+V2540|DART|SEQ|R|MOLD-MOVE|MOLD-LOCATION|||Javobda boshqa blok yo‘nalishini tekshirish
+V2543 V2545|WIDGET|SEQ|R|MOLD-PALLET|MOLD-STORE|||Eski ro‘yxat yoki account almashganda delete yuborilmaydi
+V2544|WIDGET|SEQ|AIY|MOLD-PALLET|MOLD-STORE|||Noaniq delete bir xil requestni saqlaydi
+V2585 V2586|HTTP|GATE|CO|MOLD-SPEC|MOLD-SPEC|||Product cache logout yoki server almashganda eski javobni tashlaydi
+V2619|TESTMODE|SEQ|DI|MOLD-REWORK|MOLD-REWORK|||Invalid batch va request replay kodlari
+V2630|WIDGET|SEQ|AIY|MOLD-REWORK MOLD-RESTORE|MOLD-REWORK|||Ikkala action uchun lost response va teng request_id
+V2646|WIDGET|GATE|CB|MOLD-SPEC|MOLD-SPEC|||Dialog onSave pending, qayta submit bloklanadi. HTTP storegacha emas
+V2697|DART|SEQ|I|MOLD-PALLET MOLD-ARCHIVE|MOLD-STORE|||Teng intentga teng key, tahrirlanganda boshqa key
+V2702|WIDGET|GATE|CO|MOLD-PALLET|MOLD-STORE|||Account almashgach avvalgi muvaffaqiyatli o‘qish tashlanadi
+V2707|WIDGET|SEQ|IY|MOLD-PALLET|MOLD-STORE|||Oldingi replaydan keyin canonical holatga refresh
+V2718|WIDGET|SEQ|AIY|MOLD-ARCHIVE|MOLD-STORE|||Archive restore uncertaintyda aynan bir xil body
+V2719|WIDGET|SEQ|R|MOLD-ARCHIVE|MOLD-STORE|||Lookup davomida yopilganda write yo‘q
+V2740|WIDGET|GATE|CY|RAW-LINK|BARCODE|||Nomzodlar so‘rovi xatosidan keyin yangi assignmentni ko‘rish
+V2765|HTTP|SEQ|AIY|SPLIT-ISSUE|SPLIT-ISSUE|||Report retryda alohida ID va stockdan mustaqillik
+V2767|HTTP|SEQ|AIY|SPLIT|SPLIT SPLIT-ISSUE|||Completion lost, saqlangan command bilan issue ID qayta beriladi
+V2776|HTTP|SEQ|AIY|SPLIT|SPLIT|||Restartdan keyin pending command o‘zgarishsiz
+V2777 V2778|HTTP|SEQ|Y|SPLIT|SPLIT|||Proxy, malformed, domain reject va scope pending siyosati
+V2779|HTTP|GATE|CBY|SPLIT|SPLIT|||Ikkinchi submit o‘tmaydi, auth radida key bor
+V2780|HTTP|SEQ|FY|SPLIT|SPLIT|||Printer xatosida reprint stockni qayta jo‘natmaydi
+V2806|HTTP|SEQ|AY|||||Native noma’lum write xatosi HTTPSga takror o‘tmaydi
+V2807|HTTP|SEQ|Y|||||Aniq iroh_not_sent bo‘lsa bir marta HTTPS fallback
+V2808|HTTP|SEQ|AY|||||HTTP reply lossdan keyin native avtomatik replay yo‘q
+V2809|HTTP|GATE|TAY|||||Native timeout va kech committed response, ikkinchi write yo‘q
+V2824|HTTP|SEQ|R|REPAUSE|SESSION|||Failureda boshqa progress action bilan almashtirilmaydi
+V2840|HTTP|SEQ|Y|REZKA|REPORT|||Sessionga bog‘langan saved receipt topiladi
+V2967|DART|GATE|CO|||||Boshqa admin kirsa avvalgi controller readini e’tiborsiz qoldirish
+V2969|DART|GATE|CO|||||Dispose ortidan kech write javobini e’tiborsiz qoldirish
+V2968|DART|GATE|CBTY|||||Bir xil switch controlleri savesni to‘sadi, timeoutdan keyin serverni qayta o‘qiydi
+V2992|HTTP|SEQ|Y|TEMP-PAUSE|SESSION|||Noaniq yoki noto‘g‘ri response takrorlanmaydi
+V2993|HTTP|SEQ|AY|TEMP-PAUSE|SESSION|||Commitdan so‘nggi ClientException ortidan write takrorlanmaydi
+V3047|HTTP|SEQ|AI|BOSMA|REPORT|||Noaniq natija bo‘lsa bir kalit, keyingi yangi report boshqa kalit
+V3065|HTTP|SEQ|R|WIP-RECEIVE|WIP GOODS|||Stale tokenda conflict va automatic POST yo‘q
+V3078|WIDGET|SEQ|ATY|PALLET-RECEIVE|PALLET GOODS|||Noaniq write ortidan reload, receipt qaytadan yuborilmaydi
+V3098|WIDGET|GATE|CB|WIP-RECEIVE|GOODS|||Ikki tapdan bir snapshot va bitta receipt
+V3103|WIDGET|SEQ|ATY|WIP-RECEIVE|GOODS|||Timeoutdan keyin yangi GET, POST bitta
+V3105|WIDGET|GATE|CO|WIP-RECEIVE|GOODS|||Receipt kutayotganda navigation, kech natija eski ekran holatini o‘zgartirmaydi
+V3116|HTTP|SEQ|R|REOPEN|SESSION|||Eski accountga tegishli target yuborilmaydi
+V3117|HTTP|GATE|CO|REOPEN|SESSION|||Account o‘zgarsa avvalgi preview kech javobi rad
+V3118|HTTP|SEQ|R|REOPEN|SESSION|||Failed reactivation avtomatik replay qilinmaydi
+V3124|HTTP|SEQ|R|RECLOSE|SESSION|||Server xatosida reclose POST ikkinchi bor yuborilmaydi
+V3125|HTTP|SEQ|AY|RECLOSE|SESSION|||Javob yo‘qolganda reclose yozuvi takrorlanmaydi
+V3148 V3149|WIDGET|GATE|CY|TEMP-PAUSE|SESSION|||Compact pause javobi, refresh va stale authority
+V3158 V3159|WIDGET|GATE|COTY|START|QUEUE|||Compact sheetda GET lease va umumiy deadline, kech R1 yaroqsiz
+V3189|WIDGET|GATE|TY|START|QUEUE|||Cold queue GET timeoutdan keyingi reconnect progress
+V3206 V3207|DART|SEQ|DY|START|QUEUE|||Duplicate delta yoki revision bo‘shlig‘i, canonical reconciliation
+V3215|DART|GATE|CO|START|QUEUE|||Scope o‘zgarganda kech kelgan read state qayta to‘lmasligi

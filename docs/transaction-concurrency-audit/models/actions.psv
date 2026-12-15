@@ -1,0 +1,233 @@
+slug|route|method|title|client|service|flow
+BIN-REGISTER|7|POST|Chiqindi idishini ro‘yxatga olish|registerWasteBin|register|bin_register
+BIN-CONFIG|8|POST|Idish turi, tara va apparat doirasi|configureWasteBin|configure|bin_config
+BIN-ASSIGN|9|POST|Idish siklini apparatga olish|assignWasteBin|assign|bin_assign
+BIN-SUBMIT|10|POST|Siklni tortishga topshirish|submitWasteBin|submit|bin_submit
+BIN-RECONCILE|11|POST|Sikl yozuvlarini solishtirish|reconcileWasteEntries|reconcile|bin_reconcile
+BIN-RECEIVE|13|POST|Chiqindini tortib qabul qilish|receiveWasteBin|receive_with_expected|bin_receive
+BIN-DEST|14|POST|Eski qabulga manzil berish|assignWasteReceiptDestination|record_legacy_destination|bin_dest
+BIN-RESET|15|POST|Siklni qaytarish|resetWasteBin|reset|bin_reset
+ASSIGN|18|PUT|Operatorga rol va apparat doirasini yozish|adminUpsertRoleAssignment|upsert_role_assignment|role
+MACHINE-CREATE|54|POST|Apparat yaratish|adminCreateApparatus|create|canonical
+COLLECTION|55|POST|Apparatlar to‘plami yaratish|adminCreateApparatusCollection|create|collection
+COLLECTION-EDIT|56|PUT|To‘plam tarkibini almashtirish|adminUpdateApparatusCollection|update|collection_edit
+COLLECTION-DELETE|56|DELETE|To‘plamni o‘chirish|adminDeleteApparatusCollection|delete|collection_delete
+MACHINE-REPLACE|57|PUT|Apparatni to‘liq yangilash|-|update|canonical
+MACHINE-PATCH|57|PATCH|Apparat konfiguratsiyasini tahrirlash|adminPatchCanonicalApparatus|patch|canonical
+MACHINE-RETIRE|57|DELETE|Apparatni muomaladan olish|-|retire|canonical
+MACHINE-IMPORT|58|POST|AASX orqali apparatni almashtirish|-|replace_from_aasx|canonical
+LOCATION|59|POST|Apparatlar bilan ish joyi yaratish|adminCreateFactoryLocation|create|location
+LOCATION-EDIT|60|PUT|Ish joyi parametrlarini yangilash|adminUpdateFactoryLocation|update|location_edit
+LOCATION-LINK|61|PUT|Ish joyiga apparatlarni taqsimlash|adminReplaceFactoryLocationApparatus|replace_apparatus|location_link
+ROLE|77|PUT|Rol vakolatlarini o‘zgartirish|adminUpsertRole|upsert_role_definition|role_def
+WORKER|78|POST|Operatorni ro‘yxatga olish|adminCreateWorker|upsert_worker|worker
+WORKER-NAME|78|PUT|Operator ismini almashtirish|adminUpdateWorkerName|update_worker_name|worker_name
+WORKER-PHONE|78|PUT|Operator telefonini almashtirish|adminUpdateWorkerPhone|update_worker_phone|worker_phone
+WORKER-LEVEL|78|PUT|Operator darajasini almashtirish|adminUpdateWorkerLevel|update_worker_level|worker_level
+WORKER-OFF|78|DELETE|Operator seansi, guruhi, roli va akkauntini olib tashlash|adminDeactivateWorker|delete_for_principal remove_worker delete_role_assignment deactivate_worker|worker_off
+TEAM-MASTER|80|PUT|Tayyorlov brigadasi masterini almashtirish|adminReplacePreparationTeamMaster|replace_team_master|team_master
+TEAM-WORKER|81|PUT|Ishchini brigadaga o‘tkazish|adminAssignPreparationWorker|assign_team_worker|team_worker
+GROUP|89|PUT|Apparat ishchi guruhini saqlash|adminSaveWorkerGroup|upsert_group|group
+RELOCATE|93|POST|Ishlab chiqarish zaxirasini ko‘chirish|inventoryRelocate|relocate|relocate
+RELOCATE-BATCH|94|POST|Zaxirani guruhlab ko‘chirish|inventoryRelocateBatch|relocate_batch|relocate_batch
+RETURN-BATCH|95|POST|Ish joyidan omborga guruhlab qaytarish|inventoryReturnToWarehousesBatch|return_to_warehouses_batch|return_batch
+TRANSFER|96|POST|Material transferiga so‘rov yaratish|inventoryCreateTransfer|create_transfer|transfer
+TRANSFER-APPROVE|97|POST/PUT|Transferni tasdiqlash|inventoryTransferAction|transfer_action|transfer_action
+TRANSFER-REJECT|97|POST/PUT|Transferni rad etish|inventoryTransferAction|transfer_action|transfer_action
+TRANSFER-DISPATCH|97|POST/PUT|Transferni jo‘natish|inventoryTransferAction|transfer_action|transfer_action
+TRANSFER-RECEIVE|97|POST/PUT|Transferni qabul qilish|inventoryTransferAction|transfer_action|transfer_action
+TRANSFER-CANCEL|97|POST/PUT|Transferni bekor qilish|inventoryTransferAction|transfer_action|transfer_action
+RESET|113|POST|Favqulodda buyurtmalarni tozalash|adminResetOrders|verified_order_reset_backup reset_all_orders|reset
+LAYER-JOURNAL|115|POST|Qatlam rulonining o‘lchovini jurnalga yozish|layerRollJournal|layer_roll_journal|reading
+DELIVER|116|POST|Start uchun yetkazilgan materialni qabul qilish|adminReceiveMaterialForStart|receipt_context relocate|relocate
+LINK-ASK|117|POST|Material bog‘lashga ariza yaratish|createMaterialLinkRequests|create|link
+LINK-CANCEL|117|POST|Arizani qaytarib olish|decideMaterialLinkRequest|cancel|link_cancel
+LINK-APPROVE|117|POST|Tanlangan shtrixlarni bog‘lash yoki arizani yaroqsiz qilish|decideMaterialLinkRequest|prepare_raw_material_assignment decide invalidate|link_decide
+LINK-REJECT|117|POST|Arizani rad etish|decideMaterialLinkRequest|decide|link_decide
+WORKER-USE|118|POST|Operator materialini foydalanishga olish|useWorkerMaterial|prepare_raw_material_assignment use_worker_material|worker_use
+MATERIAL-RULE|119|PUT|Apparatdagi xomashyo talablarini sozlash|adminSaveRawMaterialRule|patch|canonical
+RAW-LINK|128|POST|Xomashyoni buyurtmaga biriktirish|adminAssignRawMaterialToOrder|assign_raw_material_to_order|raw_link
+RAW-UNLINK|128|DELETE|Xomashyo biriktirmasini yechish|adminUnlinkRawMaterialAssignment|unlink_raw_material_assignment|raw_unlink
+RAW-INTAKE|129|POST|Faol ishga xomashyo qabul qilish|adminReceiveRawMaterialForActiveOrder|receive_raw_material_for_active_order|raw_intake
+STOCK-EDIT|131|PUT|Tortilgan xomashyo qoldig‘ini tuzatish|adminUpdateRawMaterialStock|update_material_scoped_raw_material_stock|stock_edit
+STOCK-DELETE|131|DELETE|Xomashyo qoldig‘ini yashirish|adminDeleteRawMaterialStock|delete_material_scoped_raw_material_stock|stock_delete
+STOCK-PRINT|133|POST|Xomashyo yorlig‘i qayta chopini tasdiqlash|adminConfirmRawMaterialStockReprint|record_raw_material_label_reprinted|stock_print
+MOLD-SETTING|135|PUT|Startdagi qolip tasdig‘i siyosati|setQolipAutomaticConfirmationEnabled|update_qolip_start_settings|mold_setting
+REZKA-ASSIGN|467|PUT|Rezka masteri ishchiga apparatlar ajratishi|rezkaMasterAssignWorker|active_order_run_sessions_for_worker upsert_role_assignment|role
+REZKA-ORDER|469|PUT|Rezka ish parametrlarini saqlash|rezkaMasterSaveOrderSettings|upsert_map_under_queue_guard|map
+PRINT-SIDE|470|PUT|Buyurtma bosma tomonini tanlash|rezkaMasterSavePrintSide|set_order_print_side|print_side
+REOPEN|141|POST|Yakunlangan ishni nazorat bilan qayta ochish|adminReactivateCompletedWork|reactivate_completed_work|reopen
+RECLOSE|142|POST|Qayta ochilgan ishni yopish|adminRecloseReactivatedWork|reclose_reactivated_work|reclose
+REPAUSE|143|POST|Davom ettirishni qaytarib avvalgi pauzaga o‘tish|adminRePauseResumedWork|re_pause_resumed_work|repause
+TEMP-PAUSE|144|POST|Vaqtincha to‘xtatish|adminTemporarilyPauseWork|temporarily_pause_work|temp
+CANCEL|145|POST|Start oqibatlarini bekor qilish|adminCancelStartedWork|cancel_started_work|cancel
+SCAN-RETURN|147|POST|Skan qilingan WIPni qaytarish|adminReturnScannedWip|return_scanned_wip|scan_return
+ALERT|148|POST|Buyurtma haqida ogohlantirish yuborish|sendOrderAlert|create_or_get_dm send_message enqueue_order_alert|alert
+FLEXO|150|PUT|Ochilgan kartada lak parametrini o‘zgartirish|adminEditMapFlexoLak|edit_flexo_lak_on_map|flexo
+ORDER-EDIT|150|PUT|Ochilgan buyurtma va kartani tahrirlash|adminSaveOpenedOrderEdit|prepare_map_for_order_edit save_order_edit|order_edit
+DOCUMENT|151|PUT|Buyurtma hujjat raqamini almashtirish|adminSaveOrderDocumentNumber|update_order_document_number|document
+MAP-REV|154|PUT|Kutilgan tahrir bilan kartani saqlash|adminSaveProductionMap|upsert_map_if_current|map
+MAP|154|PUT|Kutilgan tahrirsiz kartani saqlash|adminSaveProductionMap|assign_order_number_if_missing upsert_map|map
+CAPACITY|157|PUT|Apparat quvvatini sozlash|adminSaveApparatusCapacityProfile|patch|canonical
+DOWNTIME|158|POST/PUT|Apparat bo‘sh turish oralig‘ini saqlash|adminSaveApparatusDowntime|put_apparatus_downtime|downtime
+RESERVE|159|POST|Apparat jadvalida vaqt band qilish|adminScheduleApparatusOrder|schedule_apparatus_order|reserve
+UNRESERVE|160|POST|Rezervni bekor qilish|adminCancelApparatusScheduleReservation|cancel_apparatus_schedule_reservation|unreserve
+ORDER|161|PUT|Yangi buyurtma, karta, hisob va shablon|adminSaveProductionMapWithOrder|save_production_map_with_order create_order_atomic|order
+PENDING|161|PUT|Oldindan ochilgan buyurtmani to‘ldirish|adminSaveProductionMapWithOrder|save_production_map_with_order complete_pending_order|pending
+TEMPLATE|161|PUT|Shablon kartasini saqlash yoki tiklash|adminSaveProductionMapWithOrder|save_production_map_with_order save_template_map_atomic|template
+MAP-ORDER|161|PUT|Buyurtmali saqlashning qolgan yangilash tarmog‘i|adminSaveProductionMapWithOrder|save_production_map_with_order upsert_map|map_order
+AUTO-ORDER|162|POST|Shablon orqali avtomatik buyurtma ochish|adminAutoOpenProductionMap|save_production_map_with_order create_order_atomic|order
+OPEN-WIP|163|POST|Boshlang‘ich WIP partiyasini yaratish|adminCreateOpeningWip|create_opening_wip|opening
+DROP-WIP|163|DELETE|Boshlang‘ich WIPni olib tashlash|adminDeleteOpeningWipBatch|delete_opening_wip_batch|opening_drop
+MOVE|177|POST|Buyurtmani apparatlar orasida ko‘chirish|adminMoveProductionMapOrder|move_apparatus|move
+MOVE-BATCH|178|POST|Bir nechta buyurtmani apparatlar orasida ko‘chirish|adminMoveProductionMapOrdersBatch|move_apparatus_batch|move_batch
+SWITCH|179|POST|Ishni boshqa apparatga o‘tkazish|adminTransferProductionMapOrder|transfer_apparatus_order|switch
+SEQ-MOVE|182|POST|Navbatda bitta pozitsiyani ko‘chirish|adminMoveProductionMapSequence|move_apparatus_sequence|seq_move
+SEQUENCE|182|PUT|Navbat tartibini qayta yozish|adminSaveProductionMapSequence|reorder_apparatus_sequence set_apparatus_sequence|sequence
+POLICY|184|PUT|Apparat navbat siyosatini o‘zgartirish|adminUpdateApparatusQueuePolicy|patch|canonical
+APPROVE|189|POST|Muammoli yakunni tasdiqlash|adminProductionMapCompletionRequestDecision|decide_completion_request|approve
+REJECT|189|POST|Muammoli yakunni rad qilish|adminProductionMapCompletionRequestDecision|decide_completion_request|approve
+START|192|POST|Start, jumladan QR bilan kirimni band qilish|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+PAUSE|192|POST|Pauza yoki ishchi almashuvi|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+FREEZE|192|POST|Joriy ishni muzlatish|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+DETACH|192|POST|Rulonni ajratish va davom ettiriladigan chiqim|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+RESUME|192|POST|Pauzadagi ishni davom ettirish|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+MERGE|192|POST|Jarayondagi rulonlarni birlashtirish|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+OUTPUT|192|POST|Rulonni yakunlab ishni faol qoldirish|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+FINISH|192|POST|Ishni yakunlash, chiqim va tarixni yozish|adminApparatusQueueActionResult|execute_queue_action commit_prepared_queue_action_with_raw_material_stock|queue
+ISSUE|192|POST|Muammo bilan yakunlashga ruxsat so‘rash|adminApparatusQueueActionResult|request_completion_with_issue|issue
+HOLD|193|POST|Bosma tekshiruv joyini band qilish|adminPrintPreflight|begin_print_preflight|hold
+PREFLIGHT|193|POST|Bosma tekshiruvni boshlash, baholash, bekor qilish yoki qayta ochish|adminPrintPreflight|advance_print_preflight_at_revision|preflight
+BOSMA|194|POST|Bosma qoldig‘ini qayd qilish|adminBosmaAstatkaReport|record_bosma_astatka|bosma
+LAM-SHIFT|195|POST|Laminatsiya smena qoldig‘i va yorliq|adminSubmitLaminationAstatka|record_laminatsiya_astatka_shift|lam_shift
+LAM|195|POST|Laminatsiya qoldig‘i hisoboti|adminLaminatsiyaAstatkaReport|record_laminatsiya_astatka|lam
+LAM-SETTING|196|PUT|Laminatsiya yorlig‘i sozlamasi|setLaminationLabelSettings|update_lamination_label_settings|lam_setting
+REMAINDER|197|POST|Qatlam bo‘yicha qoldiq va yorliq|adminRecordLayerRemainder|record_layer_remainder|remainder
+REZKA|199|POST|Rezka qoldig‘ini yozish|adminRezkaAstatkaReport|record_rezka_astatka|rezka
+STAGE-FREEZE|200|POST|Bosqichni muzlatishni so‘rash|adminProductionMapOrderControl|request_stage_freeze|stage_freeze
+STAGE-CANCEL|200|POST|Bosqichni muzlatish talabini bekor qilish|adminProductionMapOrderControl|cancel_stage_freeze_request|stage_cancel
+STAGE-THAW|200|POST|Bosqich muzini yechish|adminProductionMapOrderControl|unfreeze_stage|stage_thaw
+EARLY|200|POST|Buyurtmani muddatidan oldin yopishni so‘rash|adminEarlyCloseProductionOrder|request_order_early_close request_order_stop|stop
+ORDER-FREEZE|200|POST|Buyurtmani to‘xtatishni so‘rash|adminProductionMapOrderControl|request_order_freeze request_order_stop|stop
+ORDER-CANCEL|200|POST|Buyurtma to‘xtash so‘rovini qaytarish|adminProductionMapOrderControl|cancel_order_freeze_request|order_cancel
+ORDER-THAW|200|POST|Buyurtma muzini yechish|adminProductionMapOrderControl|unfreeze_order|order_thaw
+ORDER-DELETE|200|POST|Buyurtmani o‘chirish|adminProductionMapOrderControl|delete_order|order_delete
+CORRECT|204|POST|QR chiqim partiyasini tuzatish|adminProgressBatchCorrect|correct_progress_batch|correct
+PALLET-ACTIVE|208|PUT|Faol Rezka paddonini tanlash|setActiveRezkaPaddon|set_active_rezka_paddon|p_active
+PALLET-PRINT|211|POST|Yorliqni tasdiqlash va tarkibni qulflash|confirmPaddonPrint|confirm_paddon_print|p_print
+PALLET-NEXT|212|POST|Keyingi faol paddon yaratish|createActivePaddonSuccessor|create_active_paddon_successor|p_next
+PALLET-RULE|213|PUT|Paddon harakat qoidasini sozlash|updatePaddonManagementSettings|update_paddon_settings|p_rule
+PALLET-UNLOCK|214|POST|Paddonni ochish|unlockPaddon|unlock_paddon|p_unlock
+PALLET-MOVE|215|POST|WIPni paddonlar orasida o‘tkazish|transferPaddonItems|transfer_paddon_items_for_apparatuses transfer_paddon_items|p_move
+PALLET|217|POST|Paddon yaratish|adminPaddonCreate|create_paddon_for_apparatus|p_create
+PALLET-DELETE|218|POST|Paddonni o‘chirish|adminPaddonDelete|delete_paddon|p_delete
+PALLET-ADD|219|POST|Paddonga QR bilan WIP qo‘shish|adminPaddonAddWip|add_items_for_principal|p_add
+PALLET-ADD-BATCH|220|POST|Paddonga guruhlab qo‘shish|adminPaddonAddWips|add_items_for_principal|p_add
+PALLET-REMOVE|221|POST|Paddondan WIP olish|adminPaddonRemoveWip|remove_paddon_item|p_remove
+PALLET-REMOVE-BATCH|222|POST|Paddondan guruhlab olish|adminPaddonRemoveWips|remove_paddon_items|p_remove
+GOODS|224|POST|Tayyor mahsulotni QR orqali qabul qilish|-|receive_finished_goods|goods
+METAL|227|POST|Metallash jarayonini yakunlash|metalayzerComplete|mark_raw_material_metalayzer|metal
+SPLIT|232|POST|Xomashyo rulonini bo‘lish|rawSplitSave|split|split
+SPLIT-ISSUE|234|POST|Bo‘lishdagi muammoni yozish|rawSplitReportIssue|report_issue|split_issue
+RAW-PALLET|236|POST|Xomashyo paddonini qabul qilish|receiveMaterialPaddon|receive_raw_material_paddon|rp_in
+RAW-ATTACH|238|POST|Inventar rulonlarini paddonga bog‘lash|attachInventoryRollsToPaddon|attach_inventory_rolls|rp_attach
+STOCK-NOTES|239|PATCH|Inventar ruloni izohini yozish|saveInventoryRollNotes|update_inventory_roll_notes|stock_note
+RAW-ISSUE|241|POST|Xomashyo paddonini chiqarish va kerak bo‘lsa ko‘chirish|issueMaterialPaddon|issue_raw_material_paddon|rp_out
+RAW-PRINT|242|POST|Paddon yorlig‘i holatini qayd qilish|trackPaddonLabel|track_paddon_print|rp_print
+WIP-RECEIVE|244|POST|Ombordagi WIP kirimini tasdiqlash|werkaReceiveWip|receive_warehouse_wip|wip_in
+PALLET-RECEIVE|246|POST|Tayyor paddonni omborga olish|werkaReceivePaddon|receive_paddon|p_in
+PREP-SET|249|PUT|Tayyorlov apparatlarini sozlash|savePreparationApparatusSettings|save_apparatus_settings|pr_set
+PREP-PATCH|250|PATCH|Tayyorlov apparati yoki ishchi talabini tahrirlash|savePreparationWorkerRequirement savePreparationRezkaApparatus savePreparationCppApparatus savePreparationRezkaSetup|patch_apparatus_settings|pr_patch
+LAYOUT|253|PUT|Eski rulon bichim tartibini tasdiqlash|-|legacy_rezka_layout|layout
+PREP-WORKER|255|POST|Tayyorlov ishchisini yaratish|preparationCreateWorker|create_worker|pr_worker
+PREP-WORKER-EDIT|256|PATCH|Tayyorlov ishchisini tahrirlash|preparationUpdateWorker|update_worker|pr_edit
+PREP-LOGIN|258|PATCH|Tayyorlov ishchisi kirishini o‘zgartirish|preparationWorkerLogin|worker_login_profile delete_for_principal|pr_login
+PREP-ASSIGN|259|PATCH|Tayyorlov ishchisiga apparat berish|preparationAssignWorkerApparatus|set_worker_apparatus|pr_assign
+ORDER-NOTE|265|PATCH|Jurnaldagi buyurtma izohini tahrirlash|-|update_production_order_note|order_note
+PREP-ATTACH|270|POST|Tayyorlangan rulonlarni paddonga qo‘shish|attachPreparationRollsToPaddon|attach_prepared_rolls|pr_attach
+OUTPUT-NOTE|272|PATCH|Jurnal partiyasi yoki ruloni izohini almashtirish|savePreparationBatchNotes savePreparationRollNotes|update_output_notes|output_note
+CUT|275|POST|Bichim topshirig‘ini navbatga kiritish|preparationSubmitCutting|submit_cutting_job|cut
+CUT-START|279|POST|Bichimni boshlash|preparationCuttingAction|apply_cutting_command|cut_action
+CUT-PAUSE|279|POST|Bichimni to‘xtatish|preparationCuttingAction|apply_cutting_command|cut_action
+CUT-RESUME|279|POST|Bichimni davom ettirish|preparationCuttingAction|apply_cutting_command|cut_action
+CUT-REMAINDER|279|POST|Bichim qoldig‘ini yozish|preparationCuttingAction|apply_cutting_command|cut_action
+CUT-DETACH|279|POST|Bichim rulonini ajratish|preparationCuttingAction|apply_cutting_command|cut_action
+CUT-FINISH|279|POST|Bichimni yakunlash|preparationCuttingAction|apply_cutting_command|cut_action
+CUT-SERIYO|282|POST|Bichim seriyosini almashtirish|preparationReplaceCuttingSeriyo|replace_cutting_seriyo|cut_seriyo
+CUT-CONTROL|283|POST|Bichimni muzlatish, so‘rovni qaytarish, ochish, erta yopish yoki bekor qilish|preparationControlCutting|control_cutting_job|cut_control
+CUT-MOVE|285|POST|Bichim navbatini ko‘chirish|preparationMoveCuttingSequence|move_cutting_sequence|cut_move
+CUT-EDIT|288|PUT|Bichim rejasini tahrirlash|preparationSaveCuttingEdit|edit_cutting_plan|cut_edit
+CUT-LEGACY|289|PATCH|Eski bichim omborini belgilash|preparationSetLegacyCuttingWarehouse|set_legacy_cutting_warehouse|cut_legacy
+FORMULA-SET|296|PATCH|Retsept to‘plami nomini yangilash|preparationRenameFormulaSet|rename_formula_set|formula_set
+VARIANT|298|POST|Retsept variantini yaratish|preparationCreateFormulaVariant|create_formula_variant|variant
+VARIANT-NAME|299|PATCH|Variantni qayta nomlash|preparationRenameFormulaVariant|rename_formula_variant|variant_name
+ADDITIVE|300|PATCH|Qo‘shimchalarni almashtirish|preparationUpdateRecipeAdditives|update_recipe_additives|additive
+VARIANT-REUSE|301|POST|Variantni buyurtmada qayta ishlatish|preparationReuseFormulaVariant|reuse_formula_variant_in_order|variant_reuse
+VARIANT-DROP|302|DELETE|Variantni buyurtmadan chiqarish|preparationRemoveFormulaVariantFromOrder|remove_formula_variant_from_order|variant_drop
+VARIANT-SELECT|303|POST|Buyurtmada retsept tanlash|preparationSelectFormulaVariant|select_formula_variant|variant_select
+RECIPE|305|PATCH|Kutubxona retseptini saqlash|preparationUpsertFormula|update_saved_formula_variant|recipe
+RECIPE-DROP|306|DELETE|Kutubxonadan retsept chiqarish|preparationDeleteFormula|delete_saved_formula_variant|recipe_drop
+FORMULA-SHARE|307|PATCH|Buyurtmadagi retsept ulushlarini o‘zgartirish|preparationUpdateFormulaShares|update_formula_shares_in_order|formula_share
+RECIPE-SHARE|308|PATCH|Saqlangan retsept ulushlarini o‘zgartirish|preparationUpdateFormulaShares|update_formula_variant_shares|recipe_share
+PREP-MATERIAL|309|POST|Tayyorlov materiali yaratish|preparationSubmit|create_material|pr_material
+PREP-RENAME|311|PATCH|Materialni qayta nomlash|preparationRenameMaterial|rename_owned_material|pr_rename
+PREP-DELETE|312|DELETE|Materialni o‘chirish|preparationDeleteMaterial|delete_owned_material|pr_delete
+PREP-LINK|314|PATCH|Material omborlarini almashtirish|preparationSetMaterialWarehouses|update_owned_material_warehouses|pr_link
+PREP-WH|315|POST|Tayyorlov ichki omborini yaratish|preparationCreateWarehouse|create_child_warehouse|pr_wh
+PREP-WH-EDIT|316|PATCH|Ichki omborni qayta nomlash|preparationRenameWarehouse|rename_child_warehouse|pr_wh_edit
+PREP-WH-DROP|317|DELETE|Ichki omborni olib tashlash|preparationDeleteWarehouse|delete_child_warehouse|pr_wh_drop
+RECEIPT|318|POST|Tayyorlov materialini kirim qilish|preparationSubmit|receive|receipt
+ACCEPT|319|POST|Transfer materialini tayyorlovga olish|preparationAcceptTransfer|accept_received_transfer|accept
+REVERSE|320|POST|Kirimni teskari yozuv bilan qaytarish|preparationReverseReceipt|reverse_receipt|reverse
+CONSUME|321|POST|Tayyorlov materialini sarflash|preparationSubmit|consume|consume
+FORMULA|323|POST|Buyurtma retseptini yozish|preparationUpsertFormula|upsert_formula_in_order|formula
+FORMULA-DROP|324|DELETE|Buyurtma retseptini olib tashlash|preparationDeleteFormula|delete_formula_in_order|formula_drop
+RESPONSIBLE|327|POST|Material uchun mas’ulni biriktirish|preparationAssignResponsibility|assign_responsibility|responsible
+UNASSIGN|328|DELETE|Mas’ulni materialdan olish|preparationUnassignResponsibility|unassign_responsibility|unassign
+PAINT|337|POST|Bo‘yoq qaytarishga alohida talab|submitReturnedPaint|create|paint
+PAINT-CLOSE|338|POST|Qaytarilgan bo‘yoqni yakunlash|completeReturnedPaint|complete|paint_close
+PAINT-IMAGE|339|POST|Bo‘yoq dalil rasmini qo‘shish|uploadReturnedPaintImage|save_image|paint_image
+PAINT-DROP|339|DELETE|Bo‘yoq rasmini olib tashlash|deleteReturnedPaintImage|delete_image|paint_drop
+SCALE-PRINT|371|POST|Drayver bilan yorliq va material kirimi|-|print_material_receipt_driver_first|scale_print
+SCALE|372|POST|Oddiy tarozi kirimi|gscaleSimpleMaterialReceipt|receive_gscale_simple|scale
+BATCH|373|POST|RPS o‘lchash partiyasini boshlash|gscaleRpsBatchStart|start|batch
+TARE|375|POST|RPS partiyasi parametrlari va tarasini o‘zgartirish|gscaleRpsBatchUpdate|update|tare
+BATCH-STOP|377|POST|O‘lchash partiyasini to‘xtatish|gscaleRpsBatchStop|stop|batch_stop
+BATCH-PRINT|378|POST|Drayver orqali chop, kirim va partiya hisobi|gscaleRpsBatchPrint|print_prepared_material_receipt_driver_once_strict record_batch_print|batch_print
+BATCH-CONFIRM|380|POST|Mobil chopdan keyin kirim va partiya hisobi|gscaleRpsBatchClientPrintConfirm|confirm_material_receipt_client_print record_batch_print|batch_confirm
+COMBO|17|POST|Birgalikdagi mahsulot kartasi uchun kombinatsiya|adminSaveProductionCombo|save|combo
+MOLD-BLOCK|381|POST|Qolip bloki yaratish|qolipCreateBlock|upsert_warehouse|block
+MOLD-RENAME|381|PUT|Qolip blokini qayta nomlash|qolipUpdateBlock|rename_block|block_rename
+MOLD-BLOCK-DROP|381|DELETE|Bo‘sh qolip blokini olib tashlash|qolipDeleteBlock|delete_warehouse|block_drop
+MOLD-INFO|387|PUT|Qolip mahsuloti ma’lumoti|qolipSaveInformation|write_information|mold_info
+MOLD-SPEC|390|POST|Qolip va mahsulot aloqasini saqlash|qolipSaveProductSpec|upsert_product_spec|mold_spec
+MOLD-DELETE|390|DELETE|Mahsulot qoliplarini olib tashlash|qolipDeleteProductSpecs|delete_product_specs|mold_delete
+MOLD-SHARE|391|POST|Umumiy qolip to‘plamini qayta ishlatish|qolipReuseSet|reuse_shared_set|mold_share
+MOLD-PALLET-INFO|394|PUT|Qolip paddoni ma’lumoti|qolipSaveInformation|write_information|mold_info
+MOLD-ARCHIVE-INFO|397|PUT|Arxiv paddoni ma’lumoti|qolipSaveInformation|write_information|mold_info
+MOLD-PALLET|401|POST|Qolip paddoni holati yoki tarkibini o‘zgartirish|qolipPaddonAction|storage_action|mold_pallet
+MOLD-ARCHIVE|405|POST|Qolip arxivi amali|qolipArchiveAction|storage_action|mold_pallet
+MOLD-REWORK|407|POST|Qolipni qayta ishlashga yuborish|qolipSendToRework|send_reworks|mold_rework
+MOLD-RESTORE|408|POST|Qayta ishlashdan qabul qilish|qolipReturnFromRework|return_reworks|mold_restore
+MOLD-SET|410|POST|Qoliplar to‘plamini o‘zgartirish|qolipEditSet|edit_set|mold_set
+MOLD-CREATE|411|POST|Qolip to‘plami yaratish|qolipCreateSet|create_set|mold_create
+MOLD-SET-NAME|412|POST|To‘plam nomini yangilash|qolipRenameSet|rename_set|mold_name
+MOLD-PRODUCT|413|POST|Mahsulot qoliplarini tahrirlash|qolipAddProductMold qolipRemoveProductMolds|edit_product_molds|mold_product
+MOLD-TRANSFER|414|POST|Mahsulot qoliplarini o‘tkazish|qolipTransferProducts|transfer_product_specs|mold_transfer
+MOLD-BATCH|415|POST|Qolip xususiyatlarini guruhlab saqlash|qolipSaveProductSpecsBatch|upsert_product_specs|mold_batch
+MOLD-LOCATION|416|POST|Qolip joyini yozish|qolipSaveLocation|upsert_location|mold_location
+MOLD-MOVE|417|POST|Qolipni joyidan ko‘chirish|qolipMoveLocation|move_location|mold_move
+MOLD-MOVE-BATCH|418|POST|Qoliplarni guruhlab ko‘chirish|qolipMoveLocations|move_locations|mold_move
+MOLD-OUT|424|POST|Qolipni ishlab chiqarishga berish|qolipIssueCheckout|issue_checkout_from_location|mold_out
+MOLD-IN|426|POST|Foydalanilgan qolipni qaytarish|qolipReturnCheckout|return_checkout|mold_in
+WAREHOUSE|98|POST|Ishlab chiqarishga umumiy omborni saqlash|adminCreateWarehouse|upsert_warehouse|block
+WAREHOUSE-DROP|98|DELETE|Ishlab chiqarishga umumiy omborni o‘chirish|adminDeleteWarehouse|delete_warehouse|block_drop
+WAREHOUSE-ASSIGN|103|POST|Ishlab chiqarish ombori vakolatini berish|adminAssignWarehouse|assign_warehouse|wh_assign
+WAREHOUSE-REVOKE|103|DELETE|Ishlab chiqarish ombori vakolatini olish|adminUnassignWarehouse|unassign_warehouse|wh_revoke
+CALC-MATERIAL|120|PUT|Hisob-kitob materiali va tovar mosligini yozish|upsertCalculateMaterial|sync_catalog_item upsert|calc_material
+CALC-SEQUENCE|121|PUT|Hisob-kitob materiallarini tartiblash|reorderCalculateMaterials|reorder|calc_sort
+CALC-TEMPLATE|344|POST|Buyurtma ochishga xizmat qiluvchi hisob shabloni|upsertCalculateOrderTemplate|upsert|calc_template
+CALC-DROP|345|POST|Buyurtma shablonini olib tashlash|deleteCalculateOrderTemplate|delete|calc_drop
+CALC-IMAGE|346|POST|Buyurtma shabloni rasmini yozish|uploadCalculateOrderImage|save_image|calc_image
+MOLD-CELL|421|POST|Qolip katagi QRini olish yoki yaratib chop qilish|qolipPrintCellQr|cell_qr get_or_create_cell_qr|mold_cell
+LINK-CHECK|117|GET|Arizani o‘qishda holatini saqlab yarashtirish|materialLinkRequest materialLinkRequests|get reconcile_tx|link_check

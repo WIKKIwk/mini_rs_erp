@@ -1,0 +1,41 @@
+site,function,line,commit
+E:src/db/postgres_canonical_apparatus/cutover/commit.rs:16,commit,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_canonical_apparatus/cutover/mod.rs:16,collect_from_pool,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_mini_order/order_edit.rs:26,from,"Some(""55P03"") => (""order_edit_database_busy"", ""Buyurtmaga bog‘liq ma’lumotlar boshqa amal tomonidan band qilingan. Server saqlash uchun ularning bo‘shashini kutdi, ammo kutish muddati tugadi. Birozdan keyin buyurtmani qayta ochib urinib ko‘ring.""),",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_mini_order/order_edit.rs:27,from,"Some(""40P01"" | ""40001"") => (""order_edit_database_conflict"", ""Buyurtmani saqlash boshqa bir vaqtda bajarilayotgan amal bilan to‘qnashdi. Baza ushbu tahrirni bekor qildi. Buyurtmani qayta ochib, o‘zgarishlarni yana saqlang.""),",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_mini_order/order_edit.rs:409,save,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_mini_order/order_edit.rs:529,apply_scanned_roll_plan,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_mini_order/order_edit/flexo_lak.rs:20,edit_flexo_lak,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/formula_live.rs:181,formula_library_rows,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/formula_shares.rs:9,formula_write_transaction,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/history.rs:65,history,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/material_stock.rs:26,material_stock,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/materials.rs:140,update_owned_material_warehouses,"sqlx::query(""SET LOCAL lock_timeout='5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/materials.rs:389,lock_material_catalog,"sqlx::query(""SET LOCAL lock_timeout='5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/materials.rs:414,material_write_error,"Some(""55P03"" | ""40P01"") => {",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/order_formula_contents.rs:137,list_order_formula_components,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/orders.rs:78,order_list_catalog,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/orders.rs:255,order_list_detail_allowed,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/orders.rs:369,fill_order_customer,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/production_journal.rs:132,production_journal_order,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/production_journal.rs:184,production_journal_batch,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/saved_formulas.rs:54,update_saved_formula_variant,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/warehouses.rs:192,lock_warehouses,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/warehouses.rs:266,warehouse_write_error,"Some(""55P03"" | ""40P01"") => PreparationError::Conflict(",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation/workers.rs:268,preparation_teams,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation_parts/list_responsibilities.rs:299,begin,"sqlx::query(""SET LOCAL lock_timeout = '5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_preparation_parts/stock_snapshot.rs:24,snapshot_inner,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_production_map/layer_roll_readings.rs:316,layer_roll_journal,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_production_map/output_stats.rs:15,load,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_production_map/qolip/returns.rs:19,qolip_return_holds,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_production_map/sequence_move.rs:12,db_error,"Some(""40001"" | ""40P01"") => ProductionMapError::QueueReorderConflict,",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_production_map/sequence_move.rs:45,commit_once,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL READ COMMITTED"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_qolip/checkouts_parts/restore_checkout_location_tx.rs:88,return_checkout_once,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL READ COMMITTED"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_qolip/management.rs:158,list,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_qolip/paddons.rs:26,db,"Some(""23505"" | ""23503"" | ""23514"" | ""40001"" | ""40P01"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_qolip/paddons.rs:182,read,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_raw_material_split.rs:200,read_snapshot,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_raw_material_split.rs:288,split,"sqlx::query(""SET LOCAL lock_timeout='5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_raw_material_split.rs:613,report_issue,"sqlx::query(""SET LOCAL lock_timeout='5s'"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_waste_bins/read.rs:350,detail_for_operator,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68
+E:src/db/postgres_waste_bins/read.rs:386,list_with_scope,"sqlx::query(""SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"")",a4c946315f2d6e396b963132516a84e81c87dc68

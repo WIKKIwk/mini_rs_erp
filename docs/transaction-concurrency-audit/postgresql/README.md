@@ -1,0 +1,37 @@
+# 4. PostgreSQL chegarasi
+
+ERP `src/db/postgres_parts/part_01.rs:1-13`. Poolning koddagi boshlang‘ich chegaralari 2 va 16, ulanishni kutish 500 ms. Bu SQL uchun lock timeout emas. Server muhiti qiymatlarni almashtirishi mumkin. `part_02.rs:2-24` migratsiya va tarixi. `.tools/postgres-data/PG_VERSION` da 18. Ishlayotgan server konfiguratsiyasi, aniq minor versiyasi, joriy schema, replikatsiya va izolyatsiya o‘qilmadi.
+
+[Registr](registry.csv) dagi 242 PostgreSQL migratsiyasi kod tartibida. [DDL](ddl.csv) da 1 578 ta yuqori darajadagi tegishli e’lon, o‘zgarish yoki olib tashlash. [Jadvallar](relations.csv) da SQL yo‘llaridagi 169 nomga migratsiyalardan dalil bor. View va order raqami sequence ham kiradi. `DDL-0100-5` — 0100 fayli 5-satr. `later_drop` aynan nomlangan obyektga keyingi DROP topilganda to‘ladi. ALTER ichidagi almashtirish, dinamik buyruq, DO bloki, qo‘shimcha trigger effekti va FK cascade uchun yakuniy qaror migratsiya zanjiridan. Indeks va cheklov nomini bir-biri bilan tenglashtirmang. EXCLUDE uchun aniq e’lon topilmadi.
+
+## Himoyani talqin qilish
+
+- `SESSION_DEFAULT` uchun asosiy ssenariy [READ COMMITTED](https://www.postgresql.org/docs/18/transaction-iso.html). Har yangi operator yangi snapshot olishi mumkin. Bir satrga UPDATE kutgach shartni yangi versiyaga qayta qo‘llaydi. Avval Rustda tayyorlangan qiymat yoki boshqa jadval bo‘yicha oldingi qaror o‘z-o‘zidan yangilanmaydi. Ikki SELECT orasida qiymat yoki to‘plam o‘zgarishi mumkin. RR va Serializable uchun shu jadvalni ko‘chirib ishlatmang.
+- [Satrdagi va advisory qulflar](https://www.postgresql.org/docs/18/explicit-locking.html) kutishni belgilaydi. Mavjud bo‘lmagan satrni FOR UPDATE band qilmaydi. FOR SHARE boshqa SHARE o‘qishga mos, oddiy o‘zgartiruvchi yozuvga to‘sqinlik qiladi. KEY SHARE kalit o‘zgarmaydigan hamma UPDATE ni to‘xtatmaydi. Transaction advisory bir xil kalitdan foydalanadigan tomonlarga ta’sir qiladi va TX bilan tugaydi. Aralash tartibda deadlock va abort mumkin.
+- [UNIQUE tekshiruvi](https://www.postgresql.org/docs/18/indexes-unique.html) bir vaqtda hali commit qilinmagan mos qiymatni kutishi mumkin. NULL semantikasi, kalit va partial WHERE to‘liq mos bo‘lsin. [ON CONFLICT](https://www.postgresql.org/docs/18/sql-insert.html) tanlangan conflict target bilan ishlaydi. DO NOTHING va shartli DO UPDATE nol yozuv qoldirishi mumkin. [UPDATE](https://www.postgresql.org/docs/18/sql-update.html) nol satrga tegishi avtomatik SQL xatosi bermaydi. `rows_affected` yoki RETURNING natijasini caller ishlatishi kerak. [CHECK va FK](https://www.postgresql.org/docs/18/ddl-constraints.html) bitta yozuv qiymati va aloqa mavjudligini cheklaydi. Turli satrlar yig‘indisini alohida tekshirish zarur.
+- [SQLSTATE](https://www.postgresql.org/docs/18/errcodes-appendix.html) bo‘yicha 40001 serialization failure, 40P01 deadlock, 55P03 lock mavjud emas, 23505 UNIQUE, 23503 FK, 23514 CHECK yoki shu kodli raise. [Qayta bajarish](https://www.postgresql.org/docs/18/mvcc-serialization-failure-handling.html) uchun butun qaror va TXni yangidan qurish zarur. 23505 doim vaqtinchalik xato emas. Commitning natijasi noma’lum bo‘lsa avval saqlangan dalil tekshiriladi.
+- `E:src/db/postgres_production_map_parts/maps.rs:26-38` da `nextval` bilan olingan raqam rollbackda qaytarilmaydi. [PG18 izolyatsiya bo‘limi](https://www.postgresql.org/docs/18/transaction-iso.html). Bo‘shliqni ikki marta yaratilgan buyurtma deb hisoblamang.
+
+## Repo bo‘yicha izolyatsiya va qayta urinish
+
+[Manba satrlari](isolation-retry.csv). `src/db/postgres_` prefiksli yo‘llar.
+
+| Yo‘l | Xulosa |
+|---|---|
+| `production_map/sequence_move.rs:10-110` | SET READ COMMITTED ataylab ishlatiladi. Candidate → tartiblangan lock → receipt va yangi candidate. Olingan to‘plamdan tashqari order kirsa conflict. Eng ko‘pi uchta to‘liq `commit_once`. 40001 va 40P01 faqat `db_error` ga uzatilgan yo‘lda shu turga aylanadi. `production_map/transaction_locks.rs:107-116` lock xatosini StoreFailed ga aylantiradi. Barcha xatolar qayta urinishga yetib bormaydi. |
+| `production_map/layer_roll_readings.rs:312-319`, `preparation/production_journal.rs:132,184`, `raw_material_split.rs:200` | RR snapshotni o‘qishlar uchun. Keyin boshqa POST qilinganida snapshot saqlanmaydi. `raw_material_split.rs:288,613` yozishga 5 s lock_timeout beradi. |
+| `canonical_apparatus/cutover/commit.rs:16` | SERIALIZABLE alohida cutoverda. Oddiy queue, receipt va runtime apparat o‘zgarishlariga yoyilmadi. |
+| `mini_order/order_edit.rs:26-27`, `preparation/warehouses.rs:266`, `preparation/materials.rs:414`, `qolip/paddons.rs:26` | Ba’zi xatolar biznes conflictga tarjima qilinadi. Bu avtomatik retry isboti emas. `preparation_parts/list_responsibilities.rs:299` owner qulfi uchun cheklangan kutish. Umumiy 40001/40P01 recovery sikli aniqlanmadi. |
+
+## Migratsiyadan keyingi haqiqiy shartlar
+
+| Obyekt | Kuchli tomon va chegarasi |
+|---|---|
+| `0065:1658,1680-1685` → `0066:771-774,914-922`, `0072:16` | Queue kaliti va ochiq session cheklovi canonical apparatus hamda order juftiga tegishli. Ochiq session partial predicate active, paused, frozen va roll_detached holatlarini oladi. Alohida orderlar uchun apparat limiti emas. Pending issue bir juftga bitta. `0120:26` live preflightni apparatning o‘zida cheklaydi. |
+| `0146:1-55`, `0217:2-41` | Ish qilinsa resume checkpointi session payloadidan olinadi. O‘zining resume progress hodisasi istisno. Qatlam o‘qishida (session,layer,revision) kaliti va ochiq hisoblagich bilan completed bo‘lishga trigger qarshi. `production_map/progress/helpers.rs:128-168` maxsus xatoni ajratadi. |
+| `0047`, `0092:577-579`, `0184` | Batch correction revision tarixi, Rezka lineage endi payload orqali. Eski 0085 jadvalini himoya sifatida sanamang. Skan uchun faol (session,batch) yagona, turli sessiyalar bo‘ylab yagona batch egasini bu indeksning o‘zi ta’minlamaydi. |
+| `0062:13-16`, `0144:30`, `0142:17-42` | Stock va assignmentda registrsiz shtrix, teskari sarf hodisasiga partial unique. Layer remainder origin bir marta. Trigger eski raw yoki progress yorlig‘ini tiklashga qarshi aniq maydonlarni tekshiradi. |
+| `0097:12-48` → `0098` → `0100:5-31` → `0242:6-27` | Parent stock UNIQUE va FK RESTRICT, eski ota rulon nol va consumed bo‘lib qoladi. `source = output + waste + difference`. Oddiy tarmoqda difference nol. Istisnoda issue, egasi va miqdorlar trigger bilan mos bo‘ladi. Yangi kalit (owner_role,owner_ref,request_id). Ishchi issue bilan yakunlay olmaydi. `raw_material_split.rs:320-432,467-596` da chiqishlar yig‘indisi Rustda hisoblanadi, bolalar shu TXda. Headerning o‘zi har bir child yig‘indisini tekshirmaydi. |
+| `0093:23-48`, `0229:9-21`, `0231:1-40` → `0241:17-36` | Sarf owner va order bo‘yicha. Ishchi ochiq a’zoligi bitta. Bichim ishining kaliti team, submitted_by, request. Event job+revision va job+request. Jamoa cheklovi in_progress yoki paused, roll_detached bo‘lmagan holatga tegishli. Yagona «barcha ishlar» limiti sifatida ishlatilmaydi. |
+| `0044:31`, `0206:9`, `0208:30-32,74`, `0210:7` | Paddonda ochiq batch, raw paddonda faol stock yagona. Chiqindi idishida reset qilinmagan sikl, apparatda muhrlanmagan sikl va cycle uchun receipt bilan warehouse credit alohida cheklangan. |
+| `0174:24-56,70-76,93-118,132-138` | Qolip storage guard normallashtirilgan kodlarni tartiblab advisory oladi. Arxiv yoki paddondagi qolipga ayrim mutatsiyalar 23514 oladi. History va jobga alohida triggerlar qo‘yilgan. Trigger ichida ham boshqa satrlar olinishi deadlock tekshiruviga kiradi. |
