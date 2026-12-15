@@ -1,0 +1,45 @@
+CAP,Code,PM scenario,Role,Low mask,High mask,Low package,High package,Fresh low,Fresh high,Bearer ERP low,Bearer ERP high,Route low,Route high,UI low,UI high,Action,PM at action
+CAP-01,waste.receive,X457-W,chiqindi_qabulchi,2,3,CAP-02,CAP-01 CAP-02,0,1,0,1,L,1,L,1,Quti va tanlangan sikl tafsiloti,∅
+CAP-02,metalayzer.access,X455-Z,metalayzer,1,3,CAP-01,CAP-01 CAP-02,0,1,0,1,L,1,L,1,Operatorning bo‘sh quti tanlovi,PM-032
+CAP-03,rezka.master.access,X259-D,admin,2,3,CAP-04,CAP-03 CAP-04,1,1,0,1,0,0,0,0,Erkin ko‘chirish sozlamasi,∅
+CAP-04,brigader.access,X008-B,brigader,2,3,CAP-13,CAP-04 CAP-13,0,1,0,1,L,1,L,1,Yangi ishlab chiqarish xodimiga paket berish,PM-003
+CAP-05,sales.access,X573-S,sales_manager,1,17,CAP-01,CAP-01 CAP-05,0,1,0,1,L,1,L,1,Yangi login orqali profil olish,∅
+CAP-06,production.map.read,X163-D,admin,64,66,CAP-45,CAP-06 CAP-45,1,1,0,1,1,1,0,1,Ishchi skani uchun waiting WIP ro‘yxati,∅
+CAP-07,production.order.create,X077-D,admin,4,6,CAP-08,CAP-07 CAP-08,1,1,0,1,1,1,1,1,Kalkulyatordan xarita bilan order ochish,∅
+CAP-08,production.order.edit,X088-D,admin,2,6,CAP-06,CAP-06 CAP-08,1,1,0,1,1,1,0,1,Ochiq orderni qayta hisoblab saqlash,∅
+CAP-09,production.map.edit,X073-D,admin,2,6,CAP-06,CAP-06 CAP-09,1,1,0,1,1,1,1,1,Tahrir uchun revision va qulflangan tugunlar,"PM-006, PM-007"
+CAP-10,raw_material.split,X363-H,homashyo_rezkachi,1,17,CAP-02,CAP-02 CAP-10,0,1,0,1,L,1,L,1,QR orqali tayyorlov eslatmasini olish,∅
+CAP-11,preparation.access,X074-A,aparatchi,4,12,CAP-09,CAP-09 CAP-11,1,1,0,1,1,1,1,1,Yangi mustaqil xaritani saqlash,PM-006
+CAP-12,admin.access,X085-D,admin,2,6,CAP-06,CAP-06 CAP-12,1,1,0,1,1,1,0,1,Bosqich qatnashchilarini ko‘rish,∅
+CAP-13,role.capability.read,X598-B,brigader,1,9,CAP-04,CAP-04 CAP-13,1,1,0,1,1,1,0,1,Aparatchi kartasidan apparatlarni saqlash,"PM-003, PM-045"
+CAP-14,role.capability.manage,X008-D,admin,8,12,CAP-31,CAP-14 CAP-31,1,1,0,1,1,1,1,1,Yangi ishlab chiqarish xodimiga paket berish,PM-003
+CAP-15,admin.settings.read,X569-D,admin,1,3,CAP-13,CAP-13 CAP-15,1,1,0,1,1,1,1,1,Rol oynasi uchun umumiy sozlama,PM-002
+CAP-16,admin.settings.manage,X571-D,admin,1,3,CAP-15,CAP-15 CAP-16,1,1,0,1,1,1,1,1,Standart ombor va birlikni saqlash,PM-042
+CAP-17,werka.access,X175-A,aparatchi,2,10,CAP-06,CAP-06 CAP-17,1,1,0,1,1,1,1,1,Boshqaruv oynasi · WIP yorlig‘i,∅
+CAP-20,boyoqchi.access,X573-Y,boyoqchi,1,129,CAP-01,CAP-01 CAP-20,0,1,0,1,L,1,L,1,Yangi login orqali profil olish,∅
+CAP-21,returned_paint.request.create,X431-A,aparatchi,2,3,CAP-44,CAP-21 CAP-44,1,1,0,1,1,1,1,1,Qaytim rasmini yuklash,PM-028
+CAP-22,returned_paint.request.read,X430-Y,boyoqchi,1,3,CAP-20,CAP-20 CAP-22,1,1,0,1,1,1,0,1,Kutilayotgan bo‘yoq hisobini yakunlash,PM-028
+CAP-25,catalog.item.read,X612-D,admin,64,68,CAP-47,CAP-25 CAP-47,1,1,0,1,1,1,0,1,GScale omborlar ro‘yxatini yuklash,∅
+CAP-26,catalog.item.create,X607-B,brigader,65,97,CAP-04 CAP-27,CAP-04 CAP-26 CAP-27,1,1,0,1,1,1,0,1,Kalkulyatorda mahsulot qo‘shish,PM-040
+CAP-27,catalog.item_group.read,X565-B,brigader,1,9,CAP-04,CAP-04 CAP-27,1,1,0,1,1,1,1,1,Guruhlar daraxti,PM-040
+CAP-28,catalog.item_group.manage,X567-B,brigader,1,3,CAP-04,CAP-04 CAP-28,1,1,0,1,1,1,1,1,Yangi material guruhini yaratish,∅
+CAP-29,catalog.item.bulk_move,X564-B,brigader,1,9,CAP-04,CAP-04 CAP-29,1,1,0,1,1,1,0,1,Tanlangan mahsulotlarni guruhga ko‘chirish,∅
+CAP-30,party.supplier.read,X541-D,admin,1,3,CAP-13,CAP-13 CAP-30,1,1,0,1,1,1,1,1,Rol oynasi uchun yetkazuvchilar,PM-002
+CAP-31,party.supplier.manage,X008-D,admin,1,9,CAP-04,CAP-04 CAP-31,1,1,0,0,0,1,0,1,Yangi ishlab chiqarish xodimiga paket berish,PM-003
+CAP-34,party.customer.read,X605-B,brigader,1,17,CAP-04,CAP-04 CAP-34,1,1,0,1,1,1,1,1,Tanlangan mijozga biriktirilgan mahsulotlar,PM-039
+CAP-35,party.customer.manage,X545-B,brigader,1,5,CAP-04,CAP-04 CAP-35,1,1,0,1,1,1,1,1,Aparatchi uchun asosiy katalog yozuvini yaratish,∅
+CAP-37,party.customer.code.manage,X552-B,brigader,1,9,CAP-04,CAP-04 CAP-37,1,1,0,1,1,1,1,1,Material xodimi kodini yangilash,PM-038
+CAP-39,werka.code.manage,X008-D,admin,1,33,CAP-04,CAP-04 CAP-39,1,1,0,0,0,1,0,1,Yangi ishlab chiqarish xodimiga paket berish,PM-003
+CAP-40,production.map.manage,X036-B,brigader,1,17,CAP-04,CAP-04 CAP-40,1,1,0,1,1,1,0,1,Yangi mashina yaratish,∅
+CAP-41,factory.location.manage,X049-B,brigader,1,3,CAP-04,CAP-04 CAP-41,1,1,0,1,1,1,1,1,Joy yaratish,∅
+CAP-42,inventory.movement.manage,X289-M,material_taminotchi,2,3,CAP-46,CAP-42 CAP-46,1,1,0,1,1,1,0,1,Inventar rulonlari izohlarini tahrirlash,∅
+CAP-43,material.paddon.pack,X287-M,material_taminotchi,10,14,CAP-42 CAP-46,CAP-42 CAP-43 CAP-46,1,1,0,1,1,1,0,1,Rulonlarni joylash uchun paddon tanlash,∅
+CAP-44,apparatus.queue.read,X149-R,rezka_master,1,3,CAP-03,CAP-03 CAP-44,1,1,0,1,1,1,0,1,Skan qilingan WIP tarixi,∅
+CAP-45,apparatus.queue.manage,X246-R,rezka_master,1,33,CAP-03,CAP-03 CAP-45,1,1,0,1,1,1,0,1,Paddon o‘chirish,PM-020
+CAP-46,gscale.catalog.read,X285-M,material_taminotchi,2,6,CAP-42,CAP-42 CAP-46,1,1,0,1,1,1,0,1,Kod bo‘yicha xomashyo paddoni,∅
+CAP-47,gscale.print,X236-B,brigader,1,65,CAP-04,CAP-04 CAP-47,1,1,0,1,1,1,0,1,Rulon QR reprintni tasdiqlash,∅
+CAP-48,rps.batch.manage,X440-D,admin,1,5,CAP-46,CAP-46 CAP-48,1,1,0,1,1,1,0,1,Batch boshlash,∅
+CAP-49,rezka.split.manage,X435-D,admin,2,10,CAP-47,CAP-47 CAP-49,1,1,0,1,1,1,1,1,Tarozi material katalogi,PM-030
+CAP-50,qolip.manage,X534-A,aparatchi,2,34,CAP-06,CAP-06 CAP-50,1,1,0,1,1,1,0,1,Orderga ulangan qolip QR ni qayta chiqarish,PM-034
+CAP-51,raw_material.rule.manage,X216-B,brigader,17,529,CAP-04 CAP-27,CAP-04 CAP-27 CAP-51,1,1,0,1,1,1,0,1,"Material turi, scan va rulon qoidalarini o‘zgartirish",PM-052
+CAP-52,raw_material.assign,X213-B,brigader,1,3,CAP-04,CAP-04 CAP-52,1,1,0,1,1,1,0,1,Material so‘rovi · approve,∅
