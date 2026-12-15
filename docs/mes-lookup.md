@@ -1,19 +1,23 @@
 # MES bo‘yicha kerakli qoida va testni topish
 
-Yo‘llar ERP ildizidan berilgan. V2 papkasida qidiruv uchun `D=../mini_rs_erp/docs` ishlat. Bitta amal, rol va holatni tanla. Katta CSV yoki JSON faylidan faqat mos satr yoki obyektni ol.
+Buyruqlarni ERP yoki V2 ildizida bajar. Bitta amal, rol va holatni tanla. Katta CSV yoki JSON faylidan faqat mos satr yoki obyektni ol.
 
 ## Misol
 
-Rezka master boshlagan ishni aparatchi davom ettirib, qayta pauza qilmoqda. ERP papkasida quyidagi buyruqlar qoidani, rollar tartibini va testlarni ko‘rsatadi.
+Rezka master boshlagan ishni aparatchi davom ettirib, qayta pauza qilmoqda. Quyidagi buyruqlar qoidani, rollar tartibini va testlarni ko‘rsatadi.
 
 ```sh
 D=docs
+[ -f "$D/mes-lookup.md" ] || D=../mini_rs_erp/docs
 rg -i -m 6 '^\| \[BR-.*Re-pause' "$D/business-rules/INDEX.md"
 rg -m 6 '^CR-REPAUSE-[0-9]+,REPAUSE,[^,]*,rezka_master,[^,]*,aparatchi,' "$D/cross-role-matrix/matrix.csv" | cut -c1-200
-python3 -B "$D/cross-role-regression/scripts/selection.py" CR-REPAUSE-004
+rg '^CR-REPAUSE-(004|001|009),' "$D/cross-role-regression/coverage-after.csv"
+python3 -B "$D/cross-role-regression/scripts/selection.py" CR-REPAUSE-004 CR-REPAUSE-001 CR-REPAUSE-009
 ```
 
-[BR-PAUSE-005](business-rules/rules/pause.md#br-pause-005) nazorat nuqtasini, [BR-PAUSE-006](business-rules/rules/pause.md#br-pause-006) amalni tekshiradi. Teskari yo‘nalish va eskirgan `resume_id`ni ham solishtir. Boshqa vazifada izlanayotgan amal va rollarni almashtir.
+[BR-PAUSE-005](business-rules/rules/pause.md#br-pause-005) nazorat nuqtasini, [BR-PAUSE-006](business-rules/rules/pause.md#br-pause-006) amalni tekshiradi. `004` so‘ralgan yo‘nalishni, `001` teskari yo‘nalishni, `009` esa ishni ikkinchi aparatchi davom ettirgach, birinchisi qayta pauza qilishga urinishini qamraydi. Boshqa vazifada amal va rollarga mos ID’larni tanla.
+
+[Matritsa](cross-role-matrix/matrix.csv) dastlabki auditni aks ettiradi. Test qo‘shishdan oldin shu ID’ni [keyingi qamrov jadvali](cross-role-regression/coverage-after.csv) va joriy testlardan qidir. Masalan, `CR-REPAUSE-004` uchun dastlab `NOT_COVERED`, keyin `COVERED` qayd etilgan. `erp_runtime`, `v2_runtime` va `pg_runtime`ni alohida o‘qi. `LAYER_ONLY` faqat shu qatlamni bildiradi. `NOT_EXECUTED` sinov bajarilmaganini bildiradi.
 
 ## Qaysi manba kerak
 
@@ -26,6 +30,6 @@ python3 -B "$D/cross-role-regression/scripts/selection.py" CR-REPAUSE-004
 | Qayta so‘rov yoki parallel yozuv nima qiladi | [Tranzaksiya chegarasi](transaction-concurrency-audit/transaction-boundaries.csv) va [takroriy so‘rov](transaction-concurrency-audit/idempotency-matrix.csv) uchun bir xil amal ID’si |
 | WIP qayerdan kelgan, sarflangan yoki qaytarilganmi | [WIP amallari](cross-role-matrix/operations/04-wip.md), [material auditi chegarasi](material-flow-audit/PROGRESS.md) va tanlangan BR kartasidagi saqlash kodi |
 
-[selection.py](cross-role-regression/scripts/selection.py) buyruqlarni faqat chiqaradi. Kerakli testni o‘z reposida bajar. Natija bo‘lmasa yoki faqat bir qatlam sinalgan bo‘lsa, joriy kod va testlardan qidir. PostgreSQL uchun ERP yo‘riqnomasidagi ajratilgan sinov muhiti shart.
+[selection.py](cross-role-regression/scripts/selection.py) faqat auditda o‘tgan yangi mustaqil testlarning buyruqlarini chiqaradi. Bitta repo uchun `--repo ERP` yoki `--repo V2` qo‘sh. Kerakli buyruqni o‘z reposida bajar va tanlangan test haqiqatan ishlaganini tekshir. Natija bo‘lmasa, mavjud testlarni ham koddan qidir. PostgreSQL uchun ERP yo‘riqnomasidagi ajratilgan sinov muhiti shart.
 
 Auditlar vaqt bo‘yicha cheklangan, ayrimlari tugallanmagan. `VERIFIED` faqat sinalgan holatga tegishli. `UNKNOWN` yoki `CONFLICT`ni avtomatik talabga aylantirma. Joriy talab, kod va testdagi aniq tekshiruvni solishtir. Qoidani o‘zgartirsang, ta’sirlangan test va eskirgan amaldagi ko‘rsatmani mosla. Tarixiy audit natijalarini saqla.
