@@ -8,6 +8,7 @@ Rust chaqiruvlarini tekshirganda `use … as` (alias), `pub use` (re-export) va 
 
 ## Biznes mantiqi o‘zgarganda
 
+- [MES qidiruv yo‘riqnomasi](docs/mes-lookup.md) orqali [BR indeksidan](docs/business-rules/INDEX.md) faqat tegishli amalni top. Rol almashsa CR ssenariysini tanla. Masalan, `python3 -B docs/cross-role-regression/scripts/selection.py CR-REPAUSE-004 --repo ERP` test buyrug‘ini ko‘rsatadi. Uni bajarib, joriy natijani tekshir.
 - Avval bitta amal uchun ijrochi, obyekt egasi, boshlang‘ich holat va kutilgan natijani aniqlab ol. Kodni o‘zgartirishdan avval ruxsat berilgan va rad etilgan misollarni qabul testlarida ifodala. Rad etilganda yozuv yoki holat o‘zgarmasligini ham tekshir.
 - API chaqiruvini `src/http` dagi marshrut va so‘rovni bajaruvchi funksiyadan `src/core` orqali `src/db` yoki `src/store` gacha kuzat. Umumiy funksiyaga boshqa yo‘ldan kiradigan chaqiruvchilarni ham tekshir.
 - Mobil shartnoma o‘zgarsa, [V2 yo‘riqnomasi](../accord_mobile_v2/AGENTS.md) bo‘yicha tegishli so‘rov va javob testlarini tekshir. Menyu yashirilgani server uchun ruxsat tekshiruvi bo‘la olmaydi.
