@@ -10,6 +10,10 @@ use std::sync::Arc;
 const PRESS: &str = "apparatus:default:bosma_7";
 const LAM: &str = "apparatus:default:asset-007";
 const CUT: &str = "apparatus:default:asset-010";
+#[path = "support/cross_role_db.rs"]
+mod cross_role_db;
+#[path = "work_reactivation/cross_role.rs"]
+mod cross_role;
 #[path = "work_reactivation/reclose.rs"]
 mod reclose;
 #[path = "work_reactivation/continuation.rs"]
@@ -88,7 +92,14 @@ impl Fixture {
         final_complete: bool,
         completion_actor: QueueActionActor,
     ) -> Self {
-        let pool = pool().await;
+        Self::with_seed_pool(pool().await, apparatus, final_complete, completion_actor).await
+    }
+    async fn with_seed_pool(
+        pool: sqlx::PgPool,
+        apparatus: &'static str,
+        final_complete: bool,
+        completion_actor: QueueActionActor,
+    ) -> Self {
         let store = Arc::new(PostgresProductionMapStore::new(pool.clone()));
         let service = ProductionMapService::new(
             store.clone(),

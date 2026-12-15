@@ -124,7 +124,7 @@ async fn runtime_service(f: &Fixture) -> ProductionMapService {
     )
 }
 
-async fn claim_output_downstream(f: &Fixture, status: &str) -> String {
+pub(super) async fn claim_output_downstream(f: &Fixture, status: &str) -> String {
     let id = format!("downstream-{}", f.order);
     let mut output = f.store.progress_batch(&f.output).await.unwrap().unwrap();
     output.wip_status = match status {
