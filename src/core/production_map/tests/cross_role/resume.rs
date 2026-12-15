@@ -161,11 +161,23 @@ impl CutRun {
                 );
             }
         }
+        let same_worker = if who.0 == R1.0 {
+            "CR-REPAUSE-005"
+        } else {
+            "CR-REPAUSE-002"
+        };
         self.resume(who, &[CUT.into()])
             .await
-            .expect("next ordinary Resume");
-        let next = re_pause::control(&self.current().await).expect("next checkpoint");
-        assert_ne!(next.resume_id, token, "{id}");
+            .unwrap_or_else(|err| panic!("{same_worker} after {id}: Resume {err:?}"));
+        let next = re_pause::control(&self.current().await).unwrap_or_else(|| {
+            panic!("{same_worker} after {id}: ordinary Cut Resume must issue a new checkpoint for {who:?}")
+        });
+        assert_eq!(
+            (next.worker_role.as_str(), next.worker_ref.as_str()),
+            who,
+            "{same_worker} after {id}"
+        );
+        assert_ne!(next.resume_id, token, "{same_worker} after {id}");
     }
 }
 
