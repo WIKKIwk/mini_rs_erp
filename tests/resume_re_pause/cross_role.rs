@@ -67,15 +67,7 @@ async fn seed(f: &Fixture, original: &QueueActionActor) -> OrderRunSession {
 }
 
 async fn rows(f: &Fixture) -> Value {
-    sqlx::query_scalar(r#"
-        SELECT jsonb_build_object(
-          'sessions', (SELECT jsonb_agg(to_jsonb(t) ORDER BY session_id) FROM mini_order_run_sessions t WHERE order_id=$1),
-          'queue', (SELECT jsonb_agg(to_jsonb(t) ORDER BY canonical_apparatus_id) FROM mini_queue_states t WHERE order_id=$1),
-          'actions', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM mini_queue_action_events t WHERE order_id=$1),
-          'history', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM mini_order_progress_events t WHERE order_id=$1),
-          'batches', (SELECT jsonb_agg(to_jsonb(t) ORDER BY batch_id) FROM mini_progress_batches t WHERE order_id=$1),
-          'materials', (SELECT jsonb_agg(to_jsonb(t) ORDER BY event_id) FROM mini_raw_material_events t WHERE order_id=$1))
-    "#).bind(&f.order).fetch_one(&f.pool).await.unwrap()
+    cross_role_db::execution_rows(&f.pool, &f.order).await
 }
 
 async fn current(f: &Fixture) -> OrderRunSession {

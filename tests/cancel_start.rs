@@ -1,5 +1,11 @@
 #![cfg(feature = "verification")]
 //! Every mutation runs against an explicitly supplied disposable database.
+
+#[path = "support/cross_role_db.rs"]
+mod cross_role_db;
+#[path = "cancel_start/cross_role.rs"]
+mod cross_role;
+
 use mini_rs_erp::{
     core::{apparatus_standard::*, production_map::*},
     db::{postgres, postgres_production_map::PostgresProductionMapStore},

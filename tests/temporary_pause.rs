@@ -8,6 +8,8 @@ use queue_state::ApparatusQueueAction as Action;
 
 #[path = "temporary_pause/capacity.rs"]
 mod capacity;
+#[path = "temporary_pause/cross_role.rs"]
+mod cross_role;
 
 const PRESS: &str = "apparatus:default:bosma_7";
 const CUT: &str = "apparatus:default:asset-010";
