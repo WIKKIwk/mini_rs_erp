@@ -210,10 +210,10 @@ impl From<super::production_map::ProductionMapError> for OrderEditError {
 
 /// The edit changes calculation inputs, never the route. Reject inputs that
 /// require a different operation or cannot fit any existing route candidate.
-pub(crate) fn validate_route(
+pub(crate) fn prepare_route(
     original: &CalculateOrderTemplate,
     template: &CalculateOrderTemplate,
-    map: &ProductionMapDefinition,
+    map: &mut ProductionMapDefinition,
     apparatus: &[super::apparatus_standard::RuntimeApparatusConfiguration],
 ) -> Result<(), OrderEditError> {
     use super::apparatus_standard::{
@@ -248,16 +248,6 @@ pub(crate) fn validate_route(
     if template.roll_count.is_none_or(|count| count <= 0) {
         return Err(invalid(
             "Rang soni kiritilmagan yoki 0 dan katta emas. 0 dan katta rang sonini kiriting",
-        ));
-    }
-    if original.item_code != template.item_code
-        && map
-            .nodes
-            .iter()
-            .any(|node| !node.item_code.trim().is_empty())
-    {
-        return Err(OrderEditError::Invalid(
-            "Production map bosqichlari avvalgi mahsulotga bog‘langan. Boshqa mahsulot tanlab saqlab bo‘lmaydi; avvalgi mahsulotni qayta tanlang".into(),
         ));
     }
     let catalog = apparatus
@@ -348,6 +338,54 @@ pub(crate) fn validate_route(
                 ));
             }
         }
+    }
+    bind_edited_product(original, template, map)
+}
+
+// The catalog validates the revision before route preparation. A new SKU
+// may replace the same combo's end product, never a fixed stage input.
+fn bind_edited_product(
+    original: &CalculateOrderTemplate,
+    template: &CalculateOrderTemplate,
+    map: &mut ProductionMapDefinition,
+) -> Result<(), OrderEditError> {
+    use super::production_map::ProductionMapNodeKind;
+
+    if let Some(previous) = &original.combo {
+        let same_combo = template.combo.as_ref().is_some_and(|next| {
+            previous.id == next.id
+                && original.customer_ref == template.customer_ref
+                && previous.item_code == original.item_code
+                && next.item_code == template.item_code
+                && map.combo.as_ref() == Some(next)
+        });
+        if !same_combo {
+            return Err(OrderEditError::Locked(
+                "Buyurtmani boshqa komboga o‘tkazib bo‘lmaydi",
+            ));
+        }
+    }
+    if original.item_code == template.item_code {
+        return Ok(());
+    }
+
+    let mut end_product = None;
+    for node in &mut map.nodes {
+        if node.item_code.trim().is_empty() {
+            continue;
+        }
+        if original.combo.is_none()
+            || node.kind != ProductionMapNodeKind::End
+            || node.item_code != original.item_code
+        {
+            return Err(OrderEditError::Invalid(
+                "Production map bosqichlari avvalgi mahsulotga bog‘langan. Boshqa mahsulot tanlab saqlab bo‘lmaydi; avvalgi mahsulotni qayta tanlang".into(),
+            ));
+        }
+        end_product = Some(node);
+    }
+    if let Some(node) = end_product {
+        node.item_code.clone_from(&template.item_code);
     }
     Ok(())
 }

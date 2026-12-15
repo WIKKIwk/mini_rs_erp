@@ -281,7 +281,7 @@ pub async fn production_map_order_edit(
             }
         }
     }
-    crate::core::order_edit::validate_route(&current.template, &template, &map, &apparatus)
+    crate::core::order_edit::prepare_route(&current.template, &template, &mut map, &apparatus)
         .map_err(opened_order_edit_error)?;
     let prepared = state
         .production_maps
