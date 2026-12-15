@@ -1,4 +1,5 @@
 repo,stage,suite,passed,failed,ignored,not_executed,command,log_sha256,context
+ERP,NEW,FINISH-R,2,0,0,0,accord-ssd erp env CARGO_BUILD_JOBS=1 MOBILE_API_CALCULATE_ORDER_STORE_PATH=:memory: MOBILE_API_CALCULATE_MATERIAL_STORE_PATH=:memory: cargo test --offline --locked --features verification --lib -- '::cross_role::finish::' 'queue_progress::cross_role::completion::' --test-threads=1,affd5e60bca9bd06bab014d967b46ded5d2429db056b8f5925ba9b99e6d20d09,Checkout
 ERP,NEW,REOPEN-PG,0,0,0,4,accord-ssd erp env CARGO_BUILD_JOBS=1 cargo test --offline --locked --features verification --test work_reactivation -- --list,fa6194cc74a5962b43bdb82dfc483e770e41f01fb8ec5263c57d470211f3b618,Checkout
 ERP,NEW,ROUTE-PG,0,0,0,2,accord-ssd erp env CARGO_BUILD_JOBS=1 cargo test --offline --locked --features verification --test resume_re_pause -- --list,74153bbd435594a4b9d044a0c88c0906b741d8c5dae733c71333b7b80273cbeb,Checkout
 ERP,NEW,ROUTE-R,7,0,0,0,accord-ssd erp env CARGO_BUILD_JOBS=1 cargo test --offline --locked --features verification --lib -- '::cross_role::resume::' --test-threads=1,d7ab550546382a1a79269b1d75ccc3d49904165bdf905ef0829a92b6d23bcf68,Checkout

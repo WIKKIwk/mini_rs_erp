@@ -1705,6 +1705,8 @@ BASELINE,E19,ERP,src/lib.rs,core::production_map::automatic::tests::flexo_lak_ro
 BASELINE,E19,ERP,src/lib.rs,core::production_map::participants::tests::stage_participants_distinguishes_starter_handoff_and_current_work,PASSED,
 BASELINE,E19,ERP,src/lib.rs,http::admin_route_tests::qolip_cell_qr::qolip_cell_qr_lookup_forbidden_block_does_not_create_qr_row,PASSED,
 BASELINE,E19,ERP,src/lib.rs,http::router::mobile::sales::tests::sales_scope_allows_planning_and_rejects_operational_methods,PASSED,
+NEW,FINISH-R,ERP,src/lib.rs,core::production_map::tests::service_flow::cross_role::finish::beginning_the_reopened_cut_cycle_spends_its_reclose_authority,PASSED,
+NEW,FINISH-R,ERP,src/lib.rs,http::admin_route_tests::queue_progress::cross_role::completion::a_second_reviewer_cannot_reverse_a_completed_cut_decision,PASSED,
 NEW,REOPEN-PG,ERP,tests/work_reactivation.rs,cross_role::cut_reopen_binds_preview_to_requester_and_keeps_completed_history,NOT_EXECUTED,No dedicated PostgreSQL
 NEW,REOPEN-PG,ERP,tests/work_reactivation.rs,cross_role::lamination_reopen_never_takes_the_next_workers_cut_roll,NOT_EXECUTED,No dedicated PostgreSQL
 NEW,REOPEN-PG,ERP,tests/work_reactivation.rs,cross_role::one_zero_metric_decision_is_durable_and_a_stale_reviewer_cannot_replace_it,NOT_EXECUTED,No dedicated PostgreSQL

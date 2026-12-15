@@ -2,35 +2,29 @@
 
 ## To‘xtash nuqtasi · 2026-12-15
 
-Foydalanuvchi topshirig‘i bilan ish 04-modulda to‘xtatildi. Bu oraliq natija. Faol jarayon, navbatdagi avtomatik test va push yo‘q. Production kodi, migratsiyalar va asl matritsa o‘zgartirilmadi.
+04-modulning ikki Rust sinovi va ularga tegishli 12 ta bog‘lanish tekshirildi. Bu oraliq natija. Faol jarayon, navbatdagi avtomatik test va push yo‘q. Production kodi, migratsiyalar va asl matritsa o‘zgartirilmadi.
 
 | Modul | Saralandi | Bevosita o‘tdi | Qisman | Ijro yo‘q |
 |---|---:|---:|---:|---:|
 | 01 · Resume va Re-pause | 74 | 68 | 0 | 6 |
 | 02 · Start, Cancel Start, Pause | 23 | 18 | 5 | 0 |
 | 03 · Vaqtincha yechish | 40 | 40 | 0 | 0 |
-| 04 · Finish, Reopen, Reclose va qaror | 30 | 0 | 17 | 13 |
-| Jami | 167 | 126 | 22 | 19 |
+| 04 · Finish, Reopen, Reclose va qaror | 30 | 8 | 13 | 9 |
+| Jami | 167 | 134 | 18 | 15 |
 
-- 938 dan 167 ta talab uchun dalil qayta ko‘rildi. Qolgan 771 ta holatdan 491 tasi P0, 280 tasi P1. Asl 1278 UNKNOWN ochiq qoldi. [Qamrov](coverage/metrics.csv) P0 da 241 → 367 / 1615, P1 da 97 → 97 / 938, umumiy 338 → 464 / 2553.
-- Yangi, saqlangan 28 ta Rust testidan 18 tasi o‘tdi, 10 ta PostgreSQL sinovi faqat kompilyatsiya va ro‘yxatdan o‘tdi. V2 da 54/54 test o‘tdi. 04-modulda 15 ta API va 5 ta widget testi. Oxirgi widget tanlovida 6 eski nazorat bilan 11/11. 04 uchun umumiy Flutter analyze bajarilmadi. Mavjud F3 alohida, 200 o‘rniga 403. Yangi production xatosi tasdiqlanmadi.
+- 938 dan 167 ta talab uchun dalil qayta ko‘rildi. Qolgan 771 ta holatdan 491 tasi P0, 280 tasi P1. Asl 1278 UNKNOWN ochiq qoldi. [Qamrov](coverage/metrics.csv) P0 da 241 → 375 / 1615, P1 da 97 → 97 / 938, umumiy 338 → 472 / 2553.
+- 30 ta yangi Rust testidan 20 tasi o‘tdi, 10 ta PostgreSQL sinovi faqat kompilyatsiya va ro‘yxatdan o‘tdi. V2 da 54/54 test o‘tdi. 04-modulda 15 ta API va 5 ta widget testi. Oxirgi widget tanlovida 6 eski nazorat bilan 11/11. V2 da `completion_test.dart` ichidagi `if` bloki tuzatildi. Flutter tahlili xatosiz o‘tdi. Mavjud F3 alohida, 200 o‘rniga 403. Yangi production xatosi tasdiqlanmadi.
 - [Mutatsiyalar](coverage/mutation-scores.csv) 44 ta to‘liq tekshirilgan holatda avval 11/44, yangi 44/44. Qo‘shimcha 33 ta aniqlandi. [R01](mutation-testing/R01.md) da Rezka master → Aparatchi olib tashlanganda 267 eski test o‘tdi, 7 yangi testdan 5 tasi yiqildi. Tiklangach 274/274.
 - 18 ta mutatsiya yakuniy ballga kirmaydi. T01…T09 ning dastlabki kompilyatsiyasi va V22 ijrosi to‘xtatildi. V21 da eski va yangi testlar yiqildi, ammo tiklangach qayta ijro bo‘lmagani uchun hisoblanmadi. V21 va V22 uchun nusxadagi fayllar asl kod bilan teng. C01…C07 faqat reja. T10 hamda S01…S07 yakunlangan, tiklangan nazorat 37 + 7. [Ilk urinishlar](mutation-testing/attempts.csv) alohida saqlandi.
 - CR-RECLOSE-004 sinovida yordamchi apparatchi uchun ochiq turgan tafsilot oynasini menyu deb, bevosita Navigator.pop orqali yopib yuborgan. Alohida takrorda ham faol bo‘lmagan notice elementi xatosi chiqdi. Test har ikki roldagi haqiqiy navigatsiyani va ekrandagi yopish tugmasini ishlatgach o‘tdi. Istisno tekshiruvi saqlandi.
 
-### Keyingi sessiyada davom etish
+### 04-modul natijasi va qolgan tekshiruvlar
 
-1. Yangi topshiriq berilgach 04-moduldan davom etish kerak. ERP ishchi daraxtida [finish.rs](../../../src/core/production_map/tests/cross_role/finish.rs), [completion.rs](../../../src/http/admin_route_tests/queue_progress/cross_role/completion.rs) va ularning `mod.rs` hamda `queue_progress/cross_role.rs` dagi ro‘yxatlari commit qilinmagan. Bu ikki yangi Rust testi hali kompilyatsiya va ijrodan o‘tmagan, yuqoridagi sonlarga qo‘shilmagan. Birinchi tekshiruv uchun quyidagi buyruq yetarli.
+- [Ikkita Rust testi](modules/finish.md#rust-sinovlari) o‘tdi. 8 ta CR-APPROVE holati bevosita, 4 ta CR-RECLOSE holati xizmat qatlamida tekshirildi. [FINISH-R buyrug‘i](coverage/test-commands.csv) va [ssenariy bog‘lanishlari](scenario-test-map.csv) yangilandi. Eski `04-unverified.patch`ni qo‘llamang.
+- [PostgreSQL](blocked/README.md) sinovlari uchun ajratilgan server manzili yo‘q. [Reclose sinovi](../../tests/work_reactivation/cross_role.rs#L210) birinchi Resume boshqa xodimdan kelishini kutadi. Xotiradagi sinovda yangi chiqimsiz bu qadam rad etildi. PostgreSQL tekshiruvida ham dastlabki holatni alohida tekshirish lozim.
+- [18 ta mutatsiya](mutation-testing/README.md) va [05–14 modullar](PRIORITY.md) qoldi. Avvalgi jurnallar va generatorlar SSD dagi `Accord_project/.tools/flutter-tmp/accord-crr.P0KV7kLQ` vaqtinchalik papkasida. Eski generatorlar FINISH-R natijalarini o‘chirib yuborishi mumkin. Manba sifatida commitdagi CSV fayllardan foydalan.
 
-```sh
-accord-ssd erp env CARGO_BUILD_JOBS=1 MOBILE_API_CALCULATE_ORDER_STORE_PATH=:memory: MOBILE_API_CALCULATE_MATERIAL_STORE_PATH=:memory: cargo test --offline --locked --features verification --lib -- '::cross_role::finish::' 'queue_progress::cross_role::completion::' --test-threads=1
-```
-
-2. 04 Rust natijasi tekshirilgach uning mappingini qo‘shish va faqat tayyor testlarni commit qilish kerak. V2 ning so‘nggi tahlili va [uzilgan rejalardagi](mutation-testing/README.md) 18 mutatsiya alohida qolgan. Asosiy checkoutda mutatsiya qilinmaydi. SQL uchun faqat tasdiqlangan [alohida test serveri](blocked/README.md) mumkin.
-3. SSD dagi vaqtinchalik `Accord_project/.tools/flutter-tmp/accord-crr.P0KV7kLQ` ichida `04-unverified.patch`, asl so‘rov `request`, bajarish jurnallari `test/` va `results/`, oraliq generatorlar `modules/` va `refresh` saqlandi. Patch ishchi daraxtda allaqachon bor, takror qo‘llanmasin. `04-finish.py` to‘liq loyihada FINISH-R ni ham kutadi. `modules/04-finish.py` esa faqat bajarilgan va ro‘yxatga olingan testlardan foydalanadi. `START-R.log` dastlabki fixture xatosi bo‘lgan urinish. 02 va 03 uchun ishlatilgan asl koddagi o‘tgan nazorat `results/start-erp/before.new`. Vaqtinchalik fayllar yo‘qolsa commitdagi CSV va [buyruqlar](coverage/test-commands.csv) asosiy dalildir.
-4. 05 bo‘yicha faqat boshlang‘ich manbalar ochilgan. Uning biror IDsi saralangan deb olinmadi. Keyingi [05…14 modullar](PRIORITY.md) navbati saqlangan. F2 va Q3 bo‘yicha qaror chiqarilmadi.
-
-**Lokal commitlar** · ERP `3f3fbdfd`, `ac1689cb`, `2ac24c8f`, `057f3ea9`, `a388df3a`, `8f1db449`. V2 `d7e8ed9b`, `b6cedae6`, `5487c38b`, `f68a768d`.
+**Lokal commitlar** · ERP `3f3fbdfd`, `ac1689cb`, `2ac24c8f`, `057f3ea9`, `a388df3a`, `8f1db449`, `de378ab5`. V2 `d7e8ed9b`, `b6cedae6`, `5487c38b`, `f68a768d`, `66941947`.
 
 ## Avvalgi bosqichlar jurnali
 
