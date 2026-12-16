@@ -111,8 +111,13 @@ impl PreparationRezkaScope {
         .bind(&self.master)
         .fetch_optional(&mut **tx)
         .await?;
+        self.restore_layout(source, plan.map(|Json(plan)| plan))?;
+        Ok(true)
+    }
+
+    fn restore_layout(&self, source: &mut Value, plan: Option<CuttingPlan>) -> Result<(), SplitError> {
         let missing = SplitError::Invalid("Bu rulon uchun avtomatik Rezka sxemasi mavjud emas");
-        let Some(Json(plan)) = plan else { return Err(missing) };
+        let Some(plan) = plan else { return Err(missing) };
         let layout = match plan.guided_roll {
             Some(layout) => layout,
             None => {
@@ -128,7 +133,59 @@ impl PreparationRezkaScope {
             }
         };
         source["guided_roll"] = json!(layout);
-        Ok(true)
+        Ok(())
+    }
+
+    fn queue_item(&self, mut source: Value) -> Option<Value> {
+        let width = source["width_mm"].as_str()?;
+        quantity(source["length_m"].as_str()?, false).ok()?;
+        let layout = guided_roll(&source).ok()??;
+        let cut = layout.cut(width).ok()??;
+        if !self.allows_cut(&cut, quantity(width, false).ok()?) {
+            return None;
+        }
+        let row = source.as_object_mut()?;
+        row.remove("guided_roll");
+        row.remove("preparation_owner_ref");
+        row.remove("cutting_orders");
+        row.insert("lanes".into(), json!(layout.lanes));
+        Some(source)
+    }
+
+    async fn queue(&self, tx: &mut Transaction<'_, Postgres>) -> Result<Vec<Value>, SplitError> {
+        // Child rolls retain the master's receipt but have their own barcode and lanes.
+        let rows: Vec<(Value, Option<Value>)> = sqlx::query_as(&format!(
+            "SELECT {SOURCE_JSON},
+                    CASE WHEN s.payload_json->'guided_roll' IS NULL
+                          AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NULL
+                         THEN j.plan END
+             FROM mini_raw_material_stock s
+             JOIN mini_gscale_receipts receipt ON receipt.name=s.source_receipt_id
+             LEFT JOIN mini_preparation_cutting_jobs j
+               ON j.id::text=receipt.payload_json->>'cutting_job_id' AND j.submitted_by=$1
+               AND receipt.barcode=s.barcode
+               AND COALESCE(receipt.payload_json#>>'{{order_assignment,order_id}}','')=''
+             {PACKED_ROLL}
+             WHERE receipt.status='submitted' AND receipt.payload_json->>'actor_ref'=$1
+               AND receipt.payload_json->>'actor_role'=$2
+               AND (s.payload_json ? 'guided_roll' OR j.id IS NOT NULL
+                    OR (receipt.barcode=s.barcode AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NOT NULL))
+               AND {SPLITTABLE} AND {SCOPE}
+               AND NOT EXISTS (SELECT 1 FROM mini_raw_material_assignments a
+                               WHERE lower(a.barcode)=lower(s.barcode))
+             ORDER BY s.created_at,s.id",
+        ))
+        .bind(&self.master)
+        .bind("tayyorlov_masteri")
+        .bind("tayyorlov_masteri")
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows.into_iter().filter_map(|(mut source, plan)| {
+            if source["guided_roll"].is_null() {
+                self.restore_layout(&mut source, serde_json::from_value(plan?).ok()).ok()?;
+            }
+            self.queue_item(source)
+        }).collect())
     }
 
     pub(crate) fn allows_cut(&self, cut: &guided::GuidedCut<'_>, input_width: i64) -> bool {
@@ -232,8 +289,12 @@ impl PostgresRawMaterialSplitStore {
             .fetch_all(&mut *tx)
             .await?
         };
+        let mut snapshot = json!({"warehouses":warehouses,"history":history,"issues":issues});
+        if let Some(scope) = scope {
+            snapshot["queue"] = Value::Array(scope.queue(&mut tx).await?);
+        }
         tx.commit().await?;
-        Ok(json!({"warehouses":warehouses,"history":history,"issues":issues}))
+        Ok(snapshot)
     }
     pub async fn source(&self, owner: &str, barcode: &str) -> Result<Value, SplitError> {
         self.read_source(owner, barcode, false).await.map(|(source, _)| source)
@@ -712,6 +773,15 @@ mod preparation_rezka_tests {
             stage: "small".into(),
             setup: configured_rezka(&settings).unwrap(),
         };
+        let source = json!({"guided_roll": roll, "width_mm": "2500", "length_m": "600"});
+        assert!(scope.queue_item(source.clone()).is_none());
+        scope.stage = "large".into();
+        assert!(scope.queue_item(source).is_some());
+        scope.stage = "small".into();
+        let intermediate = json!({"guided_roll": roll.child(&roll.lanes[..2]), "width_mm": "1300", "length_m": "600"});
+        assert!(scope.queue_item(intermediate).is_some());
+        let finished = json!({"guided_roll": roll.child(&roll.lanes[..1]), "width_mm": "600", "length_m": "600"});
+        assert!(scope.queue_item(finished).is_none());
         let large_cut = roll.cut("2500").unwrap().unwrap();
         let child = roll.child(&roll.lanes[..2]);
         let small_cut = child.cut("1300").unwrap().unwrap();

@@ -584,6 +584,10 @@ async fn verify_guided_rezka(
     assert!(prep.legacy_rezka_layout("cut-master", &barcode, Some((revision, &order_ids[..3]))).await.is_err());
 
     prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Large).await.unwrap();
+    let large_queue = store.preparation_snapshot(&worker.ref_).await.unwrap();
+    assert_eq!(large_queue["queue"][0]["barcode"], barcode);
+    assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"], json!([]));
+    assert!(store.snapshot(&actor.ref_).await.unwrap().get("queue").is_none());
     let (source, _) = store.preparation_source(&worker.ref_, &barcode).await.unwrap();
     let layout = guided_roll(&source).unwrap().unwrap();
     let suggestion = layout.cut("2500").unwrap().unwrap();
@@ -619,6 +623,12 @@ async fn verify_guided_rezka(
     assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
     let children = store.split(&worker, cut.clone()).await.unwrap();
     assert_eq!(store.split(&worker, cut).await.unwrap(), children);
+    assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["queue"], json!([]));
+    let small_queue = store.preparation_snapshot(&small_worker.ref_).await.unwrap();
+    assert_eq!(small_queue["queue"].as_array().unwrap().len(), 2);
+    for roll in children["outputs"].as_array().unwrap() {
+        assert!(small_queue["queue"].as_array().unwrap().iter().any(|row| row["barcode"] == roll["barcode"]));
+    }
     let large_id = children["id"].as_str().unwrap();
     assert_eq!(store.saved(&worker, large_id).await.unwrap(), children);
     assert!(matches!(store.saved(&small_worker, large_id).await, Err(SplitError::Forbidden)));
@@ -691,6 +701,9 @@ async fn verify_guided_rezka(
         Err(SplitError::Forbidden)));
     let finals = store.split(&small_worker, cut.clone()).await.unwrap();
     assert_eq!(store.split(&small_worker, cut).await.unwrap(), finals);
+    let remaining = store.preparation_snapshot(&small_worker.ref_).await.unwrap();
+    assert_eq!(remaining["queue"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["queue"][0]["barcode"], children["outputs"][1]["barcode"]);
     let small_id = finals["id"].as_str().unwrap();
     assert_eq!(store.saved(&small_worker, small_id).await.unwrap(), finals);
     assert!(matches!(store.saved(&worker, small_id).await, Err(SplitError::Forbidden)));
