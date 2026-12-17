@@ -55,6 +55,7 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
         };
         let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
         let mut inventory = false;
+        let mut worker_topics = BTreeSet::new();
         let mut cutting = BTreeSet::new();
         let mut accept = |notification: sqlx::postgres::PgNotification| {
             if notification.channel() == CUTTING_CHANNEL {
@@ -63,6 +64,9 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
                 }
             } else {
                 inventory = true;
+                if notification.payload() != "inventory" {
+                    worker_topics.insert(notification.payload().to_owned());
+                }
             }
         };
         accept(first);
@@ -74,6 +78,9 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
                 Ok(Err(error)) => return Err(error),
                 Err(_) => break,
             }
+        }
+        for topic in worker_topics {
+            hub.invalidate_workers(&topic);
         }
         if inventory || gap {
             hub.invalidate_inventory();

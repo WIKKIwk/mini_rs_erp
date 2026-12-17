@@ -1,3 +1,4 @@
+use super::super::admin::production_maps::split_live;
 use super::{ApiError, authorize, error, store};
 use crate::{
     app::AppState,
@@ -11,7 +12,7 @@ use crate::{
     },
 };
 use crate::db::postgres_preparation::cutting_work::{
-    CompletedCuttingPage, CuttingControl, CuttingPlanEdit, CuttingQueue, CuttingSequenceMove, CuttingSeriyoEdit, CuttingWorkMap,
+    CompletedCuttingPage, CuttingControl, CuttingPlanEdit, CuttingSequenceMove, CuttingSeriyoEdit, CuttingWorkMap,
 };
 use axum::{
     Json,
@@ -165,6 +166,8 @@ async fn cutting_team(state: &AppState, actor: Principal) -> Result<i64, ApiErro
 }
 
 pub(crate) async fn cutting_live(
+    Query(query): Query<split_live::LiveQuery>,
+    Query(window): Query<split_live::Window>,
     State(state): State<AppState>,
     axum::Extension(session): axum::Extension<crate::http::router::LiveSession>,
     ws: crate::http::ws::WebSocketUpgrade,
@@ -172,6 +175,8 @@ pub(crate) async fn cutting_live(
     use axum::response::IntoResponse;
     let updates = state.warehouse_events.subscribe_preparation_cutting();
     let team = cutting_team(&state, session.principal.clone()).await?;
+    let worker = session.principal.ref_.clone();
+    let is_worker = session.principal.role == PrincipalRole::TayyorlovIshchisi;
     let store = store(&state)?.clone();
     let ws = session.protect(ws, &state, move |state, actor| async move {
         cutting_team(&state, actor).await.is_ok_and(|current| current == team)
@@ -179,6 +184,9 @@ pub(crate) async fn cutting_live(
         Some(r#"{"type":"error","status":401}"#),
         Some(r#"{"type":"error","status":403}"#),
     );
+    if is_worker && query.epoch.is_some() {
+        return split_live::upgrade(state, worker, ws, query, window, true);
+    }
     Ok(ws.on_upgrade(move |socket| stream_cutting(socket, store, team, updates)).into_response())
 }
 
@@ -269,11 +277,15 @@ pub(crate) async fn completed_cutting_work(
 }
 
 pub(crate) async fn cutting_queue(
+    Query(window): Query<split_live::Window>,
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<CuttingQueue>, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let worker = cutting_worker(&state, &headers).await?;
-    store(&state)?.cutting_queue(&worker.ref_).await.map(Json).map_err(error)
+    if window.queue_limit.is_none() {
+        return store(&state)?.cutting_queue(&worker.ref_).await.map(|q| Json(json!(q))).map_err(error);
+    }
+    split_live::snapshot(&state, &worker.ref_, window, true).await.map(Json)
 }
 
 #[derive(Deserialize)]

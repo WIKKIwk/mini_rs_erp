@@ -1,20 +1,20 @@
-//! Preparation split queues share the worker delivery protocol. Only the
-//! projection (stock rolls and personal split history) differs.
+//! Preparation jobs and split rolls share worker delivery and replay.
+//! Each projection supplies its own authorized rows and change topics.
+use super::worker_snapshot::WorkerQueueWindow;
 use super::{
     live_delta::{self, map_patch, sequence_map_patch},
     live_hub::{FeedView, StateFeed, StateFeedData},
 };
+use crate::http::handlers::{preparation, raw_material_split};
 use crate::{
     app::AppState,
     core::{
         auth::models::{Principal, PrincipalRole},
         raw_material_split::SplitError,
     },
-    http::{
-        router::LiveSession,
-        ws::{Message, WebSocket, WebSocketUpgrade},
-    },
+    http::{router::LiveSession, ws::WebSocketUpgrade},
 };
+use axum::Json;
 use axum::{
     Extension,
     extract::{Query, State},
@@ -23,13 +23,18 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use tokio::{sync::broadcast::error::RecvError, time::timeout};
+use tokio::time::timeout;
+
+type ApiError = (StatusCode, Json<Value>);
 
 pub(super) struct SplitView {
     epoch: String,
     scope: String,
     revision: u64,
+    watermark: u64,
+    topics: Vec<String>,
     rolls: BTreeMap<String, Value>,
     history: BTreeMap<String, Value>,
     sequences: BTreeMap<String, Vec<String>>,
@@ -51,6 +56,8 @@ fn publish(data: &mut StateFeedData<SplitView>, snapshot: &mut Value) -> Result<
             let id = row[key]
                 .as_str()
                 .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| row[key].as_i64().map(|n| n.to_string()))
                 .ok_or(SplitError::StoreFailed)?;
             if rows.insert(id.to_owned(), row.clone()).is_some() {
                 return Err(SplitError::StoreFailed);
@@ -60,7 +67,14 @@ fn publish(data: &mut StateFeedData<SplitView>, snapshot: &mut Value) -> Result<
         sequences.insert(field.to_owned(), ids);
         Ok(rows)
     };
-    let rolls = index("queue", "stock_id")?;
+    let rolls = index(
+        "queue",
+        if snapshot["apparatus"] == "preparation" {
+            "id"
+        } else {
+            "stock_id"
+        },
+    )?;
     let history = index("history", "id")?;
     let before = data.view.as_ref().filter(|view| view.scope == scope);
     let mut patch = json!({});
@@ -85,6 +99,8 @@ fn publish(data: &mut StateFeedData<SplitView>, snapshot: &mut Value) -> Result<
             epoch: epoch.clone(),
             scope: scope.to_owned(),
             revision,
+            watermark: 0,
+            topics: Vec::new(),
             rolls,
             history,
             sequences,
@@ -96,33 +112,265 @@ fn publish(data: &mut StateFeedData<SplitView>, snapshot: &mut Value) -> Result<
     Ok(())
 }
 
-async fn refresh(
-    state: &AppState,
-    worker: &str,
-    feed: &StateFeed<SplitView>,
-) -> Result<Value, SplitError> {
-    // Serialize REST and socket reads for an actor so a slow older read
-    // can never be published as a newer revision.
-    let mut data = feed.data.lock().await;
-    let store = state
-        .raw_material_split
-        .as_ref()
-        .ok_or(SplitError::StoreFailed)?;
-    let mut snapshot = store.preparation_snapshot(worker).await?;
-    publish(&mut data, &mut snapshot)?;
-    Ok(snapshot)
-}
-
-pub(crate) async fn snapshot(state: &AppState, worker: &str) -> Result<Value, SplitError> {
-    let feed = state.production_state_live.split_feed(worker);
-    refresh(state, worker, &feed).await
+#[derive(Deserialize, Default)]
+pub(crate) struct Window {
+    pub(crate) queue_limit: Option<usize>,
+    #[serde(default)]
+    queue_search: String,
+    #[serde(default)]
+    warehouse: String,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Cursor {
-    epoch: String,
-    scope: String,
-    rev: u64,
+pub(crate) struct LiveQuery {
+    pub(crate) epoch: Option<String>,
+    scope: Option<String>,
+    rev: Option<u64>,
+}
+
+fn invalid() -> ApiError {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error":"invalid worker window"})),
+    )
+}
+
+struct Projection {
+    worker: String,
+    cutting: bool,
+    window: WorkerQueueWindow,
+    warehouse: String,
+}
+
+impl Projection {
+    fn new(worker: &str, query: Window, cutting: bool) -> Result<Self, ApiError> {
+        if (cutting && (query.queue_limit.is_none() || !query.warehouse.is_empty()))
+            || query.warehouse.len() > 512
+        {
+            return Err(invalid());
+        }
+        let window = WorkerQueueWindow::new(query.queue_limit, &query.queue_search, true)
+            .map_err(|_| invalid())?;
+        Ok(Self {
+            worker: worker.to_owned(),
+            cutting,
+            window,
+            warehouse: query.warehouse.to_lowercase(),
+        })
+    }
+
+    fn feed(&self, state: &AppState) -> Arc<StateFeed<SplitView>> {
+        state.production_state_live.split_feed(
+            &self
+                .window
+                .scope(&json!([self.worker, self.cutting, self.warehouse]).to_string()),
+        )
+    }
+
+    async fn read(&self, state: &AppState) -> Result<(Value, Vec<String>), ApiError> {
+        let unavailable = || {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error":"worker_store"})),
+            )
+        };
+        let limit = self.window.limit.map(|n| n as i64);
+        let (mut snapshot, topics) = if self.cutting {
+            let store = state.preparation.as_ref().ok_or_else(unavailable)?;
+            let (team, queue, history) = store
+                .worker_window(
+                    &self.worker,
+                    Some((
+                        self.window.search().trim_start_matches('#'),
+                        limit.filter(|n| *n > 0),
+                    )),
+                )
+                .await
+                .map_err(preparation::error)?;
+            let mut value = json!(queue);
+            value["queue"] = value.as_object_mut().unwrap().remove("jobs").unwrap();
+            value["history"] = json!(history);
+            value["apparatus"] = json!("preparation");
+            value["scope"] = json!(format!(
+                "{:x}",
+                Sha256::digest(json!([team, self.worker, value["warehouses"]]).to_string())
+            ));
+            (value, vec![format!("team:{team}")])
+        } else {
+            let mut topics = vec!["split".into()];
+            let value = state
+                .raw_material_split
+                .as_ref()
+                .ok_or_else(unavailable)?
+                .read_snapshot(
+                    &self.worker,
+                    true,
+                    if self.window.search_active() {
+                        Some(0)
+                    } else {
+                        limit
+                    },
+                    &self.warehouse,
+                )
+                .await
+                .map_err(raw_material_split::error)?;
+            for name in value["warehouses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                topics.push(format!("stock:{:x}", Sha256::digest(name.to_lowercase())));
+            }
+            (value, topics)
+        };
+        self.project(&mut snapshot);
+        Ok((snapshot, topics))
+    }
+
+    fn project(&self, snapshot: &mut Value) {
+        if self.window.limit.is_none() {
+            return;
+        }
+        let scope = json!([snapshot["scope"], self.warehouse]);
+        snapshot["scope"] = json!(self.window.scope(&scope.to_string()));
+        let rows = snapshot["queue"].as_array_mut().unwrap();
+        let active = |row: &Value| {
+            if self.cutting {
+                row["status"] == "in_progress"
+                    || (row["status"] == "paused" && row["roll_detached"] != true)
+            } else {
+                !row["started_at"].is_null()
+            }
+        };
+        // Include the true head in filtered results as a guard for action sheets.
+        let head = self
+            .cutting
+            .then(|| {
+                rows.iter().position(active).or_else(|| {
+                    rows.iter().position(|row| {
+                        row["control_state"] == "active"
+                            && !row["plan"]["preparation_formula"].is_null()
+                            && matches!(row["status"].as_str(), Some("pending" | "paused"))
+                    })
+                })
+            })
+            .flatten();
+        let matches = |row: &Value| {
+            if !self.window.search_active() {
+                return true;
+            }
+            let source = if row["source"].is_object() {
+                &row["source"]
+            } else {
+                row
+            };
+            let mut text = String::new();
+            let mut add = |field: &Value| {
+                if let Some(value) = field.as_str() {
+                    text.push_str(value);
+                } else if field.is_number() {
+                    text.push_str(&field.to_string());
+                }
+                text.push(' ');
+            };
+            if self.cutting {
+                let plan = &row["plan"];
+                for field in ["material_name", "micron", "width_mm"] {
+                    add(&plan[field]);
+                }
+                for order in plan["orders"].as_array().into_iter().flatten() {
+                    add(&order["code"]);
+                    add(&order["title"]);
+                }
+            } else {
+                for field in [
+                    "barcode",
+                    "warehouse",
+                    "item_code",
+                    "item_name",
+                    "width_mm",
+                    "micron",
+                ] {
+                    add(&source[field]);
+                }
+                for lane in source["lanes"].as_array().into_iter().flatten() {
+                    add(&lane["code"]);
+                }
+                for output in row["outputs"].as_array().into_iter().flatten() {
+                    add(&output["barcode"]);
+                }
+            }
+            let text = text.to_lowercase();
+            self.window
+                .search()
+                .split(|c: char| c.is_whitespace() || matches!(c, '/' | '#' | '·'))
+                .filter(|part| !part.is_empty() && !matches!(*part, "mm" | "µm"))
+                .all(|part| text.contains(part))
+        };
+        let mut ids = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                (self.warehouse.is_empty()
+                    || row["warehouse"]
+                        .as_str()
+                        .is_some_and(|w| w.to_lowercase() == self.warehouse))
+                    && matches(row)
+            })
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let visible = self
+            .window
+            .retain_visible(&mut ids, |id| active(&rows[*id]));
+        let mut index = 0;
+        rows.retain(|_| {
+            let keep = head == Some(index) || visible.contains(&index);
+            index += 1;
+            keep
+        });
+        if !self.cutting {
+            let history = snapshot["history"].as_array_mut().unwrap();
+            history.retain(matches);
+            history.truncate(self.window.history_limit());
+        }
+    }
+
+    async fn refresh(
+        &self,
+        state: &AppState,
+        feed: &StateFeed<SplitView>,
+        rest: bool,
+    ) -> Result<Value, ApiError> {
+        let mut data = feed.data.lock().await;
+        if !rest
+            && data.view.as_ref().is_some_and(|view| {
+                state.warehouse_events.worker_version(&view.topics) <= view.watermark
+            })
+        {
+            return Ok(Value::Null);
+        }
+        // Capture before the transaction. A concurrent commit must remain dirty.
+        let watermark = state.warehouse_events.worker_watermark();
+        let (mut snapshot, topics) = self.read(state).await?;
+        publish(&mut data, &mut snapshot).map_err(raw_material_split::error)?;
+        let view = data.view.as_mut().unwrap();
+        view.watermark = watermark;
+        view.topics = topics;
+        Ok(snapshot)
+    }
+}
+
+pub(crate) async fn snapshot(
+    state: &AppState,
+    worker: &str,
+    window: Window,
+    cutting: bool,
+) -> Result<Value, ApiError> {
+    let projection = Projection::new(worker, window, cutting)?;
+    projection
+        .refresh(state, &projection.feed(state), true)
+        .await
 }
 
 async fn authorized_scope(state: &AppState, actor: &Principal) -> Option<String> {
@@ -142,12 +390,13 @@ async fn authorized_scope(state: &AppState, actor: &Principal) -> Option<String>
 pub(crate) async fn live(
     State(state): State<AppState>,
     Extension(session): Extension<LiveSession>,
-    Query(cursor): Query<Cursor>,
+    Query(cursor): Query<LiveQuery>,
+    Query(window): Query<Window>,
     ws: WebSocketUpgrade,
-) -> Result<Response, StatusCode> {
+) -> Result<Response, ApiError> {
     let scope = authorized_scope(&state, &session.principal)
         .await
-        .ok_or(StatusCode::FORBIDDEN)?;
+        .ok_or_else(|| raw_material_split::error(SplitError::Forbidden))?;
     let worker = session.principal.ref_.clone();
     let ws = session
         .protect(ws, &state, move |state, actor| {
@@ -158,58 +407,148 @@ pub(crate) async fn live(
             Some(r#"{"type":"error","status":401}"#),
             Some(r#"{"type":"error","status":403}"#),
         );
-    Ok(ws
-        .on_upgrade(move |socket| stream(state, socket, worker, cursor))
-        .into_response())
+    upgrade(state, worker, ws, cursor, window, false)
 }
 
-async fn stream(state: AppState, mut socket: WebSocket, worker: String, mut cursor: Cursor) {
-    let mut events = state.warehouse_events.subscribe_inventory();
-    let feed = state.production_state_live.split_feed(&worker);
-    let mut initial = true;
-    loop {
-        match timeout(Duration::from_secs(15), refresh(&state, &worker, &feed)).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(SplitError::Forbidden)) => {
-                let _ = live_delta::send(&mut socket, json!({"type":"error","status":403})).await;
-                return;
-            }
-            _ => return,
-        }
-        let delivery = live_delta::delivery(
-            &feed,
-            &cursor.epoch,
-            Some(cursor.rev),
-            &cursor.scope,
-            initial,
-        )
-        .await;
-        if !live_delta::send_delivery(&mut socket, &delivery, initial).await {
-            return;
-        }
-        let Some(rev) = delivery.delivered_revision() else {
-            return;
-        };
-        cursor.rev = rev;
-        initial = false;
-        loop {
-            tokio::select! {
-                event = events.recv() => match event {
-                    Ok(()) | Err(RecvError::Lagged(_)) => break,
-                    Err(RecvError::Closed) => return,
+pub(crate) fn upgrade(
+    state: AppState,
+    worker: String,
+    ws: WebSocketUpgrade,
+    query: LiveQuery,
+    window: Window,
+    cutting: bool,
+) -> Result<Response, ApiError> {
+    let projection = Projection::new(&worker, window, cutting)?;
+    let (Some(epoch), Some(scope), Some(rev)) = (query.epoch, query.scope, query.rev) else {
+        return Err(invalid());
+    };
+    Ok(ws
+        .on_upgrade(move |mut socket| async move {
+            let mut events = state.warehouse_events.subscribe_workers();
+            let feed = projection.feed(&state);
+            let feed_ref = &feed;
+            let state = &state;
+            let projection = &projection;
+            live_delta::drive_worker_feed(
+                &mut socket,
+                &mut events,
+                &feed,
+                epoch,
+                Some(rev),
+                scope,
+                |_, _| async move {
+                    match timeout(
+                        Duration::from_secs(15),
+                        projection.refresh(state, feed_ref, false),
+                    )
+                    .await
+                    {
+                        Ok(Ok(_)) => Ok(()),
+                        Ok(Err((status, _))) => {
+                            Err(json!({"type":"error","status":status.as_u16()}))
+                        }
+                        Err(_) => Err(json!({"type":"error","status":504})),
+                    }
                 },
-                message = socket.recv() => match message {
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
-                    _ => {}
-                }
-            }
-        }
-    }
+            )
+            .await;
+        })
+        .into_response())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cutting_window_reuses_replay_and_scopes() {
+        let projection = Projection::new(
+            "worker",
+            Window {
+                queue_limit: Some(5),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut snapshot = json!({"scope":"team","apparatus":"preparation","history":[],
+            "queue":(1..=8).map(|id|json!({"id":id,"status":if id==8 {"in_progress"} else {"pending"}})).collect::<Vec<_>>()});
+        projection.project(&mut snapshot);
+        assert_eq!(snapshot["queue"].as_array().unwrap().len(), 5);
+        assert_eq!(snapshot["queue"][4]["id"], 8);
+        let feed = super::super::StateLiveHub::default().split_feed("worker");
+        publish(&mut *feed.data.lock().await, &mut snapshot).unwrap();
+        let epoch = snapshot["epoch"].clone();
+        let scope = snapshot["scope"].clone();
+        snapshot["queue"][0]["revision"] = json!(2);
+        publish(&mut *feed.data.lock().await, &mut snapshot).unwrap();
+        assert_eq!(
+            live_delta::delivery(
+                &feed,
+                epoch.as_str().unwrap(),
+                Some(1),
+                scope.as_str().unwrap(),
+                true
+            )
+            .await
+            .delivered_revision(),
+            Some(2)
+        );
+        assert!(
+            Projection::new(
+                "worker",
+                Window {
+                    queue_limit: Some(3),
+                    ..Default::default()
+                },
+                true
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn split_window_matches_warehouse_and_dimensions_before_limit() {
+        let projection = Projection::new(
+            "worker",
+            Window {
+                queue_limit: Some(5),
+                queue_search: "1000/20".into(),
+                warehouse: "A".into(),
+            },
+            false,
+        )
+        .unwrap();
+        let mut snapshot = json!({"scope":"s","history":[],"queue":[
+            {"warehouse":"B","width_mm":"1000","micron":"20"},
+            {"warehouse":"A","width_mm":"1000","micron":"30"},
+            {"warehouse":"A","width_mm":"1000","micron":"20"}
+        ]});
+        projection.project(&mut snapshot);
+        assert_eq!(
+            snapshot["queue"],
+            json!([{"warehouse":"A","width_mm":"1000","micron":"20"}])
+        );
+    }
+
+    #[test]
+    fn unrelated_inventory_and_team_changes_do_not_rebuild_workers() {
+        let hub = crate::core::warehouse_events::WarehouseEventHub::new();
+        let topics = ["split".into(), "stock:mine".into()];
+        hub.invalidate_inventory();
+        hub.invalidate_workers("stock:other");
+        hub.invalidate_preparation_cutting(Some(12));
+        assert_eq!(hub.worker_version(&topics), 0);
+        assert_eq!(hub.worker_version(&["team:11".into()]), 0);
+        assert!(hub.worker_version(&["team:12".into()]) > 0);
+        hub.invalidate_workers("stock:mine");
+        assert_eq!(hub.worker_version(&topics), hub.worker_watermark());
+        hub.invalidate_preparation_cutting(None);
+        assert_eq!(
+            hub.worker_version(&["team:11".into()]),
+            hub.worker_watermark()
+        );
+    }
 
     fn view(scope: &str, rolls: &[&str]) -> Value {
         json!({"scope":scope,"history":[],"queue":rolls.iter().map(|id| json!({"stock_id":id})).collect::<Vec<_>>()})

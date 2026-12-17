@@ -1,5 +1,15 @@
 use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::broadcast;
+
+#[derive(Default)]
+struct WorkerVersions {
+    next: u64,
+    topics: BTreeMap<String, u64>,
+}
 
 const WAREHOUSE_EVENT_CAPACITY: usize = 128;
 
@@ -14,6 +24,8 @@ pub struct WarehouseEvent {
 pub struct WarehouseEventHub {
     tx: broadcast::Sender<WarehouseEvent>,
     inventory_tx: broadcast::Sender<()>,
+    worker_tx: broadcast::Sender<()>,
+    worker_versions: Arc<Mutex<WorkerVersions>>,
     preparation_journal_tx: broadcast::Sender<String>,
     preparation_cutting_tx: broadcast::Sender<Option<i64>>,
 }
@@ -30,7 +42,14 @@ impl WarehouseEventHub {
         let (inventory_tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
         let (preparation_journal_tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
         let (preparation_cutting_tx, _) = broadcast::channel(WAREHOUSE_EVENT_CAPACITY);
-        Self { tx, inventory_tx, preparation_journal_tx, preparation_cutting_tx }
+        Self {
+            tx,
+            inventory_tx,
+            worker_tx: broadcast::channel(WAREHOUSE_EVENT_CAPACITY).0,
+            worker_versions: Default::default(),
+            preparation_journal_tx,
+            preparation_cutting_tx,
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<WarehouseEvent> {
@@ -45,11 +64,45 @@ impl WarehouseEventHub {
         let _ = self.inventory_tx.send(());
     }
 
+    pub(crate) fn subscribe_workers(&self) -> broadcast::Receiver<()> {
+        self.worker_tx.subscribe()
+    }
+
+    pub(crate) fn worker_watermark(&self) -> u64 {
+        self.worker_versions.lock().expect("worker versions").next
+    }
+
+    pub(crate) fn worker_version(&self, topics: &[String]) -> u64 {
+        let versions = self.worker_versions.lock().expect("worker versions");
+        topics
+            .iter()
+            .filter_map(|key| versions.topics.get(key))
+            .chain(versions.topics.get("state"))
+            .copied()
+            .max()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn invalidate_workers(&self, topic: &str) {
+        let mut versions = self.worker_versions.lock().expect("worker versions");
+        versions.next += 1;
+        let next = versions.next;
+        if versions.topics.len() >= 2048 || topic == "state" {
+            versions.topics.clear();
+            versions.topics.insert("state".into(), next);
+        } else {
+            versions.topics.insert(topic.into(), next);
+        }
+        drop(versions);
+        let _ = self.worker_tx.send(());
+    }
+
     pub(crate) fn subscribe_preparation_cutting(&self) -> broadcast::Receiver<Option<i64>> {
         self.preparation_cutting_tx.subscribe()
     }
 
     pub(crate) fn invalidate_preparation_cutting(&self, team: Option<i64>) {
+        self.invalidate_workers(&team.map_or_else(|| "state".into(), |id| format!("team:{id}")));
         let _ = self.preparation_cutting_tx.send(team);
     }
 

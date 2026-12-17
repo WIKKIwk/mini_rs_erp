@@ -627,7 +627,14 @@ impl PostgresPreparationStore {
     }
 
     pub(crate) async fn cutting_queue(&self, worker: &str) -> Result<CuttingQueue, PreparationError> {
+        Ok(self.worker_window(worker, None).await?.1)
+    }
+
+    pub(crate) async fn worker_window(
+        &self, worker: &str, history: Option<(&str, Option<i64>)>,
+    ) -> Result<(i64, CuttingQueue, Vec<CuttingJob>), PreparationError> {
         let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await?;
         let team = worker_team(&mut tx, worker).await?;
         let master = cutting_team_master(&mut tx, team).await?;
         let warehouses = sqlx::query_as(&format!(
@@ -637,8 +644,12 @@ impl PostgresPreparationStore {
         .fetch_all(&mut *tx)
         .await?;
         let jobs = read_queue(&mut tx, team).await?;
+        let completed = match history {
+            Some((search, limit)) => read_history(&mut tx, team, search, limit).await?,
+            None => Vec::new(),
+        };
         tx.commit().await?;
-        Ok(CuttingQueue { jobs, warehouses })
+        Ok((team, CuttingQueue { jobs, warehouses }, completed))
     }
 
     pub(crate) async fn cutting_work_map(
@@ -885,28 +896,7 @@ impl PostgresPreparationStore {
     ) -> Result<Vec<CuttingJob>, PreparationError> {
         let mut tx = self.pool.begin().await?;
         let team = worker_team(&mut tx, worker).await?;
-        let jobs = sqlx::query_as(&format!(
-            "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
-             LEFT JOIN LATERAL (
-                 SELECT e.created_at FROM mini_preparation_cutting_events e
-                 WHERE e.job_id = j.id AND e.action IN ('pause', 'complete')
-                 ORDER BY e.revision DESC LIMIT 1
-             ) history ON true
-             WHERE j.team_id = $1 AND (
-                 j.status = 'completed' OR (j.status IN ('in_progress', 'paused')
-                     AND history.created_at IS NOT NULL)
-             )
-             AND ($2 = '' OR strpos(lower(concat_ws(' ', j.id, j.plan->>'material_name',
-                 j.plan->>'micron', j.plan->>'width_mm')), lower($2)) > 0
-                 OR EXISTS (SELECT 1 FROM jsonb_array_elements(j.plan->'orders') AS orders(item)
-                     WHERE strpos(lower(concat_ws(' ', item->>'code', item->>'title')), lower($2)) > 0))
-             ORDER BY COALESCE(j.completed_at, history.created_at) DESC, j.id DESC LIMIT $3",
-        ))
-        .bind(team)
-        .bind(search)
-        .bind(limit)
-        .fetch_all(&mut *tx)
-        .await?;
+        let jobs = read_history(&mut tx, team, search, limit).await?;
         tx.commit().await?;
         Ok(jobs)
     }
@@ -1178,4 +1168,30 @@ async fn read_job(
 
 fn changed() -> PreparationError {
     PreparationError::Conflict("Bichim holati o‘zgargan. Navbatni yangilang.")
+}
+
+async fn read_history(tx: &mut Transaction<'_, Postgres>, team: i64, search: &str, limit: Option<i64>)
+    -> Result<Vec<CuttingJob>, PreparationError> {
+        sqlx::query_as(&format!(
+            "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
+             LEFT JOIN LATERAL (
+                 SELECT e.created_at FROM mini_preparation_cutting_events e
+                 WHERE e.job_id = j.id AND e.action IN ('pause', 'complete')
+                 ORDER BY e.revision DESC LIMIT 1
+             ) history ON true
+             WHERE j.team_id = $1 AND (
+                 j.status = 'completed' OR (j.status IN ('in_progress', 'paused')
+                     AND history.created_at IS NOT NULL)
+             )
+             AND ($2 = '' OR strpos(lower(concat_ws(' ', j.id, j.plan->>'material_name',
+                 j.plan->>'micron', j.plan->>'width_mm')), lower($2)) > 0
+                 OR EXISTS (SELECT 1 FROM jsonb_array_elements(j.plan->'orders') AS orders(item)
+                     WHERE strpos(lower(concat_ws(' ', item->>'code', item->>'title')), lower($2)) > 0))
+             ORDER BY COALESCE(j.completed_at, history.created_at) DESC, j.id DESC LIMIT $3",
+        ))
+        .bind(team)
+        .bind(search)
+        .bind(limit)
+        .fetch_all(&mut **tx)
+        .await.map_err(Into::into)
 }

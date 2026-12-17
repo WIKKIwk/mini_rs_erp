@@ -47,7 +47,7 @@ fn store(
         Json(json!({"error":"Homashyo rezka ombori hozir mavjud emas"})),
     ))
 }
-fn error(e: SplitError) -> ApiError {
+pub(crate) fn error(e: SplitError) -> ApiError {
     let (status, code) = match &e {
         SplitError::Invalid(_) => (StatusCode::BAD_REQUEST, "raw_split_invalid"),
         SplitError::Conflict(_) => (StatusCode::CONFLICT, "raw_split_conflict"),
@@ -56,18 +56,17 @@ fn error(e: SplitError) -> ApiError {
     };
     (status, Json(json!({"code":code,"error":e.to_string()})))
 }
-pub async fn snapshot(
+pub(crate) async fn snapshot(
+    Query(window): Query<super::admin::production_maps::split_live::Window>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    let store = store(&state)?;
-    let snapshot = if actor.role == PrincipalRole::TayyorlovIshchisi {
-        super::admin::production_maps::split_live::snapshot(&state, &actor.ref_).await
-    } else {
-        store.snapshot(&actor.ref_).await
-    };
-    snapshot.map(Json).map_err(error)
+    if actor.role == PrincipalRole::TayyorlovIshchisi {
+        return super::admin::production_maps::split_live::snapshot(&state, &actor.ref_, window, false)
+            .await.map(Json);
+    }
+    store(&state)?.snapshot(&actor.ref_).await.map(Json).map_err(error)
 }
 #[derive(Deserialize)]
 pub struct SourceQuery {

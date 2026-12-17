@@ -370,11 +370,12 @@ impl PostgresRawMaterialSplitStore {
     }
 
     pub async fn snapshot(&self, owner: &str) -> Result<Value, SplitError> {
-        self.read_snapshot(owner, false).await
+        self.read_snapshot(owner, false, None, "").await
     }
 
+    #[cfg(test)]
     pub(crate) async fn preparation_snapshot(&self, owner: &str) -> Result<Value, SplitError> {
-        self.read_snapshot(owner, true).await
+        self.read_snapshot(owner, true, None, "").await
     }
 
     async fn warehouses(
@@ -403,7 +404,7 @@ impl PostgresRawMaterialSplitStore {
         Ok(scope.live_key(owner, &warehouses))
     }
 
-    async fn read_snapshot(&self, owner: &str, preparation: bool) -> Result<Value, SplitError> {
+    pub(crate) async fn read_snapshot(&self, owner: &str, preparation: bool, limit: Option<i64>, warehouse: &str) -> Result<Value, SplitError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
@@ -417,8 +418,10 @@ impl PostgresRawMaterialSplitStore {
         });
         let history: Vec<Value>=sqlx::query_scalar("SELECT response_json || jsonb_build_object('created_at',created_at)
             FROM mini_raw_material_splits WHERE owner_ref=$1 AND owner_role=$2
-            ORDER BY created_at DESC,id DESC LIMIT 100")
-            .bind(owner).bind(owner_role).fetch_all(&mut *tx).await?;
+            AND ($3::bigint IS NULL OR NOT is_partial)
+            AND ($4='' OR lower(response_json->>'warehouse')=lower($4))
+            ORDER BY created_at DESC,id DESC LIMIT CASE WHEN $3 IS NULL THEN 100 ELSE NULLIF($3,0) END")
+            .bind(owner).bind(owner_role).bind(limit).bind(warehouse).fetch_all(&mut *tx).await?;
         let issues: Vec<Value> = if preparation {
             Vec::new()
         } else {

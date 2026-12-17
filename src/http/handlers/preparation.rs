@@ -102,7 +102,7 @@ fn store(
     ))
 }
 
-fn error(error: PreparationError) -> ApiError {
+pub(crate) fn error(error: PreparationError) -> ApiError {
     let code = match &error {
         PreparationError::Invalid(_) => "preparation_invalid",
         PreparationError::Conflict(_) => "preparation_conflict",

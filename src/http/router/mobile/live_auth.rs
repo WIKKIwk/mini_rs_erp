@@ -101,7 +101,7 @@ pub(super) async fn issue(
     if !is_private_live_path(&input.path) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if actor.role == PrincipalRole::TayyorlovIshchisi && input.path != SPLIT_LIVE {
+    if actor.role == PrincipalRole::TayyorlovIshchisi && !matches!(input.path.as_str(), SPLIT_LIVE | "/v1/mobile/preparation/cutting/live") {
         return Err(StatusCode::FORBIDDEN);
     }
     if !role_allows(&state, &actor, &Method::GET, &input.path).await {

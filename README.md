@@ -225,13 +225,18 @@ PostgreSQL behavior also have focused Rust test suites.
 
 [Apache License 2.0](LICENSE).
 
-### Preparation rezka worker queue
+### Preparation worker queues
 
-For assigned large and small cutters, `GET /v1/mobile/raw-material-split/snapshot`
-includes `epoch`, `scope`, `rev` and `apparatus`. Use the private live ticket
-for `/v1/mobile/raw-material-split/live` and open that WebSocket with the
-snapshot cursor (`epoch`, `scope`, `rev`). The worker `state_delta_v2` protocol
-patches `queue` by stock ID, `history` by split ID and `sequences` by list name.
-Reconnect from the last applied cursor. On a gap or scope change read a fresh
-snapshot. Migration 0246 extends commit notifications to split starts and
-preparation settings.
+| Worker | GET baseline | Private WebSocket |
+| --- | --- | --- |
+| Large and small cutters | `/v1/mobile/raw-material-split/snapshot` | `/v1/mobile/raw-material-split/live` |
+| Main preparation machine | `/v1/mobile/preparation/cutting/queue` | `/v1/mobile/preparation/cutting/live` |
+
+Send the same `queue_limit` (5, 10, 20, 50 or 0 for all), optional
+`queue_search` and optional cutter `warehouse` on both reads. Request a
+private ticket for the socket path and supply the last applied `epoch`,
+`scope` and `rev`. Worker `state_delta_v2` patches `queue`, `history` and
+`sequences`. Keys are stock and split IDs for cutters and stringified job IDs
+for the main machine. On a gap or scope change read a fresh baseline.
+The master work map keeps its existing protocol. Migration 0247 adds
+commit topics to distinguish warehouse stock and unrelated inventory changes.

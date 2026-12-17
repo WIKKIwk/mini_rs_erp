@@ -57,6 +57,33 @@ impl WorkerQueueWindow {
         }
     }
 
+    pub fn retain_visible<K: Clone + Ord>(
+        &self,
+        ids: &mut Vec<K>,
+        active: impl Fn(&K) -> bool,
+    ) -> BTreeSet<K> {
+        let limit = self.limit.filter(|n| *n != 0).unwrap_or(usize::MAX);
+        let mut included = ids.iter().take(limit).cloned().collect::<BTreeSet<_>>();
+        for id in ids.iter().filter(|id| active(id)) {
+            if !included.contains(id) {
+                if let Some(replace) = ids
+                    .iter()
+                    .rev()
+                    .find(|candidate| included.contains(*candidate) && !active(candidate))
+                {
+                    included.remove(replace);
+                    included.insert(id.clone());
+                }
+            }
+        }
+        ids.retain(|id| included.contains(id));
+        included
+    }
+
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+
     pub fn search_active(&self) -> bool {
         !self.search.is_empty()
     }
@@ -101,10 +128,6 @@ impl WorkerQueueWindow {
         history: &[String],
         customers: &BTreeMap<String, String>,
     ) -> ProductionMapLiveSnapshot {
-        let limit = match self.limit.expect("window projection requires a limit") {
-            0 => usize::MAX,
-            limit => limit,
-        };
         let maps = snapshot
             .maps
             .iter()
@@ -195,20 +218,7 @@ impl WorkerQueueWindow {
                         matches!(control.state.as_str(), "in_progress" | "print_preflight")
                     })
             };
-            let mut included = ids.iter().take(limit).cloned().collect::<BTreeSet<_>>();
-            for id in ids.iter().filter(|id| active(id)) {
-                if !included.contains(id) {
-                    if let Some(replace) = ids
-                        .iter()
-                        .rev()
-                        .find(|candidate| included.contains(*candidate) && !active(candidate))
-                    {
-                        included.remove(replace);
-                        included.insert(id.clone());
-                    }
-                }
-            }
-            ids.retain(|id| included.contains(id));
+            let included = self.retain_visible(&mut ids, active);
             positions.retain(|id, _| included.contains(id));
             if self.positions {
                 sequence_positions_by_apparatus.insert(apparatus.clone(), positions);

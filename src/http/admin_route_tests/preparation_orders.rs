@@ -39,6 +39,12 @@ async fn split_live_ticket_is_private_to_preparation_workers() {
         assert_eq!(response.status(), status);
         if status == StatusCode::OK {
             assert!(json_body(response).await["ticket"].as_str().is_some());
+            let cutting = app.clone().oneshot(request_with_body(
+                "POST", "/v1/mobile/auth/live-ticket", &token,
+                r#"{"path":"/v1/mobile/preparation/cutting/live"}"#,
+            )).await.unwrap();
+            assert_eq!(cutting.status(), StatusCode::OK);
+            assert!(json_body(cutting).await["ticket"].as_str().is_some());
             let outside = app.clone().oneshot(request_with_body(
                 "POST", "/v1/mobile/auth/live-ticket", &token,
                 r#"{"path":"/v1/mobile/admin/production-maps/live"}"#,

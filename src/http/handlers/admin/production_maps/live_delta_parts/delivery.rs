@@ -170,6 +170,7 @@ pub(super) async fn delivery<T: super::live_hub::FeedView>(
 }
 
 impl Delivery {
+    #[cfg(test)]
     pub(super) fn delivered_revision(&self) -> Option<u64> {
         (!self.resync).then_some(self.revision)
     }
@@ -208,10 +209,10 @@ pub(super) fn production_map_state_live_socket(
     mut socket: WebSocket,
     principal: Principal,
     include_requests: bool,
-    mut client_epoch: String,
-    mut client_revision: Option<u64>,
+    client_epoch: String,
+    client_revision: Option<u64>,
     worker_scope: bool,
-    mut client_scope: String,
+    client_scope: String,
     window: super::worker_snapshot::WorkerQueueWindow,
     compact: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
@@ -239,77 +240,82 @@ pub(super) fn production_map_state_live_socket(
         ))
         .expect("authorized feed key");
         let feed = state.production_state_live.feed_for_protocol(key, compact);
-        if let Err(error) = refresh_feed(
-            &state,
-            &feed,
-            &principal,
-            include_requests,
-            worker_scope,
-            None,
-            &window,
-            false,
-        )
-        .await
-        {
-            let _ = send(&mut socket, json!(error.1.0)).await;
+        let key_scope = &window;
+        let feed_ref = &feed;
+        let state = &state;
+        let principal = &principal;
+        drive_worker_feed(&mut socket, &mut events, &feed, client_epoch, client_revision, client_scope,
+            |event, scope| async move {
+                let heartbeat = matches!(event, FeedEvent::Heartbeat);
+                let mut force = false;
+                if heartbeat {
+                    if super::completion::require_any_live_capability(state, principal).await.is_err() {
+                        return Err(json!({"ok": false, "error": "forbidden"}));
+                    }
+                    if worker_scope {
+                        let (_, assignment) = super::worker_snapshot::scope_token(state, principal)
+                            .await.map_err(|error| json!(error.1.0))?;
+                        force = key_scope.scope(&assignment) != scope;
+                    }
+                }
+                let colour = match event {
+                    FeedEvent::Changed(event @ ProductionMapLiveEvent::PrintPreflight { .. }) => Some(event),
+                    _ => None,
+                };
+                refresh_feed(state, feed_ref, principal, include_requests, worker_scope,
+                    colour.as_ref(), key_scope, force).await.map_err(|error| json!(error.1.0))
+            }).await;
+    })
+}
+
+pub(super) enum FeedEvent<E> { Initial, Changed(E), Lagged, Heartbeat }
+
+/// One socket pump for all worker projections. Subscribe before reading.
+/// Only the authorized source and its dependency check vary by projection.
+pub(super) async fn drive_worker_feed<T, E, F, Fut>(
+    socket: &mut WebSocket,
+    events: &mut tokio::sync::broadcast::Receiver<E>,
+    feed: &super::live_hub::StateFeed<T>,
+    mut epoch: String, mut revision: Option<u64>, mut scope: String,
+    mut refresh: F,
+) where
+    T: super::live_hub::FeedView,
+    E: Clone,
+    F: FnMut(FeedEvent<E>, String) -> Fut,
+    Fut: std::future::Future<Output = Result<(), Value>>,
+{
+    use tokio::sync::broadcast::error::RecvError;
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(25));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    heartbeat.tick().await;
+    let mut event = FeedEvent::Initial;
+    loop {
+        let initial = matches!(event, FeedEvent::Initial);
+        let checkpoint = initial || matches!(event, FeedEvent::Heartbeat);
+        if let Err(error) = refresh(event, scope.clone()).await {
+            let _ = send(socket, error).await;
             return;
         }
-        let initial = delivery(&feed, &client_epoch, client_revision, &client_scope, true).await;
-        if !send_delivery(&mut socket, &initial, true).await {
-            return;
-        }
-        client_epoch = initial.epoch;
-        client_scope = initial.scope;
-        client_revision = Some(initial.revision);
-        let mut heartbeat = tokio::time::interval(Duration::from_secs(25));
-        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        // The initial handshake already checked scope and advanced the cursor.
-        heartbeat.tick().await;
-        loop {
+        let next = delivery(feed, &epoch, revision, &scope, checkpoint).await;
+        if !send_delivery(socket, &next, initial).await { return; }
+        // During a REST resync keep listening from the advertised cursor.
+        // Closing here would discard commits racing the replacement read.
+        epoch = next.epoch;
+        revision = Some(next.revision);
+        scope = next.scope;
+        event = loop {
             tokio::select! {
                 inbound = socket.recv() => match inbound {
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                     _ => {}
                 },
-                received = events.recv() => {
-                    let colour_event = match received {
-                        Ok(event @ ProductionMapLiveEvent::PrintPreflight { .. }) => Some(event),
-                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    };
-                    if let Err(error) = refresh_feed(&state, &feed, &principal, include_requests,
-                        worker_scope, colour_event.as_ref(), &window, false).await {
-                        let _ = send(&mut socket, json!(error.1.0)).await; break;
-                    }
-                    let next = delivery(&feed, &client_epoch, client_revision, &client_scope, false).await;
-                    if !send_delivery(&mut socket, &next, false).await { break; }
-                    client_epoch = next.epoch;
-                    client_scope = next.scope;
-                    client_revision = Some(next.revision);
+                received = events.recv() => break match received {
+                    Ok(change) => FeedEvent::Changed(change),
+                    Err(RecvError::Lagged(_)) => FeedEvent::Lagged,
+                    Err(RecvError::Closed) => return,
                 },
-                _ = heartbeat.tick() => {
-                    if super::completion::require_any_live_capability(&state, &principal).await.is_err() {
-                        let _ = send(&mut socket, json!({"ok": false, "error": "forbidden"})).await;
-                        break;
-                    }
-                    let scope_changed = if worker_scope {
-                        match super::worker_snapshot::scope_token(&state, &principal).await {
-                            Ok((_, scope)) => window.scope(&scope) != client_scope,
-                            Err(_) => { let _ = send(&mut socket, json!({"ok": false, "error": "forbidden"})).await; break; }
-                        }
-                    } else { false };
-                    if let Err(error) = refresh_feed(&state, &feed, &principal, include_requests,
-                        worker_scope, None, &window, scope_changed).await {
-                        let _ = send(&mut socket, json!(error.1.0)).await; break;
-                    }
-                    let next = delivery(&feed, &client_epoch, client_revision, &client_scope, true).await;
-                    if !send_delivery(&mut socket, &next, false).await { break; }
-                    client_epoch = next.epoch;
-                    client_scope = next.scope;
-                    client_revision = Some(next.revision);
-                    // Native keepalive and Pong deadlines belong to the transport.
-                }
+                _ = heartbeat.tick() => break FeedEvent::Heartbeat,
             }
-        }
-    })
+        };
+    }
 }
