@@ -41,8 +41,12 @@
 - **Ishtirokchilar** [`tayyorlov_ishchisi`](../roles/tayyorlov_ishchisi.md)
 - **Kirish** [`GET /v1/mobile/raw-material-split/source`](../http/part-17.md#api-400) · `POST /v1/mobile/raw-material-split/start` · [`POST /v1/mobile/raw-material-split/split`](../http/part-17.md#api-401)
 - **Ish vaqti** Ishchi QR tekshiruvidan so‘ng ishni boshlaydi. Takroriy start vaqtni yangilamaydi. Shu rulon versiyasini faqat boshlagan ishchi yakunlaydi. Saqlashda boshlanish, tugash va davomiylik kesim bilan birga yoziladi.
+- **Rulonni yechish** `detach=true` har bir chiqishni alohida QR bilan saqlaydi. Manba QR o‘zgarmaydi. Qolgan metrajdan parallel kesimdagi eng uzun metraj bir marta, vazndan barcha chiqishlarning netto yig‘indisi ayriladi. Ikkala qoldiq ham musbat bo‘lishi kerak. Atxot oxirida kiritiladi.
+- **Davom ettirish** Faqat shu ishchi va apparat yangi versiyada `resume=true` bilan davom etadi. Vaqt har bir kesim uchun alohida yoziladi. Yechilgan holatda yana kesim saqlanmaydi.
+- **Tugatish** Eng uzun chiqish metraji qolgan metrajga, netto yig‘indisi va jami atxot qolgan vaznga teng bo‘lishi kerak. Faqat tugatilganda manba yopiladi.
+- **Diametr** Tayyorlov masteri `rezka_diameter_enabled` ni yoqsa har bir chiqishda musbat `diameter_mm` majburiy. Odatda o‘chiq.
 - **Shart va natija** Tayyorlov manbasi va guided_roll. Bir kadrda ish tugagan. En kichik limit ichida → small. Kattaroq en uchun ikkisi ham kichikka sig‘adigan eng yaqin teng ikkiga ajratish. Worker apparati, joriy en, kadr va metr mos.
-- **Rad va istisno** Noto‘g‘ri apparat, issue, assignment, bolada yetarli bo‘lmagan moslik, manbadan uzun metr, trim > 0 va waste=0 rad. Trimsiz sxemada nol waste mumkin. Mustaqil kesuvchiga guided yo‘li ochilmaydi.
+- **Rad va istisno** Noto‘g‘ri apparat, issue, assignment, bolada yetarli bo‘lmagan moslik, manbadan uzun metr, tugatishda trim > 0 va waste=0 rad. Trimsiz sxemada nol waste mumkin. Mustaqil kesuvchiga guided yo‘li ochilmaydi.
 - **Ta’sir va saqlanadigan holat** Ko‘p kadrli bolada keyingi guided_roll, bitta kadrda tegishli order ID. Bitta rolga kirish barcha apparatlarga ruxsat bermaydi.
 - **ERP** [`src/core/raw_material_split/guided.rs:20`](../../../src/core/raw_material_split/guided.rs#L20) `LARGE_APPARATUS_ID` · [`src/core/raw_material_split/guided.rs:70`](../../../src/core/raw_material_split/guided.rs#L70) `cut`
 - **V2** [`lib/src/core/api/raw_material_split/mobile_api_raw_material_split.dart:119`](../../../../accord_mobile_v2/lib/src/core/api/raw_material_split/mobile_api_raw_material_split.dart#L119) `rawSplitSource`

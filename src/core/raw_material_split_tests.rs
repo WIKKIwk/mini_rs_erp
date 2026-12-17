@@ -67,6 +67,7 @@ fn raw_material_split_issues_record_exact_discrepancy_without_accepting_split() 
 }
 pub fn sample() -> SplitCreate {
     SplitCreate {
+        detach: false,
         guided_apparatus_id: None,
         request_id: "split-test-01".into(),
         issue_id: None,
@@ -78,6 +79,7 @@ pub fn sample() -> SplitCreate {
         waste_kg: "2".into(),
         outputs: vec![
             SplitOutput {
+                diameter_mm: None,
                 order_id: None,
                 kg: "39".into(),
                 width_mm: "400".into(),
@@ -86,6 +88,7 @@ pub fn sample() -> SplitCreate {
                 length_m: None,
             },
             SplitOutput {
+                diameter_mm: None,
                 order_id: None,
                 kg: "59".into(),
                 width_mm: "600".into(),
@@ -244,4 +247,32 @@ fn raw_material_split_length_m_validation() {
     assert!(input.validate().is_err());
     input.outputs[0].length_m = Some("-10".into());
     assert!(input.validate().is_err());
+}
+
+#[test]
+fn raw_material_split_detach_tracks_parallel_metres_and_net_weight() {
+    let mut cut = sample();
+    cut.detach = true;
+    cut.waste_kg = "0".into();
+    for output in &mut cut.outputs {
+        output.length_m = Some("125.25".into());
+    }
+    assert!(cut.validate().is_err());
+    cut.guided_apparatus_id = Some("large".into());
+    let (stock, _, lines) = cut.validate().unwrap();
+    assert_eq!(cut.remainder(stock, 500_000_000, &lines).unwrap(), Some((2_000_000, 374_750_000)));
+    assert!(cut.remainder(stock, 125_250_000, &lines).is_err());
+    assert!(cut.validate_diameters(true).is_err());
+    for output in &mut cut.outputs {
+        output.diameter_mm = Some("215.5".into());
+    }
+    assert!(cut.validate_diameters(true).is_ok());
+    assert!(cut.validate_diameters(false).is_err());
+    cut.outputs[0].diameter_mm = Some("0".into());
+    assert!(cut.validate_diameters(true).is_err());
+    cut.expected_kg = "98".into();
+    assert!(cut.validate().is_err());
+    cut.detach = false;
+    assert!(cut.remainder(stock, 500_000_000, &lines).is_err());
+    assert_eq!(cut.remainder(stock, 125_250_000, &lines).unwrap(), None);
 }

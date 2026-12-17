@@ -33,6 +33,8 @@ pub fn quantity(raw: &str, zero: bool) -> Result<i64, SplitError> {
 #[serde(deny_unknown_fields)]
 pub struct SplitOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter_mm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_id: Option<String>,
     pub kg: String,
     pub width_mm: String,
@@ -82,6 +84,8 @@ pub fn split_item_name(name: &str, width: &str, micron: &str) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplitStart {
+    #[serde(default)]
+    pub resume: bool,
     pub stock_id: String,
     pub source_barcode: String,
     pub expected_revision: String,
@@ -91,6 +95,8 @@ pub struct SplitStart {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplitCreate {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub detach: bool,
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_id: Option<String>,
@@ -104,7 +110,47 @@ pub struct SplitCreate {
     pub waste_kg: String,
     pub outputs: Vec<SplitOutput>,
 }
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 impl SplitCreate {
+    pub(crate) fn validate_diameters(&self, enabled: bool) -> Result<(), SplitError> {
+        for line in &self.outputs {
+            match (enabled, line.diameter_mm.as_deref()) {
+                (true, Some(mm)) if quantity(mm, false).is_ok() => (),
+                (false, None) => (),
+                (true, _) => return Err(SplitError::Invalid("Har bir rulon diametrini mm da kiriting")),
+                _ => return Err(SplitError::Conflict("Diametr sozlamasi o‘zgargan. Rulonni qayta oching")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Parallel lanes share one feed. The longest measured lane determines travel.
+    pub(crate) fn remainder(
+        &self,
+        kg: i64,
+        length: i64,
+        lines: &[WeighedOutput],
+    ) -> Result<Option<(i64, i64)>, SplitError> {
+        let used = lines.iter().filter_map(|line| line.length_m).max().unwrap_or(0);
+        if used <= 0 || used > length || lines.iter().any(|line| line.length_m.is_none()) {
+            return Err(SplitError::Invalid("Rulon metrajini tekshiring"));
+        }
+        if !self.detach {
+            if used != length {
+                return Err(SplitError::Invalid("Metraj qolgan. Rulonni yeching yoki metrajni tekshiring"));
+            }
+            return Ok(None);
+        }
+        let remaining = kg - lines.iter().map(|line| line.kg).sum::<i64>();
+        if remaining <= 0 || used >= length {
+            return Err(SplitError::Invalid("Yechishda metraj va vazn qolishi kerak"));
+        }
+        Ok(Some((remaining, length - used)))
+    }
+
     /// Only the store may supply a previously persisted, owner-scoped report.
     pub fn validate_recorded_issue(
         &self,
@@ -152,7 +198,13 @@ impl SplitCreate {
             return Err(SplitError::Invalid("Atxot 0 dan katta bo‘lishi kerak"));
         }
         let total = outputs.iter().map(|o| o.kg as i128).sum::<i128>() + waste as i128;
-        if total != source as i128 {
+        if self.detach {
+            if self.guided_apparatus_id.is_none() || self.issue_id.is_some()
+                || waste != 0 || total >= source as i128
+            {
+                return Err(SplitError::Invalid("Yechishda atxotsiz musbat qoldiq bo‘lishi kerak"));
+            }
+        } else if total != source as i128 {
             return Err(SplitError::Invalid(
                 "Chiqish rulonlari + chiqindi asl rulon kg iga aniq teng bo‘lishi kerak",
             ));

@@ -15,6 +15,7 @@ use sqlx::{PgPool, postgres::PgConnectOptions};
 
 fn input(barcode: &str, key: &str) -> SplitCreate {
     SplitCreate {
+        detach: false,
         guided_apparatus_id: None,
         request_id: key.into(),
         issue_id: None,
@@ -26,6 +27,7 @@ fn input(barcode: &str, key: &str) -> SplitCreate {
         waste_kg: "2".into(),
         outputs: vec![
             SplitOutput {
+                diameter_mm: None,
                 order_id: None,
                 kg: "39".into(),
                 width_mm: "400".into(),
@@ -34,6 +36,7 @@ fn input(barcode: &str, key: &str) -> SplitCreate {
                 length_m: Some("1000".into()),
             },
             SplitOutput {
+                diameter_mm: None,
                 order_id: None,
                 kg: "59".into(),
                 width_mm: "600".into(),
@@ -337,6 +340,7 @@ async fn raw_material_split_postgres_atomic_exact_retry_concurrency_scope_and_li
     next.expected_width_mm = "400".into();
     next.waste_kg = "1".into();
     next.outputs = vec![SplitOutput {
+        diameter_mm: None,
         order_id: None,
         kg: "38".into(),
         width_mm: "355".into(),
@@ -622,6 +626,7 @@ async fn verify_guided_rezka(
     wrong_machine.guided_apparatus_id = Some("large".into());
     assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
     let start = SplitStart {
+        resume: false,
         source_barcode: barcode.clone(),
         stock_id: source["stock_id"].as_str().unwrap().into(),
         expected_revision: cut.expected_revision.clone(),
@@ -726,12 +731,41 @@ async fn verify_guided_rezka(
     assert!(matches!(store.split(&worker, cut.clone()).await,
         Err(SplitError::Forbidden)));
     let small_start = SplitStart {
+        resume: false,
         source_barcode: first.into(),
         stock_id: source["stock_id"].as_str().unwrap().into(),
         expected_revision: cut.expected_revision.clone(),
         guided_apparatus_id: cut.guided_apparatus_id.clone().unwrap(),
     };
-    let started = store.start(&small_worker, &small_start).await.unwrap();
+    let mut resume = small_start.clone();
+    store.start(&small_worker, &small_start).await.unwrap();
+    let mut partial = cut.clone();
+    partial.request_id = "small-detach".into();
+    partial.detach = true;
+    for command in [&mut partial, &mut cut] {
+        for (line, kg) in command.outputs.iter_mut().zip([12, 14]) {
+            line.kg = kg.to_string();
+            line.gross_kg = Some((kg + 1).to_string());
+            line.length_m = Some("300".into());
+        }
+    }
+    let saved = store.split(&small_worker, partial.clone()).await.unwrap();
+    assert_eq!(saved["remaining_kg"], "26");
+    assert_eq!(saved["remaining_length_m"], "300");
+    assert_eq!(store.split(&small_worker, partial).await.unwrap(), saved);
+    let paused = store.preparation_source(&small_worker.ref_, first).await.unwrap().0;
+    assert_eq!(paused["paused"], true);
+    assert_eq!(paused["kg"], "26");
+    assert_eq!(paused["length_m"], "300");
+    cut.expected_revision = paused["revision"].as_str().unwrap().into();
+    cut.expected_kg = "26".into();
+    assert!(store.split(&small_worker, cut.clone()).await.is_err());
+    resume.expected_revision = cut.expected_revision.clone();
+    assert!(store.start(&small_worker, &resume).await.is_err());
+    resume.resume = true;
+    assert!(store.start(&worker, &resume).await.is_err());
+    let started = store.start(&small_worker, &resume).await.unwrap();
+    assert_eq!(store.start(&small_worker, &resume).await.unwrap(), started);
     let finals = store.split(&small_worker, cut.clone()).await.unwrap();
     assert_eq!(finals["started_at"], started["started_at"]);
     assert_eq!(store.split(&small_worker, cut).await.unwrap(), finals);
@@ -759,7 +793,7 @@ async fn verify_guided_rezka(
         let daily = prep.cutting_daily(owner, day).await.unwrap();
         assert_eq!(daily.apparatus.as_deref(), Some(stage));
         assert!(daily.jobs.is_empty());
-        assert_eq!(daily.splits.len(), 1);
+        assert_eq!(daily.splits.len(), if stage == "small" { 2 } else { 1 });
         assert_eq!(daily.splits[0]["id"], id);
         assert!(daily.splits[0]["created_at"].is_string());
         let prior = prep.cutting_daily(owner, day.pred_opt().unwrap()).await.unwrap();
@@ -778,7 +812,7 @@ async fn verify_guided_rezka(
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());
     let row = prep.production_journal_order("cut-master", "zakaz-600", 0, 30).await.unwrap().unwrap();
-    assert_eq!(row["order"]["roll_count"], 1);
+    assert_eq!(row["order"]["roll_count"], 2);
 
     let paddon_code = "XP-C0FFEE0100000002";
     sqlx::query(

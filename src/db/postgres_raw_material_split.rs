@@ -73,6 +73,7 @@ pub(crate) struct PreparationRezkaScope {
     master: String,
     stage: String,
     setup: guided::RezkaSetup,
+    diameter_enabled: bool,
 }
 
 impl PreparationRezkaScope {
@@ -83,7 +84,7 @@ impl PreparationRezkaScope {
         let master = cutting_team_master(tx, team).await.map_err(preparation_scope_error)?;
         let settings = locked_apparatus_settings(tx, &master).await.map_err(preparation_scope_error)?;
         let setup = configured_rezka(&settings).ok_or(SplitError::Forbidden)?;
-        Ok(Self { master, stage, setup })
+        Ok(Self { master, stage, setup, diameter_enabled: settings["rezka_diameter_enabled"] == true })
     }
 
     async fn resolve_source(
@@ -170,7 +171,7 @@ impl PreparationRezkaScope {
     async fn queue(&self, tx: &mut Transaction<'_, Postgres>, worker: &str) -> Result<Vec<Value>, SplitError> {
         // Child rolls retain the master's receipt but have their own barcode and lanes.
         let rows: Vec<(Value, Option<Value>)> = sqlx::query_as(&format!(
-            "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at),
+            "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused),
                     CASE WHEN s.payload_json->'guided_roll' IS NULL
                           AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NULL
                          THEN j.plan END
@@ -348,6 +349,7 @@ impl PostgresRawMaterialSplitStore {
         .ok_or(SplitError::Forbidden)?;
         if let Some(scope) = &scope {
             scope.resolve_source(&mut tx, &mut source).await?;
+            source["diameter_enabled"] = json!(scope.diameter_enabled);
             let stock = source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?;
             let revision = source["revision"].as_str().ok_or(SplitError::StoreFailed)?;
             if let Some(input) = start {
@@ -358,23 +360,38 @@ impl PostgresRawMaterialSplitStore {
                 if assigned {
                     return Err(SplitError::Conflict("Rulon buyurtmaga biriktirilgan"));
                 }
-                // A retry of the same stock revision must preserve the original clock.
-                sqlx::query("INSERT INTO mini_preparation_split_starts AS active
-                    (stock_id,revision,worker_id,apparatus_id) VALUES($1,$2,$3,$4)
-                    ON CONFLICT(stock_id) DO UPDATE SET revision=excluded.revision,
-                    worker_id=excluded.worker_id,apparatus_id=excluded.apparatus_id,started_at=excluded.started_at
-                    WHERE active.revision<>excluded.revision")
-                    .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id)
-                    .execute(&mut *tx).await?;
+                if input.resume {
+                    // Retrying a resume on the same revision preserves the new clock.
+                    let updated = sqlx::query("UPDATE mini_preparation_split_starts
+                        SET started_at=CASE WHEN paused THEN clock_timestamp() ELSE started_at END,paused=false
+                        WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4")
+                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id)
+                        .execute(&mut *tx).await?;
+                    if updated.rows_affected() != 1 {
+                        return Err(SplitError::Conflict("Davom ettiriladigan ish topilmadi"));
+                    }
+                } else {
+                    sqlx::query("INSERT INTO mini_preparation_split_starts AS active
+                        (stock_id,revision,worker_id,apparatus_id) VALUES($1,$2,$3,$4)
+                        ON CONFLICT(stock_id) DO UPDATE SET revision=excluded.revision,paused=false,
+                        worker_id=excluded.worker_id,apparatus_id=excluded.apparatus_id,started_at=excluded.started_at
+                        WHERE active.revision<>excluded.revision")
+                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id)
+                        .execute(&mut *tx).await?;
+                }
             }
-            let active: Option<(String, Value)> = sqlx::query_as(
-                "SELECT worker_id,to_jsonb(started_at) FROM mini_preparation_split_starts
+            let active: Option<(String, Value, bool)> = sqlx::query_as(
+                "SELECT worker_id,to_jsonb(started_at),paused FROM mini_preparation_split_starts
                  WHERE stock_id=$1 AND revision=$2")
                 .bind(stock).bind(revision).fetch_optional(&mut *tx).await?;
-            if let Some((worker, started_at)) = active {
+            if let Some((worker, started_at, paused)) = active {
                 if worker != owner {
                     return Err(SplitError::Conflict("Bu rulonni boshqa ishchi boshlagan"));
                 }
+                if start.is_some() && paused {
+                    return Err(SplitError::Conflict("Ishni davom ettiring"));
+                }
+                source["paused"] = json!(paused);
                 source["started_at"] = started_at;
             }
 
@@ -399,6 +416,9 @@ impl PostgresRawMaterialSplitStore {
             return Err(SplitError::Forbidden);
         }
         if actor.role == PrincipalRole::TayyorlovIshchisi && input.issue_id.is_some() {
+            return Err(SplitError::Forbidden);
+        }
+        if actor.role != PrincipalRole::TayyorlovIshchisi && input.detach {
             return Err(SplitError::Forbidden);
         }
         let owner_role = inventory_role_code(&actor.role);
@@ -447,7 +467,10 @@ impl PostgresRawMaterialSplitStore {
             None => input.validate()?,
         };
         let output_kg = quantities.iter().map(|o| o.kg).sum::<i64>();
-        let difference = source_kg as i128 - output_kg as i128 - waste as i128;
+        let consumed_kg = if input.detach { output_kg } else { source_kg };
+        let difference = consumed_kg as i128 - output_kg as i128 - waste as i128;
+        input.validate_diameters(scope.as_ref().is_some_and(|s| s.diameter_enabled))?;
+        let mut remainder = None;
         // Lock before testing availability so concurrent consumers see the latest committed state.
         let row = sqlx::query(&format!(
             "SELECT {SOURCE_JSON} AS source,s.id,s.warehouse,s.source_receipt_id,s.payload_json
@@ -507,7 +530,7 @@ impl PostgresRawMaterialSplitStore {
             if !scope.allows_cut(&suggestion, width_units) {
                 return Err(SplitError::Forbidden);
             }
-            if issue.is_some() || (waste == 0 && quantity(&suggestion.trim_mm, true)? > 0) {
+            if issue.is_some() || (!input.detach && waste == 0 && quantity(&suggestion.trim_mm, true)? > 0) {
                 return Err(SplitError::Invalid("Qirqimning haqiqiy vaznini kiriting va vazn hisobini tekshiring"));
             }
             let source_metres = quantity(source["length_m"].as_str().unwrap_or(""), false)?;
@@ -525,9 +548,10 @@ impl PostgresRawMaterialSplitStore {
             if assignment.is_some() {
                 return Err(SplitError::Conflict("Rulon buyurtmaga biriktirilgan. Avval biriktirishni tekshiring"));
             }
+            remainder = input.remainder(source_kg, source_metres, &quantities)?;
             Some(suggestion)
         } else {
-            if input.guided_apparatus_id.is_some() {
+            if scope.is_some() || input.guided_apparatus_id.is_some() {
                 return Err(SplitError::Conflict("Rulonda tasdiqlangan Rezka bichimi yo‘q"));
             }
             validate_cut_orders(&source, &input)?;
@@ -554,7 +578,7 @@ impl PostgresRawMaterialSplitStore {
         let timing: Option<Value> = if let Some(cut) = &guide {
             let timing = sqlx::query_scalar(
                 "DELETE FROM mini_preparation_split_starts
-                 WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4
+                 WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4 AND NOT paused
                  RETURNING jsonb_build_object('started_at',started_at,'finished_at',statement_timestamp(),
                      'duration_seconds',greatest(0,floor(extract(epoch FROM statement_timestamp()-started_at))::bigint))")
                 .bind(parent).bind(&input.expected_revision).bind(&actor.ref_).bind(cut.apparatus_id)
@@ -597,9 +621,25 @@ impl PostgresRawMaterialSplitStore {
         if recovered_layout {
             parent_update["guided_roll"] = source["guided_roll"].clone();
         }
-        sqlx::query("UPDATE mini_raw_material_stock SET qty=0,status='consumed',
-            payload_json=payload_json || $2::jsonb,updated_at=now() WHERE id=$1")
-            .bind(parent).bind(parent_update).execute(&mut *tx).await?;
+        if let Some((kg, length)) = remainder {
+            let revision: String = sqlx::query_scalar(
+                "UPDATE mini_raw_material_stock SET qty=$3::text::numeric,length_m=$4::text::numeric,
+                 payload_json=payload_json || $2::jsonb || jsonb_build_object('length_m',$4::text,'net_qty',$3::text,
+                    'gross_qty',trim_scale($3::text::numeric+coalesce(nullif(payload_json->>'tare_kg','')::numeric,0))::text),
+                 updated_at=clock_timestamp() WHERE id=$1 RETURNING extract(epoch FROM updated_at)::text")
+                .bind(parent).bind(parent_update).bind(decimal_text(kg)).bind(decimal_text(length))
+                .fetch_one(&mut *tx).await?;
+            sqlx::query("INSERT INTO mini_preparation_split_starts
+                (stock_id,revision,worker_id,apparatus_id,paused,started_at)
+                VALUES ($1,$2,$3,$4,true,$5::text::timestamptz)")
+                .bind(parent).bind(revision).bind(&actor.ref_).bind(&input.guided_apparatus_id)
+                .bind(timing.as_ref().and_then(|v| v["started_at"].as_str()))
+                .execute(&mut *tx).await?;
+        } else {
+            sqlx::query("UPDATE mini_raw_material_stock SET qty=0,status='consumed',
+                payload_json=payload_json || $2::jsonb,updated_at=now() WHERE id=$1")
+                .bind(parent).bind(parent_update).execute(&mut *tx).await?;
+        }
         let epcs = GscaleEpcGenerator::new();
         let mut outputs = Vec::new();
         for (index, (line, requested)) in quantities.iter().zip(&input.outputs).enumerate() {
@@ -629,9 +669,15 @@ impl PostgresRawMaterialSplitStore {
                 }
                 output_map.insert("order_id".into(), json!(order_id));
             }
+            if let Some(mm) = &requested.diameter_mm {
+                output_map.insert("diameter_mm".into(), json!(mm));
+            }
             let output = Value::Object(output_map);
             let mut payload = json!({"source":"raw_material_split","cutting_order_id":requested.order_id,"parent_stock_id":parent,"split_id":id,"initial_kg":decimal_text(kg),
                 "gross_qty":decimal_text(line.gross_kg),"net_qty":decimal_text(kg),"tare_kg":decimal_text(line.bobina_kg),"tare_enabled":true,"length_m":length_m});
+            if let Some(mm) = &requested.diameter_mm {
+                payload["diameter_mm"] = json!(mm);
+            }
             if let (Some(layout), Some(guide)) = (&layout, &guide) {
                 let lanes = guide.outputs[index].lanes;
                 payload["guided_roll"] = json!(layout.child(lanes));
@@ -668,26 +714,30 @@ impl PostgresRawMaterialSplitStore {
             sqlx::query("DELETE FROM mini_raw_material_assignments WHERE lower(barcode)=lower($1)")
                 .bind(&input.source_barcode).execute(&mut *tx).await?;
         }
-        let mut result = json!({"id":id,"warehouse":warehouse,"source":source,"source_kg":decimal_text(source_kg),
+        let mut result = json!({"id":id,"warehouse":warehouse,"source":source,"source_kg":decimal_text(consumed_kg),
             "output_kg":decimal_text(output_kg),"waste_kg":decimal_text(waste),"outputs":outputs,
             "order_id":assignment.as_ref().map(|a| a.get::<String,_>("order_id")),
             "apparatus":guide.as_ref().map(|cut| cut.apparatus_id.to_owned())
                 .or_else(|| assignment.as_ref().map(|a| a.get::<String,_>("canonical_apparatus_id"))),
             "issue_id":input.issue_id,"issue_note":issue.as_ref().map(|(_, saved)| &saved["note"]),
             "difference_kg":split_issue_decimal(difference),"source_paddon_code":paddon_code});
+        if let Some((kg, length)) = remainder {
+            result["remaining_kg"] = json!(decimal_text(kg));
+            result["remaining_length_m"] = json!(decimal_text(length));
+        }
         if let Some(Value::Object(fields)) = timing {
             result.as_object_mut().ok_or(SplitError::StoreFailed)?.extend(fields);
         }
         sqlx::query("INSERT INTO mini_raw_material_splits
-            (id,owner_ref,request_id,parent_stock_id,source_kg,output_kg,waste_kg,request_json,response_json,issue_id,difference_kg,owner_role)
-            VALUES($1,$2,$3,$4,$5::text::numeric,$6::text::numeric,$7::text::numeric,$8,$9,$10,$11::text::numeric,$12)")
-            .bind(&id).bind(&actor.ref_).bind(&input.request_id).bind(parent).bind(decimal_text(source_kg))
+            (id,owner_ref,request_id,parent_stock_id,source_kg,output_kg,waste_kg,request_json,response_json,issue_id,difference_kg,owner_role,is_partial)
+            VALUES($1,$2,$3,$4,$5::text::numeric,$6::text::numeric,$7::text::numeric,$8,$9,$10,$11::text::numeric,$12,$13)")
+            .bind(&id).bind(&actor.ref_).bind(&input.request_id).bind(parent).bind(decimal_text(consumed_kg))
             .bind(decimal_text(output_kg)).bind(decimal_text(waste)).bind(request).bind(&result)
-            .bind(&input.issue_id).bind(split_issue_decimal(difference)).bind(owner_role).execute(&mut *tx).await?;
+            .bind(&input.issue_id).bind(split_issue_decimal(difference)).bind(owner_role).bind(input.detach).execute(&mut *tx).await?;
         for (line, output) in quantities.iter().zip(outputs.iter()) {
             sqlx::query(
-                "INSERT INTO mini_raw_material_split_outputs(split_id,stock_id,kg,width_mm,gross_kg,bobina_kg,length_m)
-                VALUES($1,$2,$3::text::numeric,$4::text::numeric,$5::text::numeric,$6::text::numeric,$7::text::numeric)",
+                "INSERT INTO mini_raw_material_split_outputs(split_id,stock_id,kg,width_mm,gross_kg,bobina_kg,length_m,diameter_mm)
+                VALUES($1,$2,$3::text::numeric,$4::text::numeric,$5::text::numeric,$6::text::numeric,$7::text::numeric,$8::text::numeric)",
             )
             .bind(&id)
             .bind(output["stock_id"].as_str())
@@ -696,6 +746,7 @@ impl PostgresRawMaterialSplitStore {
             .bind(output["gross_kg"].as_str())
             .bind(output["bobina_kg"].as_str())
             .bind(line.length_m.map(decimal_text))
+            .bind(output["diameter_mm"].as_str())
             .execute(&mut *tx)
             .await?;
         }
@@ -704,7 +755,7 @@ impl PostgresRawMaterialSplitStore {
         {
             let barcode = entry["barcode"].as_str().ok_or(SplitError::StoreFailed)?;
             let delta = if consumed {
-                format!("-{}", decimal_text(source_kg))
+                format!("-{}", decimal_text(consumed_kg))
             } else {
                 entry["kg"].as_str().unwrap().to_string()
             };
@@ -718,12 +769,12 @@ impl PostgresRawMaterialSplitStore {
                 .bind(format!("raw-split:{id}:{barcode}"))
                 .bind(if consumed {"split_consumed"} else {"split_produced"})
                 .bind(warehouse).bind(barcode).bind(code).bind(entry["item_name"].as_str()).bind(delta)
-                .bind(if consumed {Some("available")} else {None}).bind(if consumed {"consumed"} else {"available"})
+                .bind(if consumed {Some("available")} else {None}).bind(if consumed && !input.detach {"consumed"} else {"available"})
                 .bind(inventory_role_code(&actor.role)).bind(&actor.ref_).bind(&actor.display_name)
                 .bind(owner["role"].as_str().unwrap_or("")).bind(owner["ref"].as_str().unwrap_or(""))
                 .bind(owner["name"].as_str().unwrap_or("")).bind(&id)
                 .bind(json!({"split_id":id,"parent_stock_id":parent,"waste_kg":decimal_text(waste),
-                    "source_paddon_code":result["source_paddon_code"],
+                    "source_paddon_code":result["source_paddon_code"],"partial":input.detach,
                     "order_id":order_id,"apparatus":result["apparatus"],
                     "issue_id":input.issue_id,"difference_kg":split_issue_decimal(difference),
                     "gross_qty":entry["gross_kg"],"net_qty":entry["kg"],"tare_kg":entry["bobina_kg"],
@@ -846,6 +897,7 @@ mod preparation_rezka_tests {
         let mut scope = PreparationRezkaScope {
             master: "master".into(),
             stage: "small".into(),
+            diameter_enabled: false,
             setup: configured_rezka(&settings).unwrap(),
         };
         let source = json!({"guided_roll": roll, "width_mm": "2500", "length_m": "600"});
@@ -853,6 +905,7 @@ mod preparation_rezka_tests {
         source["stock_id"] = json!("stock");
         source["revision"] = json!("1");
         let mut start = SplitStart {
+            resume: false,
             stock_id: "stock".into(),
             expected_revision: "1".into(),
             source_barcode: "parent".into(),

@@ -58,6 +58,7 @@ pub(crate) async fn patch_apparatus_settings(
     if settings.worker_required.is_none()
         && settings.cpp_apparatus_enabled.is_none()
         && settings.rezka_apparatus_enabled.is_none()
+        && settings.rezka_diameter_enabled.is_none()
         && settings.rezka_setup.is_none()
     {
         return Err(error(PreparationError::Invalid("Sozlama yuborilmadi")));
