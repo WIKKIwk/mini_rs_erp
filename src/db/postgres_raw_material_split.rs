@@ -80,6 +80,12 @@ pub(crate) struct PreparationRezkaScope {
 }
 
 impl PreparationRezkaScope {
+    fn live_key(&self, worker: &str, warehouses: &[String]) -> String {
+        use sha2::{Digest, Sha256};
+        let key = json!([worker, self.master, self.stage, warehouses]);
+        format!("{:x}", Sha256::digest(key.to_string().as_bytes()))
+    }
+
     async fn load(tx: &mut Transaction<'_, Postgres>, worker: &str) -> Result<Self, SplitError> {
         let (team, stage) = lock_worker_membership(tx, worker).await.map_err(preparation_scope_error)?;
         let stage = stage.filter(|stage| matches!(stage.as_str(), "large" | "small"))
@@ -371,18 +377,12 @@ impl PostgresRawMaterialSplitStore {
         self.read_snapshot(owner, true).await
     }
 
-    async fn read_snapshot(&self, owner: &str, preparation: bool) -> Result<Value, SplitError> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            .execute(&mut *tx)
-            .await?;
-        let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
-        let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
-        let owner_role = inventory_role_code(&if preparation {
-            PrincipalRole::TayyorlovIshchisi
-        } else {
-            PrincipalRole::HomashyoRezkachi
-        });
+    async fn warehouses(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+        scope: Option<&PreparationRezkaScope>,
+    ) -> Result<Vec<String>, SplitError> {
+        let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope);
         let warehouses: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT w.name FROM mini_warehouses w
             JOIN mini_warehouse_assignments a ON lower(a.warehouse_name)=lower(w.name)
@@ -391,8 +391,30 @@ impl PostgresRawMaterialSplitStore {
         )
         .bind(warehouse_owner)
         .bind(warehouse_role)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
+        Ok(warehouses)
+    }
+
+    pub(crate) async fn preparation_live_scope(&self, owner: &str) -> Result<String, SplitError> {
+        let mut tx = self.pool.begin().await?;
+        let scope = PreparationRezkaScope::load(&mut tx, owner).await?;
+        let warehouses = Self::warehouses(&mut tx, owner, Some(&scope)).await?;
+        Ok(scope.live_key(owner, &warehouses))
+    }
+
+    async fn read_snapshot(&self, owner: &str, preparation: bool) -> Result<Value, SplitError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
+        let warehouses = Self::warehouses(&mut tx, owner, scope.as_ref()).await?;
+        let owner_role = inventory_role_code(&if preparation {
+            PrincipalRole::TayyorlovIshchisi
+        } else {
+            PrincipalRole::HomashyoRezkachi
+        });
         let history: Vec<Value>=sqlx::query_scalar("SELECT response_json || jsonb_build_object('created_at',created_at)
             FROM mini_raw_material_splits WHERE owner_ref=$1 AND owner_role=$2
             ORDER BY created_at DESC,id DESC LIMIT 100")
@@ -410,6 +432,8 @@ impl PostgresRawMaterialSplitStore {
         };
         let mut snapshot = json!({"warehouses":warehouses,"history":history,"issues":issues});
         if let Some(scope) = scope {
+            snapshot["scope"] = json!(scope.live_key(owner, &warehouses));
+            snapshot["apparatus"] = json!(scope.stage);
             snapshot["queue"] = Value::Array(scope.queue(&mut tx, owner).await?);
         }
         tx.commit().await?;

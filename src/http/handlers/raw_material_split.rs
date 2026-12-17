@@ -63,7 +63,7 @@ pub async fn snapshot(
     let actor = authorize(&state, &headers).await?;
     let store = store(&state)?;
     let snapshot = if actor.role == PrincipalRole::TayyorlovIshchisi {
-        store.preparation_snapshot(&actor.ref_).await
+        super::admin::production_maps::split_live::snapshot(&state, &actor.ref_).await
     } else {
         store.snapshot(&actor.ref_).await
     };

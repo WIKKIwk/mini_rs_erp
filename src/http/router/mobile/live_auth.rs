@@ -69,15 +69,21 @@ struct Credentials {
     token: Option<String>,
 }
 
+const SPLIT_LIVE: &str = "/v1/mobile/raw-material-split/live";
+
 fn is_private_live_path(path: &str) -> bool {
     matches!(path,
         "/v1/mobile/admin/warehouses/live" | "/v1/mobile/admin/system/monitor/live"
         | "/v1/mobile/admin/inventory/live" | "/v1/mobile/admin/production-maps/live"
         | "/v1/mobile/production-tasks/live" | "/v1/mobile/preparation/orders/live"
+        | SPLIT_LIVE
         | "/v1/mobile/preparation/formulas/live" | "/v1/mobile/preparation/cutting/live")
 }
 
 async fn role_allows(state: &AppState, actor: &Principal, method: &Method, path: &str) -> bool {
+    if path == SPLIT_LIVE {
+        return actor.role == PrincipalRole::TayyorlovIshchisi;
+    }
     match actor.role {
         PrincipalRole::SalesManager => sales::allows(method, path),
         PrincipalRole::Brigader => brigader::allows(method, path),
@@ -94,6 +100,9 @@ pub(super) async fn issue(
     let actor = state.sessions.get(&token).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
     if !is_private_live_path(&input.path) {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if actor.role == PrincipalRole::TayyorlovIshchisi && input.path != SPLIT_LIVE {
+        return Err(StatusCode::FORBIDDEN);
     }
     if !role_allows(&state, &actor, &Method::GET, &input.path).await {
         return Err(StatusCode::FORBIDDEN);

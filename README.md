@@ -224,3 +224,14 @@ PostgreSQL behavior also have focused Rust test suites.
 ## License
 
 [Apache License 2.0](LICENSE).
+
+### Preparation rezka worker queue
+
+For assigned large and small cutters, `GET /v1/mobile/raw-material-split/snapshot`
+includes `epoch`, `scope`, `rev` and `apparatus`. Use the private live ticket
+for `/v1/mobile/raw-material-split/live` and open that WebSocket with the
+snapshot cursor (`epoch`, `scope`, `rev`). The worker `state_delta_v2` protocol
+patches `queue` by stock ID, `history` by split ID and `sequences` by list name.
+Reconnect from the last applied cursor. On a gap or scope change read a fresh
+snapshot. Migration 0246 extends commit notifications to split starts and
+preparation settings.

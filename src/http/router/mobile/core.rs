@@ -16,6 +16,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/metalayzer/complete", post(crate::http::handlers::metalayzer::complete))
         .route("/v1/mobile/production-tasks/window", get(crate::http::handlers::admin::production_tasks_window))
         .route("/v1/mobile/production-tasks/live", get(crate::http::handlers::admin::production_tasks_live))
+        .route("/v1/mobile/raw-material-split/live", get(crate::http::handlers::admin::production_maps::split_live::live))
         .route("/v1/mobile/raw-material-split/snapshot", get(crate::http::handlers::raw_material_split::snapshot))
         .route("/v1/mobile/raw-material-split/source", get(crate::http::handlers::raw_material_split::source))
         .route("/v1/mobile/raw-material-split/start", axum::routing::post(crate::http::handlers::raw_material_split::start))

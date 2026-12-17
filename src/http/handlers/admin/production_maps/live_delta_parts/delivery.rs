@@ -105,7 +105,7 @@ async fn refresh_feed(
     Ok(())
 }
 
-struct Delivery {
+pub(super) struct Delivery {
     frames: Vec<Utf8Bytes>,
     epoch: String,
     scope: String,
@@ -114,8 +114,8 @@ struct Delivery {
     compact: bool,
 }
 
-async fn delivery(
-    feed: &super::live_hub::StateFeed,
+pub(super) async fn delivery<T: super::live_hub::FeedView>(
+    feed: &super::live_hub::StateFeed<T>,
     client_epoch: &str,
     client_revision: Option<u64>,
     client_scope: &str,
@@ -124,9 +124,9 @@ async fn delivery(
     let mut data = feed.data.lock().await;
     data.used = std::time::Instant::now();
     let view = data.view.as_ref().expect("initialized feed");
-    let epoch = view.epoch.clone();
-    let scope = view.scope.clone();
-    let revision = view.revision;
+    let (epoch, scope, revision) = view.cursor();
+    let epoch = epoch.to_owned();
+    let scope = scope.to_owned();
     let history = if client_epoch == epoch && client_scope == scope {
         client_revision.and_then(|from| data.history.recover(from, revision))
     } else {
@@ -169,7 +169,13 @@ async fn delivery(
     }
 }
 
-async fn send_delivery(socket: &mut WebSocket, delivery: &Delivery, ready: bool) -> bool {
+impl Delivery {
+    pub(super) fn delivered_revision(&self) -> Option<u64> {
+        (!self.resync).then_some(self.revision)
+    }
+}
+
+pub(super) async fn send_delivery(socket: &mut WebSocket, delivery: &Delivery, ready: bool) -> bool {
     for frame in &delivery.frames {
         if !timeout(
             Duration::from_secs(15),

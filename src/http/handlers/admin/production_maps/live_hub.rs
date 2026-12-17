@@ -16,23 +16,39 @@ const IDLE_RETENTION: Duration = Duration::from_secs(90);
 #[derive(Default)]
 pub(crate) struct StateLiveHub {
     feeds: Mutex<BTreeMap<String, Arc<StateFeed>>>,
+    split_feeds: Mutex<BTreeMap<String, Arc<StateFeed<super::split_live::SplitView>>>>,
     projections: Mutex<VecDeque<ProjectionEntry>>,
     patches: Mutex<VecDeque<PatchEntry>>,
 }
 
-#[derive(Default)]
-pub(super) struct StateFeed {
-    pub data: tokio::sync::Mutex<StateFeedData>,
+pub(super) trait FeedView {
+    fn cursor(&self) -> (&str, &str, u64);
 }
 
-pub(super) struct StateFeedData {
-    pub view: Option<LiveView>,
+impl FeedView for LiveView {
+    fn cursor(&self) -> (&str, &str, u64) {
+        (&self.epoch, &self.scope, self.revision)
+    }
+}
+
+pub(super) struct StateFeed<T = LiveView> {
+    pub data: tokio::sync::Mutex<StateFeedData<T>>,
+}
+
+impl<T> Default for StateFeed<T> {
+    fn default() -> Self {
+        Self { data: Default::default() }
+    }
+}
+
+pub(super) struct StateFeedData<T = LiveView> {
+    pub view: Option<T>,
     pub history: LiveHistory,
     pub used: Instant,
     pub compact: bool,
 }
 
-impl Default for StateFeedData {
+impl<T> Default for StateFeedData<T> {
     fn default() -> Self {
         Self {
             view: None,
@@ -67,7 +83,20 @@ impl StateLiveHub {
     pub(super) fn feed_for_protocol(&self, key: String, compact: bool) -> Arc<StateFeed> {
         // Replay history is a protocol contract as well as an actor scope.
         let key = format!("{}:{key}", u8::from(compact));
-        let mut feeds = self.feeds.lock().expect("live feed registry poisoned");
+        Self::get_feed(&self.feeds, key, compact, false)
+    }
+
+    pub(super) fn split_feed(&self, actor: &str) -> Arc<StateFeed<super::split_live::SplitView>> {
+        Self::get_feed(&self.split_feeds, actor.to_owned(), true, true)
+    }
+
+    fn get_feed<T>(
+        registry: &Mutex<BTreeMap<String, Arc<StateFeed<T>>>>,
+        key: String,
+        compact: bool,
+        requires_shared_epoch: bool,
+    ) -> Arc<StateFeed<T>> {
+        let mut feeds = registry.lock().expect("live feed registry poisoned");
         if let Some(feed) = feeds.get(&key) {
             return feed.clone();
         }
@@ -78,7 +107,7 @@ impl StateLiveHub {
                     .try_lock()
                     .map_or(true, |data| data.used.elapsed() <= IDLE_RETENTION)
         });
-        if feeds.len() >= MAX_FEEDS {
+        while feeds.len() >= MAX_FEEDS {
             if let Some(key) = feeds
                 .iter()
                 .filter(|(_, feed)| Arc::strong_count(feed) == 1)
@@ -92,6 +121,8 @@ impl StateLiveHub {
                 .map(|(key, _)| key)
             {
                 feeds.remove(&key);
+            } else {
+                break;
             }
         }
         let feed = Arc::new(StateFeed {
@@ -100,8 +131,10 @@ impl StateLiveHub {
                 ..StateFeedData::default()
             }),
         });
-        // Uncached overflow remains correct and bounded per live connection.
-        if feeds.len() < MAX_FEEDS {
+        // Stock cursors are generated per actor. Even at capacity the REST
+        // read and its socket must share that epoch. Only active feeds can
+        // exceed the cache limit and idle entries are evicted first.
+        if requires_shared_epoch || feeds.len() < MAX_FEEDS {
             feeds.insert(key, feed.clone());
         }
         feed
@@ -217,18 +250,22 @@ impl StateFeedData {
         view.revision = revision;
         self.used = Instant::now();
     }
+}
 
-    pub(super) fn replace(&mut self, next: LiveView, patch: Option<Arc<str>>) {
+impl<T: FeedView> StateFeedData<T> {
+    pub(super) fn replace(&mut self, next: T, patch: Option<Arc<str>>) {
         self.used = Instant::now();
         if let Some(previous) = &self.view {
-            if previous.epoch != next.epoch || previous.scope != next.scope || patch.is_none() {
+            let (old_epoch, old_scope, base) = previous.cursor();
+            let (epoch, scope, revision) = next.cursor();
+            if old_epoch != epoch || old_scope != scope || patch.is_none() {
                 self.history.clear();
-            } else if previous.revision != next.revision {
+            } else if base != revision {
                 self.history.push(PreparedDelta::for_protocol(
-                    &next.epoch,
-                    &next.scope,
-                    previous.revision,
-                    next.revision,
+                    epoch,
+                    scope,
+                    base,
+                    revision,
                     patch.expect("checked patch"),
                     self.compact,
                 ));

@@ -20,6 +20,34 @@ const OTHER_MASTER: &str = "preparation-list-other";
 const LIST: &str = "/v1/mobile/preparation/orders";
 static DATABASE_GATE: Mutex<()> = Mutex::const_new(());
 
+#[tokio::test]
+async fn split_live_ticket_is_private_to_preparation_workers() {
+    let state = test_state();
+    let app = build_router(state.clone());
+    let path = "/v1/mobile/raw-material-split/live";
+    let response = app.clone().oneshot(request("GET", path, "")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    for (role, status) in [
+        (PrincipalRole::TayyorlovIshchisi, StatusCode::OK),
+        (PrincipalRole::HomashyoRezkachi, StatusCode::FORBIDDEN),
+        (PrincipalRole::TayyorlovMasteri, StatusCode::FORBIDDEN),
+    ] {
+        let token = session_for(&state, role, "split-live").await;
+        let response = app.clone().oneshot(request_with_body(
+            "POST", "/v1/mobile/auth/live-ticket", &token, &json!({"path":path}).to_string(),
+        )).await.unwrap();
+        assert_eq!(response.status(), status);
+        if status == StatusCode::OK {
+            assert!(json_body(response).await["ticket"].as_str().is_some());
+            let outside = app.clone().oneshot(request_with_body(
+                "POST", "/v1/mobile/auth/live-ticket", &token,
+                r#"{"path":"/v1/mobile/admin/production-maps/live"}"#,
+            )).await.unwrap();
+            assert_eq!(outside.status(), StatusCode::FORBIDDEN);
+        }
+    }
+}
+
 struct Fixture {
     state: AppState,
     pool: PgPool,

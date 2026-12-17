@@ -18,7 +18,7 @@ pub(super) fn worker_list_payload(view: &LiveView, show_all: bool) -> Value {
 }
 
 // A slow client gets a compressed HTTP resync, never an unbounded WS frame.
-const MAX_STATE_DELTA_BYTES: usize = 64 * 1024;
+pub(super) const MAX_STATE_DELTA_BYTES: usize = 64 * 1024;
 
 pub(super) struct LiveView {
     pub snapshot: Arc<ProductionMapLiveSnapshot>,
@@ -166,7 +166,7 @@ async fn read_view_consistent(
 
 // Values are compared before serialization. In particular, unchanged maps
 // and compiled programs are never cloned/serialized into a colour update.
-fn map_patch<T: PartialEq + Serialize>(
+pub(super) fn map_patch<T: PartialEq + Serialize>(
     before: &BTreeMap<String, T>,
     after: &BTreeMap<String, T>,
 ) -> Option<Value> {
@@ -314,7 +314,7 @@ pub(super) fn snapshot_patch_for_protocol(
     patch
 }
 
-fn sequence_map_patch(
+pub(super) fn sequence_map_patch(
     before: &BTreeMap<String, Vec<String>>,
     after: &BTreeMap<String, Vec<String>>,
 ) -> Option<Value> {
@@ -394,7 +394,7 @@ fn view_patch(before: &LiveView, after: &LiveView) -> Map<String, Value> {
     patch
 }
 
-async fn send(socket: &mut WebSocket, value: Value) -> bool {
+pub(super) async fn send(socket: &mut WebSocket, value: Value) -> bool {
     match json_research::to_string(&value) {
         Ok(json) => send_text(socket, json).await,
         Err(_) => false,

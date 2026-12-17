@@ -41,6 +41,7 @@ pub(crate) use supply_tasks::SupplyTasksHub;
 mod page_live;
 pub(crate) use page_live::PageLiveHub;
 mod live_delta;
+pub(crate) mod split_live;
 mod live_feed;
 mod live_hub;
 pub(crate) mod sequence_delta;
