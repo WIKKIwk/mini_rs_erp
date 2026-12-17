@@ -81,9 +81,20 @@ pub fn split_item_name(name: &str, width: &str, micron: &str) -> String {
         .trim()
         .to_owned()
 }
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RezkaPlanRequest {
+    pub receipt_names: Vec<String>,
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub revisions: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SplitStart {
+    #[serde(default)]
+    pub cut_mode: Option<guided::CutMode>,
     #[serde(default)]
     pub resume: bool,
     pub stock_id: String,

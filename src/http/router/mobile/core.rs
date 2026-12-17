@@ -47,6 +47,7 @@ pub(super) fn routes() -> Router<AppState> {
                 .put(crate::http::handlers::preparation::save_apparatus_settings)
                 .patch(crate::http::handlers::preparation::patch_apparatus_settings),
         )
+        .route("/v1/mobile/preparation/rezka-plan", axum::routing::post(crate::http::handlers::raw_material_split::rezka_plan))
         .route("/v1/mobile/preparation/rezka-machines", get(crate::http::handlers::preparation::rezka_machines))
         .route(
             "/v1/mobile/preparation/rezka-layout",

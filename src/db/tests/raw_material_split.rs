@@ -588,6 +588,18 @@ async fn verify_guided_rezka(
     assert!(prep.legacy_rezka_layout("cut-master", &barcode, Some((revision, &order_ids[..3]))).await.is_err());
 
     prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Large).await.unwrap();
+    let receipt: String = sqlx::query_scalar("SELECT source_receipt_id FROM mini_raw_material_stock WHERE barcode=$1")
+        .bind(&barcode).fetch_one(pool).await.unwrap();
+    let plan_request = |mode: Option<&str>, revisions: Value| serde_json::from_value(json!({
+        "receipt_names":[receipt],"mode":mode,"revisions":revisions
+    })).unwrap();
+    let preview = store.rezka_plan("cut-master", plan_request(None, json!({}))).await.unwrap();
+    assert_eq!(preview["options"], json!(["halves","direct"]));
+    assert!(store.rezka_plan("split-2", plan_request(None, json!({}))).await.is_err());
+    let revisions = preview["revisions"].clone();
+    assert!(store.rezka_plan("cut-master", plan_request(Some("small"), revisions.clone())).await.is_err());
+    store.rezka_plan("cut-master", plan_request(Some("halves"), revisions.clone())).await.unwrap();
+    assert!(store.rezka_plan("cut-master", plan_request(Some("direct"), revisions)).await.is_err());
     let large_queue = store.preparation_snapshot(&worker.ref_).await.unwrap();
     assert_eq!(large_queue["queue"][0]["barcode"], barcode);
     assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"], json!([]));
@@ -626,6 +638,7 @@ async fn verify_guided_rezka(
     wrong_machine.guided_apparatus_id = Some("large".into());
     assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
     let start = SplitStart {
+        cut_mode: None,
         resume: false,
         source_barcode: barcode.clone(),
         stock_id: source["stock_id"].as_str().unwrap().into(),
@@ -641,6 +654,7 @@ async fn verify_guided_rezka(
     assert!(store.preparation_source(&worker.ref_, &barcode).await.unwrap().0["started_at"].is_null());
     let started = store.start(&worker, &start).await.unwrap();
     assert!(started["started_at"].is_string());
+    assert!(store.rezka_plan("cut-master", plan_request(None, json!({}))).await.is_err());
     assert_eq!(store.start(&worker, &start).await.unwrap(), started);
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["queue"][0]["started_at"], started["started_at"]);
     assert!(prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.is_err());
@@ -731,6 +745,7 @@ async fn verify_guided_rezka(
     assert!(matches!(store.split(&worker, cut.clone()).await,
         Err(SplitError::Forbidden)));
     let small_start = SplitStart {
+        cut_mode: None,
         resume: false,
         source_barcode: first.into(),
         stock_id: source["stock_id"].as_str().unwrap().into(),

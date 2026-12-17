@@ -57,9 +57,28 @@ pub(crate) struct GuidedOutput<'a> {
     pub lanes: &'a [RezkaLane],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutMode {
+    Halves,
+    Direct,
+    Small,
+}
+
+impl CutMode {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Halves => "halves",
+            Self::Direct => "direct",
+            Self::Small => "small",
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct GuidedCut<'a> {
     pub apparatus_id: &'a str,
+    pub mode: CutMode,
     pub stage: &'static str,
     pub cut_positions_mm: Vec<String>,
     pub trim_mm: String,
@@ -68,6 +87,14 @@ pub(crate) struct GuidedCut<'a> {
 
 impl GuidedRoll {
     pub fn cut(&self, raw_width: &str) -> Result<Option<GuidedCut<'_>>, SplitError> {
+        self.plan(raw_width, false)
+    }
+
+    pub(crate) fn direct(&self, raw_width: &str) -> Result<Option<GuidedCut<'_>>, SplitError> {
+        self.plan(raw_width, true)
+    }
+
+    fn plan(&self, raw_width: &str, direct: bool) -> Result<Option<GuidedCut<'_>>, SplitError> {
         const MM: i64 = 1_000_000;
         let max_small = i64::from(self.setup.small.max_width_mm) * MM;
         let max_large = i64::from(self.setup.large.max_width_mm) * MM;
@@ -91,28 +118,26 @@ impl GuidedRoll {
         if self.lanes.len() == 1 {
             return Ok(None);
         }
-        let (machine, stage, ends) = if raw_width <= max_small {
-            (
-                &self.setup.small,
-                "small",
-                (1..=edges.len()).collect::<Vec<_>>(),
-            )
+        if raw_width > max_large {
+            return Err(SplitError::Invalid("Rulon Katta Rezkaning kirish enidan oshadi"));
+        }
+        let all = || (1..=edges.len()).collect::<Vec<_>>();
+        let (mode, machine, stage, ends) = if !direct && raw_width <= max_small {
+            (CutMode::Small, &self.setup.small, "small", all())
         } else {
-            if raw_width > max_large {
-                return Err(SplitError::Invalid(
-                    "Rulon Katta Rezkaning kirish enidan oshadi",
-                ));
-            }
-            let (index, _) = edges[..edges.len() - 1]
+            let middle = edges[..edges.len() - 1]
                 .iter()
                 .copied()
                 .enumerate()
                 .filter(|&(_, left)| left <= max_small && usable - left <= max_small)
-                .min_by_key(|&(_, left)| (left - (usable - left)).abs())
-                .ok_or(SplitError::Invalid(
-                    "Kadrlar orasida Kichik Rezka limitiga mos kesim yo‘q",
-                ))?;
-            (&self.setup.large, "large", vec![index + 1, edges.len()])
+                .min_by_key(|&(_, left)| (left - (usable - left)).abs());
+            // Two single lanes already constitute the final cut. A legal
+            // direct cut is also possible when no intermediate pair fits.
+            if !direct && edges.len() > 2 && let Some((index, _)) = middle {
+                (CutMode::Halves, &self.setup.large, "large", vec![index + 1, edges.len()])
+            } else {
+                (CutMode::Direct, &self.setup.large, "large", all())
+            }
         };
         let mut start = 0;
         let mut position = 0;
@@ -129,6 +154,7 @@ impl GuidedRoll {
             position = edge;
         }
         Ok(Some(GuidedCut {
+            mode,
             apparatus_id: &machine.apparatus_id,
             stage,
             cut_positions_mm: ends[..ends.len() - 1]

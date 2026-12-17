@@ -42,6 +42,9 @@ const SOURCE_JSON: &str = "jsonb_build_object('stock_id',s.id,'barcode',s.barcod
  'warehouse',s.warehouse,'item_code',s.item_code,'item_name',s.item_name,
  'kg',trim_scale(s.qty)::text,'width_mm',trim_scale(s.width_mm)::text,'micron',trim_scale(s.micron)::text,
  'length_m',trim_scale(s.length_m)::text,
+ 'rezka_plan',s.payload_json->'rezka_plan',
+ 'active_cut',(SELECT a.cut_mode FROM mini_preparation_split_starts a
+               WHERE a.stock_id=s.id AND a.revision=extract(epoch FROM s.updated_at)::text),
  'guided_roll',COALESCE(s.payload_json->'guided_roll', (SELECT r.payload_json#>'{order_assignment,guided_roll}' FROM mini_gscale_receipts r
    WHERE r.name=s.source_receipt_id AND r.barcode=s.barcode AND r.status='submitted'
    AND r.payload_json->>'actor_role'='tayyorlov_masteri'
@@ -137,27 +140,51 @@ impl PreparationRezkaScope {
         Ok(())
     }
 
-    fn validate_start(&self, source: &Value, input: &SplitStart) -> Result<(), SplitError> {
+    pub(crate) fn choices<'a>(&self, source: &Value, layout: &'a guided::GuidedRoll)
+        -> Result<Vec<guided::GuidedCut<'a>>, SplitError>
+    {
+        let width = source["width_mm"].as_str().ok_or(SplitError::StoreFailed)?;
+        let units = quantity(width, false)?;
+        let mut choices = Vec::new();
+        let default = layout.cut(width)?;
+        let Some(default) = default else { return Ok(choices) };
+        let add_direct = self.stage == "large" && default.mode != guided::CutMode::Direct;
+        choices.push(default);
+        if add_direct && let Some(cut) = layout.direct(width)? {
+            choices.push(cut);
+        }
+        choices.retain(|cut| {
+            self.allows_cut(cut, units)
+                && ["rezka_plan", "active_cut"].iter().all(|key| {
+                    source[*key].is_null() || source[*key] == cut.mode.name()
+                })
+        });
+        Ok(choices)
+    }
+
+    fn validate_start(&self, source: &Value, input: &SplitStart) -> Result<guided::CutMode, SplitError> {
         if source["stock_id"] != input.stock_id || source["revision"] != input.expected_revision {
             return Err(SplitError::Conflict("Rulon o‘zgargan. Qayta skanerlang"));
         }
         let layout = guided_roll(source)?.ok_or(SplitError::Forbidden)?;
-        let width = source["width_mm"].as_str().ok_or(SplitError::StoreFailed)?;
-        let cut = layout.cut(width)?.ok_or(SplitError::Forbidden)?;
-        if input.guided_apparatus_id != cut.apparatus_id
-            || !self.allows_cut(&cut, quantity(width, false)?) {
-            return Err(SplitError::Forbidden);
-        }
+        let cut = self.choices(source, &layout)?.into_iter()
+            .find(|c| input.cut_mode.is_none_or(|mode| mode == c.mode)
+                && input.guided_apparatus_id == c.apparatus_id)
+            .ok_or(SplitError::Forbidden)?;
         quantity(source["length_m"].as_str().unwrap_or(""), false)?;
-        Ok(())
+        Ok(cut.mode)
     }
 
     fn queue_item(&self, mut source: Value) -> Option<Value> {
         let width = source["width_mm"].as_str()?;
         quantity(source["length_m"].as_str()?, false).ok()?;
         let layout = guided_roll(&source).ok()??;
-        let cut = layout.cut(width).ok()??;
-        if !self.allows_cut(&cut, quantity(width, false).ok()?) {
+        self.choices(&source, &layout).ok()?.into_iter().next()?;
+        // A narrow job stays in the small queue until assigned to large
+        // by the master or claimed there by scanning its physical QR.
+        if self.stage == "large" && source["rezka_plan"].is_null()
+            && source["started_at"].is_null()
+            && layout.cut(width).ok()??.mode == guided::CutMode::Small {
             return None;
         }
         let row = source.as_object_mut()?;
@@ -264,6 +291,78 @@ impl PostgresRawMaterialSplitStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+    /// Preview common modes or atomically assign the selected master receipts.
+    pub(crate) async fn rezka_plan(&self, master: &str, input: RezkaPlanRequest) -> Result<Value, SplitError> {
+        let mut receipts = input.receipt_names;
+        if !(1..=100).contains(&receipts.len()) || receipts.iter().any(|r| r.trim().is_empty()) {
+            return Err(SplitError::Invalid("1–100 ta rulon tanlang"));
+        }
+        receipts.sort();
+        receipts.dedup();
+        let mut tx = self.pool.begin().await?;
+        let settings = locked_apparatus_settings(&mut tx, master).await.map_err(preparation_scope_error)?;
+        let mut scope = PreparationRezkaScope {
+            master: master.to_owned(), stage: "large".into(), diameter_enabled: false,
+            setup: configured_rezka(&settings).ok_or(SplitError::Invalid("Avval Rezka apparatlarini sozlang"))?,
+        };
+        let mut options = vec!["halves", "direct", "small"];
+        let mut revisions = std::collections::BTreeMap::new();
+        let mut current = Vec::new();
+        let mut stocks = Vec::new();
+        let lock = if input.mode.is_some() { "FOR UPDATE OF s" } else { "" };
+        for receipt in receipts {
+            let mut source: Value = sqlx::query_scalar(&format!(
+                "SELECT {SOURCE_JSON} FROM mini_raw_material_stock s {PACKED_ROLL}
+                 JOIN mini_gscale_receipts r ON r.name=s.source_receipt_id AND r.barcode=s.barcode
+                 WHERE r.name=$2 AND r.status='submitted' AND r.payload_json->>'actor_ref'=$1
+                   AND r.payload_json->>'actor_role'=$3 AND {SCOPE} AND {SPLITTABLE}
+                   AND NOT EXISTS (SELECT 1 FROM mini_raw_material_assignments a WHERE lower(a.barcode)=lower(s.barcode))
+                 {lock}"))
+                .bind(master).bind(&receipt).bind("tayyorlov_masteri")
+                .fetch_optional(&mut *tx).await?
+                .ok_or(SplitError::Conflict("Tanlangan rulon bo‘sh emas yoki sizga tegishli emas"))?;
+            scope.resolve_source(&mut tx, &mut source).await?;
+            let id = source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?.to_owned();
+            let revision = source["revision"].as_str().ok_or(SplitError::StoreFailed)?.to_owned();
+            let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_preparation_split_starts
+                WHERE stock_id=$1 AND revision=$2)").bind(&id).bind(&revision).fetch_one(&mut *tx).await?;
+            if active {
+                return Err(SplitError::Conflict("Ish boshlangan rulon kesimini o‘zgartirib bo‘lmaydi"));
+            }
+            quantity(source["length_m"].as_str().unwrap_or(""), false)?;
+            let layout = guided_roll(&source)?.ok_or(SplitError::Forbidden)?;
+            current.push(source["rezka_plan"].take().as_str().unwrap_or("auto").to_owned());
+            let mut available = Vec::new();
+            for stage in ["large", "small"] {
+                scope.stage = stage.into();
+                available.extend(scope.choices(&source, &layout)?.iter().map(|cut| cut.mode.name()));
+            }
+            if available.is_empty() {
+                return Err(SplitError::Invalid("Tanlangan rulonga mos kesim yo‘q"));
+            }
+            options.retain(|mode| available.contains(mode));
+            revisions.insert(receipt, revision);
+            stocks.push(id);
+        }
+        if let Some(mode) = input.mode {
+            if revisions != input.revisions {
+                return Err(SplitError::Conflict("Rulon o‘zgargan. Tanlovni qayta oching"));
+            }
+            if mode != "auto" && !options.contains(&mode.as_str()) {
+                return Err(SplitError::Invalid("Kesim barcha tanlangan rulonlarga mos emas"));
+            }
+            sqlx::query("UPDATE mini_raw_material_stock SET updated_at=clock_timestamp(),
+                 payload_json=CASE WHEN $2::text='auto' THEN payload_json-'rezka_plan'
+                    ELSE payload_json || jsonb_build_object('rezka_plan',$2::text) END
+                 WHERE id=ANY($1)")
+                .bind(stocks).bind(mode).execute(&mut *tx).await?;
+            tx.commit().await?;
+            return Ok(json!({"ok":true}));
+        }
+        let selected = current.first().filter(|mode| current.iter().all(|m| m == *mode));
+        Ok(json!({"mode":selected,"options":options,"revisions":revisions}))
+    }
+
     pub async fn snapshot(&self, owner: &str) -> Result<Value, SplitError> {
         self.read_snapshot(owner, false).await
     }
@@ -353,7 +452,7 @@ impl PostgresRawMaterialSplitStore {
             let stock = source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?;
             let revision = source["revision"].as_str().ok_or(SplitError::StoreFailed)?;
             if let Some(input) = start {
-                scope.validate_start(&source, input)?;
+                let mode = scope.validate_start(&source, input)?.name();
                 let assigned: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_raw_material_assignments
                     WHERE lower(barcode)=lower($1))")
                     .bind(barcode.trim()).fetch_one(&mut *tx).await?;
@@ -364,32 +463,37 @@ impl PostgresRawMaterialSplitStore {
                     // Retrying a resume on the same revision preserves the new clock.
                     let updated = sqlx::query("UPDATE mini_preparation_split_starts
                         SET started_at=CASE WHEN paused THEN clock_timestamp() ELSE started_at END,paused=false
-                        WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4")
-                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id)
+                        WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4
+                            AND (cut_mode IS NULL OR cut_mode=$5)")
+                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id).bind(mode)
                         .execute(&mut *tx).await?;
                     if updated.rows_affected() != 1 {
                         return Err(SplitError::Conflict("Davom ettiriladigan ish topilmadi"));
                     }
                 } else {
                     sqlx::query("INSERT INTO mini_preparation_split_starts AS active
-                        (stock_id,revision,worker_id,apparatus_id) VALUES($1,$2,$3,$4)
-                        ON CONFLICT(stock_id) DO UPDATE SET revision=excluded.revision,paused=false,
+                        (stock_id,revision,worker_id,apparatus_id,cut_mode) VALUES($1,$2,$3,$4,$5)
+                        ON CONFLICT(stock_id) DO UPDATE SET revision=excluded.revision,paused=false,cut_mode=excluded.cut_mode,
                         worker_id=excluded.worker_id,apparatus_id=excluded.apparatus_id,started_at=excluded.started_at
                         WHERE active.revision<>excluded.revision")
-                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id)
+                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id).bind(mode)
                         .execute(&mut *tx).await?;
                 }
             }
-            let active: Option<(String, Value, bool)> = sqlx::query_as(
-                "SELECT worker_id,to_jsonb(started_at),paused FROM mini_preparation_split_starts
+            let active: Option<(String, Value, bool, Option<String>)> = sqlx::query_as(
+                "SELECT worker_id,to_jsonb(started_at),paused,cut_mode FROM mini_preparation_split_starts
                  WHERE stock_id=$1 AND revision=$2")
                 .bind(stock).bind(revision).fetch_optional(&mut *tx).await?;
-            if let Some((worker, started_at, paused)) = active {
+            if let Some((worker, started_at, paused, mode)) = active {
                 if worker != owner {
                     return Err(SplitError::Conflict("Bu rulonni boshqa ishchi boshlagan"));
                 }
                 if start.is_some() && paused {
                     return Err(SplitError::Conflict("Ishni davom ettiring"));
+                }
+                source["active_cut"] = json!(mode);
+                if let Some(input) = start {
+                    scope.validate_start(&source, input)?;
                 }
                 source["paused"] = json!(paused);
                 source["started_at"] = started_at;
@@ -520,15 +624,10 @@ impl PostgresRawMaterialSplitStore {
         let layout = guided_roll(&source)?;
         let guide = if let Some(layout) = &layout {
             let scope = scope.as_ref().ok_or(SplitError::Forbidden)?;
-            let width = source["width_mm"].as_str().ok_or(SplitError::StoreFailed)?;
-            let suggestion = layout.cut(width)?
-                .ok_or(SplitError::Conflict("Bu rulonning Rezka ishi tugagan"))?;
+            let suggestion = scope.choices(&source, layout)?.into_iter().next()
+                .ok_or(SplitError::Forbidden)?;
             if input.guided_apparatus_id.as_deref() != Some(suggestion.apparatus_id) {
                 return Err(SplitError::Conflict("Tasdiqlangan kesimni mos apparatda qayta skanerlang"));
-            }
-            let width_units = quantity(width, false)?;
-            if !scope.allows_cut(&suggestion, width_units) {
-                return Err(SplitError::Forbidden);
             }
             if issue.is_some() || (!input.detach && waste == 0 && quantity(&suggestion.trim_mm, true)? > 0) {
                 return Err(SplitError::Invalid("Qirqimning haqiqiy vaznini kiriting va vazn hisobini tekshiring"));
@@ -579,9 +678,10 @@ impl PostgresRawMaterialSplitStore {
             let timing = sqlx::query_scalar(
                 "DELETE FROM mini_preparation_split_starts
                  WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4 AND NOT paused
+                   AND (cut_mode IS NULL OR cut_mode=$5)
                  RETURNING jsonb_build_object('started_at',started_at,'finished_at',statement_timestamp(),
                      'duration_seconds',greatest(0,floor(extract(epoch FROM statement_timestamp()-started_at))::bigint))")
-                .bind(parent).bind(&input.expected_revision).bind(&actor.ref_).bind(cut.apparatus_id)
+                .bind(parent).bind(&input.expected_revision).bind(&actor.ref_).bind(cut.apparatus_id).bind(cut.mode.name())
                 .fetch_optional(&mut *tx).await?
                 .ok_or(SplitError::Conflict("Avval ushbu rulonda ishni boshlang"))?;
             Some(timing)
@@ -630,10 +730,11 @@ impl PostgresRawMaterialSplitStore {
                 .bind(parent).bind(parent_update).bind(decimal_text(kg)).bind(decimal_text(length))
                 .fetch_one(&mut *tx).await?;
             sqlx::query("INSERT INTO mini_preparation_split_starts
-                (stock_id,revision,worker_id,apparatus_id,paused,started_at)
-                VALUES ($1,$2,$3,$4,true,$5::text::timestamptz)")
+                (stock_id,revision,worker_id,apparatus_id,paused,started_at,cut_mode)
+                VALUES ($1,$2,$3,$4,true,$5::text::timestamptz,$6)")
                 .bind(parent).bind(revision).bind(&actor.ref_).bind(&input.guided_apparatus_id)
                 .bind(timing.as_ref().and_then(|v| v["started_at"].as_str()))
+                .bind(guide.as_ref().map(|c| c.mode.name()))
                 .execute(&mut *tx).await?;
         } else {
             sqlx::query("UPDATE mini_raw_material_stock SET qty=0,status='consumed',
@@ -724,6 +825,9 @@ impl PostgresRawMaterialSplitStore {
         if let Some((kg, length)) = remainder {
             result["remaining_kg"] = json!(decimal_text(kg));
             result["remaining_length_m"] = json!(decimal_text(length));
+        }
+        if let Some(cut) = &guide {
+            result["cut_mode"] = json!(cut.mode);
         }
         if let Some(Value::Object(fields)) = timing {
             result.as_object_mut().ok_or(SplitError::StoreFailed)?.extend(fields);
@@ -878,6 +982,52 @@ mod preparation_rezka_tests {
     use super::*;
 
     #[test]
+    fn preparation_rezka_mix_preserves_five_frames_and_locks_the_plan() {
+        let mut scope = PreparationRezkaScope {
+            master: "master".into(),
+            stage: "large".into(),
+            diameter_enabled: false,
+            setup: configured_rezka(&json!({"rezka_apparatus_enabled":true,"rezka_setup":{
+                "large":{"max_width_mm":2500},"small":{"max_width_mm":1600}
+            }})).unwrap(),
+        };
+        let mut source = json!({"width_mm":"2000","length_m":"600","stock_id":"stock","revision":"1",
+            "guided_roll":{"setup":scope.setup,"max_trim_mm":"0",
+            "lanes":(0..5).map(|i| json!({"width_mm":"400","order_id":i.to_string(),"code":"A"})).collect::<Vec<_>>()}});
+        let layout = guided_roll(&source).unwrap().unwrap();
+        let cuts = scope.choices(&source, &layout).unwrap();
+        assert_eq!(cuts.len(), 2);
+        assert_eq!(cuts[0].outputs.iter().map(|o| o.lanes.len()).collect::<Vec<_>>(), [2,3]);
+        assert_eq!(cuts[1].outputs.iter().map(|o| o.order_id.unwrap()).collect::<Vec<_>>(), ["0","1","2","3","4"]);
+        let mut start = SplitStart {
+            cut_mode: Some(guided::CutMode::Direct), resume: false,
+            stock_id:"stock".into(),source_barcode:"qr".into(),expected_revision:"1".into(),
+            guided_apparatus_id:scope.setup.large.apparatus_id.clone(),
+        };
+        scope.validate_start(&source, &start).unwrap();
+        source["rezka_plan"] = json!("halves");
+        assert!(scope.validate_start(&source, &start).is_err());
+        source["rezka_plan"] = Value::Null;
+        source["active_cut"] = json!("direct");
+        start.cut_mode = Some(guided::CutMode::Halves);
+        assert!(scope.validate_start(&source, &start).is_err());
+        let mut child = json!({"guided_roll":layout.child(cuts[0].outputs[1].lanes),"width_mm":"1200","length_m":"600"});
+        let layout = guided_roll(&child).unwrap().unwrap();
+        assert_eq!(scope.choices(&child,&layout).unwrap()[0].outputs.len(), 3);
+        assert!(scope.queue_item(child.clone()).is_none());
+        child["rezka_plan"] = json!("direct");
+        assert!(scope.queue_item(child.clone()).is_some());
+        scope.stage = "small".into();
+        assert!(scope.queue_item(child.clone()).is_none());
+        child["rezka_plan"] = json!("small");
+        assert!(scope.queue_item(child.clone()).is_some());
+        scope.stage = "large".into();
+        assert!(scope.choices(&child,&layout).unwrap().is_empty());
+        let finished = json!({"width_mm":"400","length_m":"600"});
+        assert!(scope.choices(&finished, &layout.child(&layout.lanes[..1])).unwrap().is_empty());
+    }
+
+    #[test]
     fn dedicated_preparation_rezka_checks_assigned_stage_and_current_width() {
         use guided::RezkaSetup;
 
@@ -905,6 +1055,7 @@ mod preparation_rezka_tests {
         source["stock_id"] = json!("stock");
         source["revision"] = json!("1");
         let mut start = SplitStart {
+            cut_mode: None,
             resume: false,
             stock_id: "stock".into(),
             expected_revision: "1".into(),

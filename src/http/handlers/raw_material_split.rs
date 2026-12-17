@@ -87,18 +87,35 @@ pub async fn source(
     };
     if let Some(layout) = guided_roll(&source).map_err(error)? {
         let width = source["width_mm"].as_str().ok_or_else(|| error(SplitError::StoreFailed))?;
-        source["guidance"] = match layout.cut(width) {
-            Ok(Some(cut)) => {
-                let width = quantity(width, false).map_err(error)?;
-                let allowed = scope.as_ref().is_some_and(|scope| scope.allows_cut(&cut, width));
-                json!({"status": if allowed { "ready" } else { "blocked" }, "cut": cut,
-                    "message": (!allowed).then_some("Bu rulon uchun mos Tayyorlov Rezka apparati kerak")})
+        source["guidance"] = if let Some(scope) = scope {
+            match scope.choices(&source, &layout) {
+                Ok(cuts) if !cuts.is_empty() => json!({
+                    "status":"ready", "cut": cuts[0], "alternative_cut": cuts.get(1),
+                    "master_planned": source["rezka_plan"].is_string(),
+                }),
+                Ok(_) if layout.lanes.len() == 1 =>
+                    json!({"status":"finished","message":"Bu rulonning Rezka ishi tugagan"}),
+                Ok(_) => json!({"status":"blocked","message":"Bu rulon uchun mos Tayyorlov Rezka apparati kerak"}),
+                Err(reason) => json!({"status":"blocked","message":reason.to_string()}),
             }
-            Ok(None) => json!({"status":"finished","message":"Bu rulonning Rezka ishi tugagan"}),
-            Err(reason) => json!({"status":"blocked","message":reason.to_string()}),
+        } else {
+            match layout.cut(width) {
+                Ok(Some(cut)) => json!({"status":"blocked","cut":cut,"message":"Bu rulon uchun mos Tayyorlov Rezka apparati kerak"}),
+                Ok(None) => json!({"status":"finished","message":"Bu rulonning Rezka ishi tugagan"}),
+                Err(reason) => json!({"status":"blocked","message":reason.to_string()}),
+            }
         };
     }
     Ok(Json(source))
+}
+
+pub(crate) async fn rezka_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<RezkaPlanRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = super::preparation::authorize(&state, &headers).await?;
+    store(&state)?.rezka_plan(&actor.ref_, input).await.map(Json).map_err(error)
 }
 
 pub async fn start(

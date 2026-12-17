@@ -52,7 +52,7 @@ pub use production_journal_sync::sync_production_journal;
 pub use orders::{order_detail, order_list, order_list_live};
 pub(crate) use formula_library::formula_library_live;
 
-async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+pub(super) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
     let token = super::auth::bearer_token(headers).unwrap_or_default();
     let principal = state.sessions.get(&token).await.map_err(|_| {
         (
