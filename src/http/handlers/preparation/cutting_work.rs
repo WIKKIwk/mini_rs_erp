@@ -75,6 +75,28 @@ pub(crate) async fn submit_cutting_job(
     Ok(Json(json!({"job": job})))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct SequenceQuery {
+    apparatus_id: String,
+}
+
+pub(crate) async fn rezka_sequence(
+    State(state): State<AppState>, headers: HeaderMap, Query(query): Query<SequenceQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    split_live::master_snapshot(&state, &master.ref_, query.apparatus_id).await.map(Json)
+}
+
+pub(crate) async fn move_rezka_sequence(
+    State(state): State<AppState>, headers: HeaderMap,
+    Json(command): Json<crate::db::postgres_raw_material_split::sequence::RezkaMove>,
+) -> Result<Json<Value>, ApiError> {
+    let master = cutting_master(&state, &headers).await?;
+    let split = state.raw_material_split.as_ref().ok_or_else(|| error(PreparationError::StoreFailed))?;
+    split.move_rezka(&master.ref_, command).await.map_err(super::super::raw_material_split::error)?;
+    Ok(Json(json!({"ok":true})))
+}
+
 pub(crate) async fn cutting_work_map(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -173,6 +195,17 @@ pub(crate) async fn cutting_live(
     ws: crate::http::ws::WebSocketUpgrade,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
+    if let Some(machine) = query.apparatus_id.clone() {
+        let master = super::require_preparation_access(&state, session.principal.clone()).await?;
+        let master = require_active_master(&state, master).await?;
+        let ws = session.protect(ws, &state, |state, actor| async move {
+            super::require_preparation_access(&state, actor).await.is_ok()
+        }).with_denial_notices(
+            Some(r#"{"type":"error","status":401}"#),
+            Some(r#"{"type":"error","status":403}"#),
+        );
+        return split_live::master_upgrade(state, master.ref_, machine, ws, query);
+    }
     let updates = state.warehouse_events.subscribe_preparation_cutting();
     let team = cutting_team(&state, session.principal.clone()).await?;
     let worker = session.principal.ref_.clone();

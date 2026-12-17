@@ -693,6 +693,28 @@ async fn verify_guided_rezka(
     for roll in children["outputs"].as_array().unwrap() {
         assert!(small_queue["queue"].as_array().unwrap().iter().any(|row| row["barcode"] == roll["barcode"]));
     }
+    // A shared child can have different priorities on two physical machines.
+    let add_small = json!({"rezka_machine":{"stage":"small","name":"Kichik rezka №2",
+        "max_width_mm":1600,"active":true,"diameter_enabled":false}});
+    prep.patch_apparatus_settings("cut-master",serde_json::from_value(add_small).unwrap()).await.unwrap();
+    let settings = prep.apparatus_settings("cut-master").await.unwrap().unwrap();
+    let machine = settings["rezka_machines"].as_array().unwrap().last().unwrap()["apparatus_id"].as_str().unwrap();
+    let before = store.master_sequence("cut-master",machine).await.unwrap();
+    let rows = before["queue"].as_array().unwrap();
+    assert_eq!(rows.len(),2);
+    let version = crate::db::postgres_raw_material_split::sequence::version(machine,rows);
+    let movement = |key:&str| serde_json::from_value(json!({"apparatus_id":machine,
+        "stock_id":rows[1]["stock_id"], "before_id":rows[0]["stock_id"],
+        "expected_version":version,"request_id":key})).unwrap();
+    assert!(store.move_rezka("split-2",movement("foreign")).await.is_err());
+    store.move_rezka("cut-master",movement("first")).await.unwrap();
+    store.move_rezka("cut-master",movement("first")).await.unwrap();
+    assert!(store.move_rezka("cut-master",movement("stale")).await.is_err());
+    assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"], small_queue["queue"]);
+    prep.assign_worker_machine("cut-master",&small_worker.ref_,WorkerApparatus::Small,Some(machine)).await.unwrap();
+    assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"][0]["stock_id"],rows[1]["stock_id"]);
+    prep.set_worker_apparatus("cut-master",&small_worker.ref_,WorkerApparatus::Small).await.unwrap();
+
     let large_id = children["id"].as_str().unwrap();
     assert_eq!(store.saved(&worker, large_id).await.unwrap(), children);
     assert!(matches!(store.saved(&small_worker, large_id).await, Err(SplitError::Forbidden)));

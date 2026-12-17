@@ -192,6 +192,43 @@ impl SequenceMoveState {
         )
     }
 
+    /// Apply an already authorized move relative to an eligible neighbour.
+    pub(crate) fn move_relative(
+        &self, moved: &str, before: Option<&str>, after: Option<&str>,
+    ) -> Result<(Vec<String>, bool), ProductionMapError> {
+        let mut requested = self.order_ids.clone();
+        let original = requested
+            .iter()
+            .position(|id| id == moved)
+            .ok_or(ProductionMapError::QueueReorderConflict)?;
+        requested.remove(original);
+        let target = if let Some(id) = before {
+            requested
+                .iter()
+                .position(|candidate| candidate == id)
+                .ok_or(ProductionMapError::QueueReorderConflict)?
+        } else if let Some(id) = after {
+            requested
+                .iter()
+                .position(|candidate| candidate == id)
+                .ok_or(ProductionMapError::QueueReorderConflict)?
+                + 1
+        } else {
+            requested.len()
+        };
+        requested.insert(target, moved.to_owned());
+        let order_ids = service_queue_support::nearest_allowed_sequence(
+            &self.order_ids,
+            &requested,
+            moved,
+            &self.states,
+            &self.frozen,
+        )
+        .map_err(|_| ProductionMapError::QueueReorderBlocked)?;
+        let adjusted = order_ids != requested;
+        Ok((order_ids, adjusted))
+    }
+
     pub fn apply(&self, command: &SequenceMove) -> Result<SequenceMoveResult, ProductionMapError> {
         command.validate()?;
         if command.apparatus != self.apparatus {
@@ -203,36 +240,9 @@ impl SequenceMoveState {
         if command.expected_version != self.version() {
             return Err(ProductionMapError::QueueReorderConflict);
         }
-        let mut requested = self.order_ids.clone();
-        let original = requested
-            .iter()
-            .position(|id| id == &command.order_id)
-            .ok_or(ProductionMapError::QueueReorderConflict)?;
-        requested.remove(original);
-        let target = if let Some(id) = &command.before_order_id {
-            requested
-                .iter()
-                .position(|candidate| candidate == id)
-                .ok_or(ProductionMapError::QueueReorderConflict)?
-        } else if let Some(id) = &command.after_order_id {
-            requested
-                .iter()
-                .position(|candidate| candidate == id)
-                .ok_or(ProductionMapError::QueueReorderConflict)?
-                + 1
-        } else {
-            requested.len()
-        };
-        requested.insert(target, command.order_id.clone());
-        let order_ids = service_queue_support::nearest_allowed_sequence(
-            &self.order_ids,
-            &requested,
-            &command.order_id,
-            &self.states,
-            &self.frozen,
-        )
-        .map_err(|_| ProductionMapError::QueueReorderBlocked)?;
-        let adjusted = order_ids != requested;
+        let (order_ids, adjusted) = self.move_relative(
+            &command.order_id, command.before_order_id.as_deref(), command.after_order_id.as_deref(),
+        )?;
         let mut event =
             compute_canonical_sequence_delta(&self.order_ids, &order_ids, &command.order_id);
         let mut next = self.clone();

@@ -123,6 +123,7 @@ pub(crate) struct Window {
 
 #[derive(Deserialize)]
 pub(crate) struct LiveQuery {
+    pub(crate) apparatus_id: Option<String>,
     pub(crate) epoch: Option<String>,
     scope: Option<String>,
     rev: Option<u64>,
@@ -137,6 +138,7 @@ fn invalid() -> ApiError {
 
 struct Projection {
     worker: String,
+    master_machine: Option<String>,
     cutting: bool,
     window: WorkerQueueWindow,
     warehouse: String,
@@ -153,17 +155,25 @@ impl Projection {
             .map_err(|_| invalid())?;
         Ok(Self {
             worker: worker.to_owned(),
+            master_machine: None,
             cutting,
             window,
             warehouse: query.warehouse.to_lowercase(),
         })
     }
 
+    fn master(master: &str, machine: String) -> Result<Self, ApiError> {
+        if machine.trim().is_empty() || machine.len() > 200 { return Err(invalid()); }
+        let mut projection = Self::new(master, Window::default(), false)?;
+        projection.master_machine = Some(machine);
+        Ok(projection)
+    }
+
     fn feed(&self, state: &AppState) -> Arc<StateFeed<SplitView>> {
         state.production_state_live.split_feed(
             &self
                 .window
-                .scope(&json!([self.worker, self.cutting, self.warehouse]).to_string()),
+                .scope(&json!([self.worker, self.cutting, self.warehouse, self.master_machine]).to_string()),
         )
     }
 
@@ -198,11 +208,12 @@ impl Projection {
             (value, vec![format!("team:{team}")])
         } else {
             let mut topics = vec!["split".into()];
-            let value = state
-                .raw_material_split
-                .as_ref()
-                .ok_or_else(unavailable)?
-                .read_snapshot(
+            let store = state.raw_material_split.as_ref().ok_or_else(unavailable)?;
+            let value = if let Some(machine) = &self.master_machine {
+                topics.push(crate::db::postgres_raw_material_split::sequence::topic(&self.worker, machine));
+                store.master_sequence(&self.worker, machine).await.map_err(raw_material_split::error)?
+            } else {
+                let mut value = store.read_snapshot(
                     &self.worker,
                     true,
                     if self.window.search_active() {
@@ -214,6 +225,11 @@ impl Projection {
                 )
                 .await
                 .map_err(raw_material_split::error)?;
+                if let Some(Value::String(topic)) = value.as_object_mut().and_then(|row| row.remove("sequence_topic")) {
+                    topics.push(topic);
+                }
+                value
+            };
             for name in value["warehouses"]
                 .as_array()
                 .into_iter()
@@ -361,6 +377,11 @@ impl Projection {
     }
 }
 
+pub(crate) async fn master_snapshot(state: &AppState, master: &str, id: String) -> Result<Value,ApiError> {
+    let projection = Projection::master(master, id)?;
+    projection.refresh(state, &projection.feed(state), true).await
+}
+
 pub(crate) async fn snapshot(
     state: &AppState,
     worker: &str,
@@ -419,6 +440,18 @@ pub(crate) fn upgrade(
     cutting: bool,
 ) -> Result<Response, ApiError> {
     let projection = Projection::new(&worker, window, cutting)?;
+    upgrade_projection(state, projection, ws, query)
+}
+
+pub(crate) fn master_upgrade(
+    state: AppState, master: String, machine: String, ws: WebSocketUpgrade, query: LiveQuery,
+) -> Result<Response, ApiError> {
+    upgrade_projection(state, Projection::master(&master, machine)?, ws, query)
+}
+
+fn upgrade_projection(
+    state: AppState, projection: Projection, ws: WebSocketUpgrade, query: LiveQuery,
+) -> Result<Response, ApiError> {
     let (Some(epoch), Some(scope), Some(rev)) = (query.epoch, query.scope, query.rev) else {
         return Err(invalid());
     };
@@ -552,6 +585,18 @@ mod tests {
 
     fn view(scope: &str, rolls: &[&str]) -> Value {
         json!({"scope":scope,"history":[],"queue":rolls.iter().map(|id| json!({"stock_id":id})).collect::<Vec<_>>()})
+    }
+
+    #[tokio::test]
+    async fn reorder_only_sends_the_shared_worker_sequence_delta() {
+        let feed = super::super::StateLiveHub::default().split_feed("worker");
+        let mut data = feed.data.lock().await;
+        publish(&mut data, &mut view("small-2", &["a","b"])).unwrap();
+        publish(&mut data, &mut view("small-2", &["b","a"])).unwrap();
+        let frames = data.history.recover(1,2).unwrap();
+        let frame: Value = serde_json::from_str(frames[0].frame(2).as_str()).unwrap();
+        assert!(frame["patch"]["queue"].is_null());
+        assert!(frame["patch"]["sequences"].is_object());
     }
 
     #[tokio::test]

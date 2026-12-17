@@ -1,3 +1,5 @@
+pub(crate) mod sequence;
+
 use crate::core::{
     auth::models::{Principal, PrincipalRole},
     gscale::{epc::GscaleEpcGenerator, ports::EpcSource},
@@ -230,7 +232,7 @@ impl PreparationRezkaScope {
         Some(source)
     }
 
-    async fn queue(&self, tx: &mut Transaction<'_, Postgres>, worker: &str) -> Result<Vec<Value>, SplitError> {
+    async fn queue(&self, tx: &mut Transaction<'_, Postgres>, worker: Option<&str>) -> Result<Vec<Value>, SplitError> {
         // Child rolls retain the master's receipt but have their own barcode and lanes.
         let rows: Vec<(Value, Option<Value>)> = sqlx::query_as(&format!(
             "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused),
@@ -251,7 +253,7 @@ impl PreparationRezkaScope {
                AND (s.payload_json ? 'guided_roll' OR j.id IS NOT NULL
                     OR (receipt.barcode=s.barcode AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NOT NULL))
                AND {SPLITTABLE} AND {SCOPE}
-               AND (active.worker_id IS NULL OR active.worker_id=$4)
+               AND (active.worker_id IS NULL OR (active.apparatus_id=$5 AND ($4::text IS NULL OR active.worker_id=$4)))
                AND NOT EXISTS (SELECT 1 FROM mini_raw_material_assignments a
                                WHERE lower(a.barcode)=lower(s.barcode))
              ORDER BY active.started_at NULLS LAST,s.created_at,s.id",
@@ -260,14 +262,17 @@ impl PreparationRezkaScope {
         .bind("tayyorlov_masteri")
         .bind("tayyorlov_masteri")
         .bind(worker)
+        .bind(&self.assigned().apparatus_id)
         .fetch_all(&mut **tx)
         .await?;
-        Ok(rows.into_iter().filter_map(|(mut source, plan)| {
+        let mut visible: Vec<_> = rows.into_iter().filter_map(|(mut source, plan)| {
             if source["guided_roll"].is_null() {
                 self.restore_layout(&mut source, serde_json::from_value(plan?).ok()).ok()?;
             }
             self.queue_item(source)
-        }).collect())
+        }).collect();
+        self.order_queue(tx, &mut visible).await?;
+        Ok(visible)
     }
 
     pub(crate) fn allows_cut(&self, cut: &guided::GuidedCut<'_>, input_width: i64) -> bool {
@@ -477,9 +482,10 @@ impl PostgresRawMaterialSplitStore {
         if let Some(scope) = scope {
             snapshot["scope"] = json!(scope.live_key(owner, &warehouses));
             snapshot["apparatus"] = json!(scope.stage);
+            snapshot["sequence_topic"] = json!(sequence::topic(&scope.master, &scope.assigned().apparatus_id));
             snapshot["apparatus_name"] = json!(scope.name);
             snapshot["apparatus_id"] = json!(scope.assigned().apparatus_id);
-            snapshot["queue"] = Value::Array(scope.queue(&mut tx, owner).await?);
+            snapshot["queue"] = Value::Array(scope.queue(&mut tx, Some(owner)).await?);
         }
         tx.commit().await?;
         Ok(snapshot)
