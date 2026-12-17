@@ -101,6 +101,15 @@ pub async fn source(
     Ok(Json(source))
 }
 
+pub async fn start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<SplitStart>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?.start(&actor, &input).await.map(Json).map_err(error)
+}
+
 pub async fn split(
     State(state): State<AppState>,
     headers: HeaderMap,

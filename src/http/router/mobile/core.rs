@@ -18,6 +18,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/production-tasks/live", get(crate::http::handlers::admin::production_tasks_live))
         .route("/v1/mobile/raw-material-split/snapshot", get(crate::http::handlers::raw_material_split::snapshot))
         .route("/v1/mobile/raw-material-split/source", get(crate::http::handlers::raw_material_split::source))
+        .route("/v1/mobile/raw-material-split/start", axum::routing::post(crate::http::handlers::raw_material_split::start))
         .route("/v1/mobile/raw-material-split/split", axum::routing::post(crate::http::handlers::raw_material_split::split))
         .route("/v1/mobile/raw-material-split/print", axum::routing::post(crate::http::handlers::raw_material_split::print))
         .route("/v1/mobile/raw-material-split/issues", axum::routing::post(crate::http::handlers::raw_material_split::report_issue))

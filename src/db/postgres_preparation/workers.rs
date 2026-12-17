@@ -397,7 +397,10 @@ impl PostgresPreparationStore {
 async fn worker_has_active_cutting(tx: &mut Transaction<'_, Postgres>, id: &str) -> Result<bool, PreparationError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM mini_preparation_cutting_jobs
-         WHERE worker_id=$1 AND status IN ('in_progress', 'paused'))",
+         WHERE worker_id=$1 AND status IN ('in_progress', 'paused'))
+         OR EXISTS(SELECT 1 FROM mini_preparation_split_starts a
+                   JOIN mini_raw_material_stock s ON s.id=a.stock_id
+                   WHERE a.worker_id=$1 AND a.revision=extract(epoch FROM s.updated_at)::text)",
     ).bind(id).fetch_one(&mut **tx).await?)
 }
 

@@ -621,7 +621,33 @@ async fn verify_guided_rezka(
     let mut wrong_machine = cut.clone();
     wrong_machine.guided_apparatus_id = Some("large".into());
     assert!(matches!(store.split(&worker, wrong_machine).await, Err(SplitError::Conflict(_))));
+    let start = SplitStart {
+        source_barcode: barcode.clone(),
+        stock_id: source["stock_id"].as_str().unwrap().into(),
+        expected_revision: cut.expected_revision.clone(),
+        guided_apparatus_id: cut.guided_apparatus_id.clone().unwrap(),
+    };
+    assert!(matches!(store.split(&worker, cut.clone()).await, Err(SplitError::Conflict(_))));
+    assert!(store.start(&small_worker, &start).await.is_err());
+    assert!(store.start(actor, &start).await.is_err());
+    let mut stale = start.clone();
+    stale.expected_revision = "stale".into();
+    assert!(store.start(&worker, &stale).await.is_err());
+    assert!(store.preparation_source(&worker.ref_, &barcode).await.unwrap().0["started_at"].is_null());
+    let started = store.start(&worker, &start).await.unwrap();
+    assert!(started["started_at"].is_string());
+    assert_eq!(store.start(&worker, &start).await.unwrap(), started);
+    assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["queue"][0]["started_at"], started["started_at"]);
+    assert!(prep.set_worker_apparatus("cut-master", &worker.ref_, WorkerApparatus::Small).await.is_err());
+    prep.set_worker_apparatus("cut-master", &small_worker.ref_, WorkerApparatus::Large).await.unwrap();
+    assert!(store.start(&small_worker, &start).await.is_err());
+    assert!(store.split(&small_worker, cut.clone()).await.is_err());
+    assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"], json!([]));
+    prep.set_worker_apparatus("cut-master", &small_worker.ref_, WorkerApparatus::Small).await.unwrap();
     let children = store.split(&worker, cut.clone()).await.unwrap();
+    assert_eq!(children["started_at"], started["started_at"]);
+    assert!(children["duration_seconds"].as_i64().unwrap() >= 0);
+    assert!(store.start(&worker, &start).await.is_err());
     assert_eq!(store.split(&worker, cut).await.unwrap(), children);
     assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["queue"], json!([]));
     let small_queue = store.preparation_snapshot(&small_worker.ref_).await.unwrap();
@@ -699,7 +725,15 @@ async fn verify_guided_rezka(
     assert!(store.split(actor, cut.clone()).await.is_err());
     assert!(matches!(store.split(&worker, cut.clone()).await,
         Err(SplitError::Forbidden)));
+    let small_start = SplitStart {
+        source_barcode: first.into(),
+        stock_id: source["stock_id"].as_str().unwrap().into(),
+        expected_revision: cut.expected_revision.clone(),
+        guided_apparatus_id: cut.guided_apparatus_id.clone().unwrap(),
+    };
+    let started = store.start(&small_worker, &small_start).await.unwrap();
     let finals = store.split(&small_worker, cut.clone()).await.unwrap();
+    assert_eq!(finals["started_at"], started["started_at"]);
     assert_eq!(store.split(&small_worker, cut).await.unwrap(), finals);
     let remaining = store.preparation_snapshot(&small_worker.ref_).await.unwrap();
     assert_eq!(remaining["queue"].as_array().unwrap().len(), 1);

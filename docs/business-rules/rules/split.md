@@ -39,7 +39,8 @@
 **Katta va kichik Rezka yo‘li** — tasdiqlangan kadr tartibiga amal qilish. **VERIFIED** · ERP asosiy
 
 - **Ishtirokchilar** [`tayyorlov_ishchisi`](../roles/tayyorlov_ishchisi.md)
-- **Kirish** [`GET /v1/mobile/raw-material-split/source`](../http/part-17.md#api-400) · [`POST /v1/mobile/raw-material-split/split`](../http/part-17.md#api-401)
+- **Kirish** [`GET /v1/mobile/raw-material-split/source`](../http/part-17.md#api-400) · `POST /v1/mobile/raw-material-split/start` · [`POST /v1/mobile/raw-material-split/split`](../http/part-17.md#api-401)
+- **Ish vaqti** Ishchi QR tekshiruvidan so‘ng ishni boshlaydi. Takroriy start vaqtni yangilamaydi. Shu rulon versiyasini faqat boshlagan ishchi yakunlaydi. Saqlashda boshlanish, tugash va davomiylik kesim bilan birga yoziladi.
 - **Shart va natija** Tayyorlov manbasi va guided_roll. Bir kadrda ish tugagan. En kichik limit ichida → small. Kattaroq en uchun ikkisi ham kichikka sig‘adigan eng yaqin teng ikkiga ajratish. Worker apparati, joriy en, kadr va metr mos.
 - **Rad va istisno** Noto‘g‘ri apparat, issue, assignment, bolada yetarli bo‘lmagan moslik, manbadan uzun metr, trim > 0 va waste=0 rad. Trimsiz sxemada nol waste mumkin. Mustaqil kesuvchiga guided yo‘li ochilmaydi.
 - **Ta’sir va saqlanadigan holat** Ko‘p kadrli bolada keyingi guided_roll, bitta kadrda tegishli order ID. Bitta rolga kirish barcha apparatlarga ruxsat bermaydi.

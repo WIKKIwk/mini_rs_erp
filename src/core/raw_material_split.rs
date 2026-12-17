@@ -81,6 +81,15 @@ pub fn split_item_name(name: &str, width: &str, micron: &str) -> String {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SplitStart {
+    pub stock_id: String,
+    pub source_barcode: String,
+    pub expected_revision: String,
+    pub guided_apparatus_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SplitCreate {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
