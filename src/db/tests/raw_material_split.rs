@@ -593,7 +593,26 @@ async fn verify_guided_rezka(
     let plan_request = |mode: Option<&str>, revisions: Value| serde_json::from_value(json!({
         "receipt_names":[receipt],"mode":mode,"revisions":revisions
     })).unwrap();
+    let create_machine = json!({"rezka_machine":{
+        "name":"Katta rezka №2","stage":"large","max_width_mm":2550,"diameter_enabled":true,"active":true
+    }});
+    prep.patch_apparatus_settings("cut-master", serde_json::from_value(create_machine).unwrap()).await.unwrap();
     let preview = store.rezka_plan("cut-master", plan_request(None, json!({}))).await.unwrap();
+    let second = preview["machines"].as_array().unwrap().iter().find(|m| m["name"] == "Katta rezka №2")
+        .unwrap()["apparatus_id"].as_str().unwrap();
+    let mut pinned = plan_request(Some("direct"), preview["revisions"].clone());
+    pinned.apparatus_id = Some(second.to_owned());
+    store.rezka_plan("cut-master", pinned).await.unwrap();
+    assert_eq!(store.preparation_snapshot(&worker.ref_).await.unwrap()["queue"], json!([]));
+    assert!(prep.assign_worker_machine("cut-master",&worker.ref_,WorkerApparatus::Small,Some(second)).await.is_err());
+    prep.assign_worker_machine("cut-master",&worker.ref_,WorkerApparatus::Large,Some(second)).await.unwrap();
+    let queue = store.preparation_snapshot(&worker.ref_).await.unwrap();
+    assert_eq!(queue["apparatus_id"],second);
+    assert_eq!(queue["queue"][0]["barcode"], barcode);
+    assert_eq!(store.preparation_source(&worker.ref_,&barcode).await.unwrap().0["diameter_enabled"],true);
+    prep.set_worker_apparatus("cut-master",&worker.ref_,WorkerApparatus::Large).await.unwrap();
+    let preview = store.rezka_plan("cut-master", plan_request(None, json!({}))).await.unwrap();
+    assert_eq!(preview["apparatus_id"],second);
     assert_eq!(preview["options"], json!(["halves","direct"]));
     assert!(store.rezka_plan("split-2", plan_request(None, json!({}))).await.is_err());
     let revisions = preview["revisions"].clone();

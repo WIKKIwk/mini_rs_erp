@@ -84,7 +84,8 @@ pub async fn source(
     } else {
         (store.source(&actor.ref_, &q.barcode).await.map_err(error)?, None)
     };
-    if let Some(layout) = guided_roll(&source).map_err(error)? {
+    let layout = match &scope { Some(s) => s.layout(&source), None => guided_roll(&source) };
+    if let Some(layout) = layout.map_err(error)? {
         let width = source["width_mm"].as_str().ok_or_else(|| error(SplitError::StoreFailed))?;
         source["guidance"] = if let Some(scope) = scope {
             match scope.choices(&source, &layout) {

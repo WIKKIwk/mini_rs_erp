@@ -42,6 +42,7 @@ const SOURCE_JSON: &str = "jsonb_build_object('stock_id',s.id,'barcode',s.barcod
  'warehouse',s.warehouse,'item_code',s.item_code,'item_name',s.item_name,
  'kg',trim_scale(s.qty)::text,'width_mm',trim_scale(s.width_mm)::text,'micron',trim_scale(s.micron)::text,
  'length_m',trim_scale(s.length_m)::text,
+ 'rezka_machine_id',s.payload_json->'rezka_machine_id',
  'rezka_plan',s.payload_json->'rezka_plan',
  'active_cut',(SELECT a.cut_mode FROM mini_preparation_split_starts a
                WHERE a.stock_id=s.id AND a.revision=extract(epoch FROM s.updated_at)::text),
@@ -77,23 +78,51 @@ pub(crate) struct PreparationRezkaScope {
     stage: String,
     setup: guided::RezkaSetup,
     diameter_enabled: bool,
+    name: String,
+    small_available: bool,
 }
 
 impl PreparationRezkaScope {
+    fn for_machine(master: &str, setup: &guided::RezkaSetup, machine: &machines::Machine, small_available: bool) -> Self {
+        let mut setup = setup.clone();
+        let assigned = if machine.stage == "large" { &mut setup.large } else { &mut setup.small };
+        assigned.apparatus_id.clone_from(&machine.apparatus_id);
+        assigned.max_width_mm = machine.max_width_mm;
+        Self { master: master.into(), stage: machine.stage.clone(), setup,
+            diameter_enabled: machine.diameter_enabled, name: machine.name.clone(), small_available }
+    }
+
+    fn assigned(&self) -> &guided::RezkaMachine {
+        if self.stage == "large" { &self.setup.large } else { &self.setup.small }
+    }
+
+    pub(crate) fn layout(&self, source: &Value) -> Result<Option<guided::GuidedRoll>, SplitError> {
+        if source["rezka_machine_id"].as_str().is_some_and(|id| id != self.assigned().apparatus_id) {
+            return Err(SplitError::Forbidden);
+        }
+        Ok(guided_roll(source)?.map(|mut layout| {
+            layout.setup = self.setup.clone();
+            layout
+        }))
+    }
+
     fn live_key(&self, worker: &str, warehouses: &[String]) -> String {
         use sha2::{Digest, Sha256};
-        let key = json!([worker, self.master, self.stage, warehouses]);
+        let key = json!([worker, self.master, self.stage, self.setup, self.name, self.diameter_enabled, self.small_available, warehouses]);
         format!("{:x}", Sha256::digest(key.to_string().as_bytes()))
     }
 
     async fn load(tx: &mut Transaction<'_, Postgres>, worker: &str) -> Result<Self, SplitError> {
-        let (team, stage) = lock_worker_membership(tx, worker).await.map_err(preparation_scope_error)?;
+        let (team, stage, binding) = lock_worker_membership(tx, worker).await.map_err(preparation_scope_error)?;
         let stage = stage.filter(|stage| matches!(stage.as_str(), "large" | "small"))
             .ok_or(SplitError::Forbidden)?;
         let master = cutting_team_master(tx, team).await.map_err(preparation_scope_error)?;
         let settings = locked_apparatus_settings(tx, &master).await.map_err(preparation_scope_error)?;
         let setup = configured_rezka(&settings).ok_or(SplitError::Forbidden)?;
-        Ok(Self { master, stage, setup, diameter_enabled: settings["rezka_diameter_enabled"] == true })
+        let machine = machines::assigned(&settings, &setup, &stage, binding.as_deref()).ok_or(SplitError::Forbidden)?;
+        let small_available = stage == "small" || machines::machines(&settings, &setup).iter()
+            .any(|m| m.active && m.stage == "small");
+        Ok(Self::for_machine(&master, &setup, &machine, small_available))
     }
 
     async fn resolve_source(
@@ -152,7 +181,7 @@ impl PreparationRezkaScope {
         let width = source["width_mm"].as_str().ok_or(SplitError::StoreFailed)?;
         let units = quantity(width, false)?;
         let mut choices = Vec::new();
-        let default = layout.cut(width)?;
+        let default = if self.small_available { layout.cut(width)? } else { layout.direct(width)? };
         let Some(default) = default else { return Ok(choices) };
         let add_direct = self.stage == "large" && default.mode != guided::CutMode::Direct;
         choices.push(default);
@@ -172,7 +201,7 @@ impl PreparationRezkaScope {
         if source["stock_id"] != input.stock_id || source["revision"] != input.expected_revision {
             return Err(SplitError::Conflict("Rulon o‘zgargan. Qayta skanerlang"));
         }
-        let layout = guided_roll(source)?.ok_or(SplitError::Forbidden)?;
+        let layout = self.layout(source)?.ok_or(SplitError::Forbidden)?;
         let cut = self.choices(source, &layout)?.into_iter()
             .find(|c| input.cut_mode.is_none_or(|mode| mode == c.mode)
                 && input.guided_apparatus_id == c.apparatus_id)
@@ -184,11 +213,11 @@ impl PreparationRezkaScope {
     fn queue_item(&self, mut source: Value) -> Option<Value> {
         let width = source["width_mm"].as_str()?;
         quantity(source["length_m"].as_str()?, false).ok()?;
-        let layout = guided_roll(&source).ok()??;
+        let layout = self.layout(&source).ok()??;
         self.choices(&source, &layout).ok()?.into_iter().next()?;
         // A narrow job stays in the small queue until assigned to large
         // by the master or claimed there by scanning its physical QR.
-        if self.stage == "large" && source["rezka_plan"].is_null()
+        if self.stage == "large" && self.small_available && source["rezka_plan"].is_null()
             && source["started_at"].is_null()
             && layout.cut(width).ok()??.mode == guided::CutMode::Small {
             return None;
@@ -242,11 +271,7 @@ impl PreparationRezkaScope {
     }
 
     pub(crate) fn allows_cut(&self, cut: &guided::GuidedCut<'_>, input_width: i64) -> bool {
-        let assigned = if self.stage == "large" {
-            &self.setup.large
-        } else {
-            &self.setup.small
-        };
+        let assigned = self.assigned();
         let small_limit = i64::from(self.setup.small.max_width_mm) * 1_000_000;
         cut.stage == self.stage
             && cut.apparatus_id == assigned.apparatus_id
@@ -307,11 +332,16 @@ impl PostgresRawMaterialSplitStore {
         receipts.dedup();
         let mut tx = self.pool.begin().await?;
         let settings = locked_apparatus_settings(&mut tx, master).await.map_err(preparation_scope_error)?;
-        let mut scope = PreparationRezkaScope {
-            master: master.to_owned(), stage: "large".into(), diameter_enabled: false,
-            setup: configured_rezka(&settings).ok_or(SplitError::Invalid("Avval Rezka apparatlarini sozlang"))?,
+        let setup = configured_rezka(&settings).ok_or(SplitError::Invalid("Avval Rezka apparatlarini sozlang"))?;
+        let scope = PreparationRezkaScope {
+            master: master.to_owned(), stage: "large".into(), diameter_enabled: false, name: String::new(), small_available: true, setup,
         };
         let mut options = vec!["halves", "direct", "small"];
+        let machines = machines::machines(&settings, &scope.setup);
+        let small_available = machines.iter().any(|m| m.active && m.stage == "small");
+        let mut candidates: Vec<_> = machines.iter()
+            .filter(|m| m.active).map(|m| (PreparationRezkaScope::for_machine(master, &scope.setup, m, small_available), options.clone())).collect();
+        let mut pins = Vec::new();
         let mut revisions = std::collections::BTreeMap::new();
         let mut current = Vec::new();
         let mut stocks = Vec::new();
@@ -336,12 +366,15 @@ impl PostgresRawMaterialSplitStore {
                 return Err(SplitError::Conflict("Ish boshlangan rulon kesimini o‘zgartirib bo‘lmaydi"));
             }
             quantity(source["length_m"].as_str().unwrap_or(""), false)?;
-            let layout = guided_roll(&source)?.ok_or(SplitError::Forbidden)?;
+            pins.push(source["rezka_machine_id"].take());
             current.push(source["rezka_plan"].take().as_str().unwrap_or("auto").to_owned());
             let mut available = Vec::new();
-            for stage in ["large", "small"] {
-                scope.stage = stage.into();
-                available.extend(scope.choices(&source, &layout)?.iter().map(|cut| cut.mode.name()));
+            for (candidate, common) in &mut candidates {
+                let layout = candidate.layout(&source)?.ok_or(SplitError::Forbidden)?;
+                let modes: Vec<_> = candidate.choices(&source, &layout).unwrap_or_default().iter()
+                    .map(|cut| cut.mode.name()).collect();
+                common.retain(|mode| modes.contains(mode));
+                available.extend(modes);
             }
             if available.is_empty() {
                 return Err(SplitError::Invalid("Tanlangan rulonga mos kesim yo‘q"));
@@ -357,16 +390,23 @@ impl PostgresRawMaterialSplitStore {
             if mode != "auto" && !options.contains(&mode.as_str()) {
                 return Err(SplitError::Invalid("Kesim barcha tanlangan rulonlarga mos emas"));
             }
+            if let Some(id) = &input.apparatus_id
+                && !candidates.iter().any(|(c,modes)| &c.assigned().apparatus_id == id && modes.contains(&mode.as_str())) {
+                return Err(SplitError::Invalid("Apparat barcha tanlangan rulonlarga mos emas"));
+            }
             sqlx::query("UPDATE mini_raw_material_stock SET updated_at=clock_timestamp(),
-                 payload_json=CASE WHEN $2::text='auto' THEN payload_json-'rezka_plan'
-                    ELSE payload_json || jsonb_build_object('rezka_plan',$2::text) END
+                 payload_json=(payload_json-'rezka_plan'-'rezka_machine_id') ||
+                   jsonb_strip_nulls(jsonb_build_object('rezka_plan',NULLIF($2::text,'auto'),'rezka_machine_id',$3::text))
                  WHERE id=ANY($1)")
-                .bind(stocks).bind(mode).execute(&mut *tx).await?;
+                .bind(stocks).bind(mode).bind(input.apparatus_id).execute(&mut *tx).await?;
             tx.commit().await?;
             return Ok(json!({"ok":true}));
         }
         let selected = current.first().filter(|mode| current.iter().all(|m| m == *mode));
-        Ok(json!({"mode":selected,"options":options,"revisions":revisions}))
+        let machines: Vec<_> = candidates.iter().filter(|(_,modes)| !modes.is_empty())
+            .map(|(c,modes)| json!({"apparatus_id":c.assigned().apparatus_id,"name":c.name,"stage":c.stage,"modes":modes})).collect();
+        let pin = pins.first().filter(|id| pins.iter().all(|p| p == *id));
+        Ok(json!({"mode":selected,"options":options,"revisions":revisions,"machines":machines,"apparatus_id":pin}))
     }
 
     pub async fn snapshot(&self, owner: &str) -> Result<Value, SplitError> {
@@ -437,6 +477,8 @@ impl PostgresRawMaterialSplitStore {
         if let Some(scope) = scope {
             snapshot["scope"] = json!(scope.live_key(owner, &warehouses));
             snapshot["apparatus"] = json!(scope.stage);
+            snapshot["apparatus_name"] = json!(scope.name);
+            snapshot["apparatus_id"] = json!(scope.assigned().apparatus_id);
             snapshot["queue"] = Value::Array(scope.queue(&mut tx, owner).await?);
         }
         tx.commit().await?;
@@ -648,7 +690,7 @@ impl PostgresRawMaterialSplitStore {
         let assignment = sqlx::query("SELECT order_id,apparatus,canonical_apparatus_id,item_group,payload_json
             FROM mini_raw_material_assignments WHERE lower(barcode)=lower($1) FOR UPDATE")
             .bind(&input.source_barcode).fetch_optional(&mut *tx).await?;
-        let layout = guided_roll(&source)?;
+        let layout = match &scope { Some(s) => s.layout(&source)?, None => guided_roll(&source)? };
         let guide = if let Some(layout) = &layout {
             let scope = scope.as_ref().ok_or(SplitError::Forbidden)?;
             let suggestion = scope.choices(&source, layout)?.into_iter().next()
@@ -1009,11 +1051,43 @@ mod preparation_rezka_tests {
     use super::*;
 
     #[test]
+    fn same_stage_machines_share_matching_rolls_but_respect_width_and_pin() {
+        let settings = json!({"rezka_apparatus_enabled":true,"rezka_setup":{
+            "large":{"max_width_mm":2500},"small":{"max_width_mm":1600}
+        }});
+        let setup = configured_rezka(&settings).unwrap();
+        let mut small = machines::machines(&settings,&setup).remove(1);
+        let first = PreparationRezkaScope::for_machine("m",&setup,&small,true);
+        small.apparatus_id = "second".into();
+        small.max_width_mm = 1200;
+        let second = PreparationRezkaScope::for_machine("m",&setup,&small,true);
+        let mut source = json!({"width_mm":"1200","length_m":"600","stock_id":"s","revision":"1",
+            "guided_roll":{"setup":setup,"max_trim_mm":"100",
+            "lanes":[{"width_mm":"600","order_id":"1","code":"A"},{"width_mm":"600","order_id":"2","code":"B"}]}});
+        assert_ne!(first.live_key("w",&[]),second.live_key("w",&[]));
+        assert!(first.queue_item(source.clone()).is_some());
+        assert!(second.queue_item(source.clone()).is_some());
+        source["width_mm"]=json!("1300");
+        assert!(first.queue_item(source.clone()).is_some());
+        assert!(second.queue_item(source.clone()).is_none());
+        source["width_mm"]=json!("1200");
+        let large = machines::machines(&settings, &setup).remove(0);
+        assert!(PreparationRezkaScope::for_machine("m",&setup,&large,true).queue_item(source.clone()).is_none());
+        assert!(PreparationRezkaScope::for_machine("m",&setup,&large,false).queue_item(source.clone()).is_some());
+        source["rezka_machine_id"]=json!("second");
+        assert!(first.queue_item(source.clone()).is_none());
+        let start = SplitStart {stock_id:"s".into(),source_barcode:"b".into(),expected_revision:"1".into(),resume:false,
+            guided_apparatus_id:"second".into(),cut_mode:Some(guided::CutMode::Small)};
+        assert!(first.validate_start(&source,&start).is_err());
+        assert!(second.validate_start(&source,&start).is_ok());
+    }
+
+    #[test]
     fn preparation_rezka_mix_preserves_five_frames_and_locks_the_plan() {
         let mut scope = PreparationRezkaScope {
             master: "master".into(),
             stage: "large".into(),
-            diameter_enabled: false,
+            diameter_enabled: false, name: String::new(), small_available: true,
             setup: configured_rezka(&json!({"rezka_apparatus_enabled":true,"rezka_setup":{
                 "large":{"max_width_mm":2500},"small":{"max_width_mm":1600}
             }})).unwrap(),
@@ -1074,7 +1148,7 @@ mod preparation_rezka_tests {
         let mut scope = PreparationRezkaScope {
             master: "master".into(),
             stage: "small".into(),
-            diameter_enabled: false,
+            diameter_enabled: false, name: String::new(), small_available: true,
             setup: configured_rezka(&settings).unwrap(),
         };
         let source = json!({"guided_roll": roll, "width_mm": "2500", "length_m": "600"});

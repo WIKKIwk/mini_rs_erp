@@ -907,7 +907,7 @@ impl PostgresPreparationStore {
         day: chrono::NaiveDate,
     ) -> Result<CuttingDaily, PreparationError> {
         let mut tx = self.pool.begin().await?;
-        let (team, apparatus) = super::workers::lock_worker_membership(&mut tx, worker).await?;
+        let (team, apparatus, binding) = super::workers::lock_worker_membership(&mut tx, worker).await?;
         if let Some(stage @ ("large" | "small")) = apparatus.as_deref() {
             let master = cutting_team_master(&mut tx, team).await?;
             let settings = super::workers::locked_apparatus_settings(&mut tx, &master).await?;
@@ -926,7 +926,7 @@ impl PostgresPreparationStore {
             )
             .bind(worker)
             .bind(day.to_string())
-            .bind(machine.apparatus_id)
+            .bind(binding.unwrap_or(machine.apparatus_id))
             .fetch_all(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -1103,7 +1103,7 @@ async fn worker_team(
     tx: &mut Transaction<'_, Postgres>,
     worker: &str,
 ) -> Result<i64, PreparationError> {
-    let (team, apparatus) = super::workers::lock_worker_membership(tx, worker).await?;
+    let (team, apparatus, _) = super::workers::lock_worker_membership(tx, worker).await?;
     if apparatus.as_deref() != Some("preparation") {
         return Err(PreparationError::Forbidden);
     }

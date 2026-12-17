@@ -3,6 +3,7 @@ pub use crate::core::preparation::decimal_text;
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod guided;
+pub(crate) mod machines;
 
 const MIN_OUTPUT_WIDTH: i64 = 355_000_000;
 
@@ -85,6 +86,7 @@ pub fn split_item_name(name: &str, width: &str, micron: &str) -> String {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RezkaPlanRequest {
     pub receipt_names: Vec<String>,
+    pub apparatus_id: Option<String>,
     pub mode: Option<String>,
     #[serde(default)]
     pub revisions: std::collections::BTreeMap<String, String>,

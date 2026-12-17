@@ -1,3 +1,4 @@
+use crate::core::raw_material_split::machines;
 use super::{ApiError, authorize, authorize_admin, error, store};
 use crate::db::postgres_preparation::workers::{WorkerApparatus, configured_rezka};
 use crate::core::raw_material_split::guided::RezkaSetup;
@@ -31,6 +32,7 @@ pub(crate) async fn apparatus_settings(
         && let Ok(mut setup) = serde_json::from_value::<RezkaSetup>(settings["rezka_setup"].clone())
     {
         setup.use_preparation_apparatus();
+        settings["rezka_machines"] = json!(machines::machines(settings, &setup));
         settings["rezka_setup"] = json!(setup);
     }
     Ok(Json(json!({"settings": settings})))
@@ -60,6 +62,7 @@ pub(crate) async fn patch_apparatus_settings(
         && settings.rezka_apparatus_enabled.is_none()
         && settings.rezka_diameter_enabled.is_none()
         && settings.rezka_setup.is_none()
+        && settings.rezka_machine.is_none()
     {
         return Err(error(PreparationError::Invalid("Sozlama yuborilmadi")));
     }
@@ -85,7 +88,13 @@ pub(crate) async fn rezka_machines(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    authorize(&state, &headers).await?;
+    let actor = authorize(&state, &headers).await?;
+    if let Some(settings) = store(&state)?.apparatus_settings(&actor.ref_).await.map_err(error)?
+        && let Some(setup) = configured_rezka(&settings) {
+        let items: Vec<_> = machines::machines(&settings, &setup).into_iter().filter(|m| m.active)
+            .map(|m| json!({"id":m.apparatus_id,"name":m.name,"max_width_mm":m.max_width_mm,"stage":m.stage})).collect();
+        return Ok(Json(json!({"items":items})));
+    }
     Ok(Json(json!({"items": [
         {"id": RezkaSetup::LARGE_APPARATUS_ID, "name": "Katta Rezka", "max_width_mm": null},
         {"id": RezkaSetup::SMALL_APPARATUS_ID, "name": "Kichik Rezka", "max_width_mm": RezkaSetup::SMALL_MAX_WIDTH_MM}
@@ -153,6 +162,11 @@ pub(crate) async fn workers(
         "apparatus_by_worker": members.iter().filter(|member| member.preparation_only)
             .map(|member| (&member.id, &member.apparatus)).collect::<std::collections::BTreeMap<_, _>>(),
         "rezka_configured": rezka_configured,
+        "rezka_machines": settings.as_ref().and_then(|s| configured_rezka(s).map(|setup| machines::machines(s,&setup))).unwrap_or_default(),
+        "machine_by_worker": members.iter().filter(|m| m.preparation_only).filter_map(|m| {
+            let id = m.rezka_machine_id.as_deref().or_else(|| machines::default_id(m.apparatus.as_deref()?))?;
+            Some((&m.id,id))
+        }).collect::<std::collections::BTreeMap<_,_>>(),
     })))
 }
 
@@ -160,6 +174,7 @@ pub(crate) async fn workers(
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkerApparatusUpdate {
     apparatus: WorkerApparatus,
+    apparatus_id: Option<String>,
 }
 
 pub(crate) async fn set_worker_apparatus(
@@ -169,7 +184,7 @@ pub(crate) async fn set_worker_apparatus(
     Json(input): Json<WorkerApparatusUpdate>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    store(&state)?.set_worker_apparatus(&actor.ref_, &worker_id, input.apparatus)
+    store(&state)?.assign_worker_machine(&actor.ref_, &worker_id, input.apparatus, input.apparatus_id.as_deref())
         .await.map_err(error)?;
     Ok(Json(json!({"apparatus": input.apparatus.as_str()})))
 }
