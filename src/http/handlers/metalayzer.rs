@@ -109,9 +109,14 @@ fn stock_error(err: GscaleServiceError) -> ApiError {
 }
 
 fn response(stock: RawMaterialStockEntry) -> Response {
+    worker_response(stock,json!({}))
+}
+
+fn worker_response(stock: RawMaterialStockEntry, work:serde_json::Value) -> Response {
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({
+            "work":work,
             "stock_id": stock.id,
             "barcode": stock.barcode,
             "item_code": stock.item_code,
@@ -196,6 +201,7 @@ pub async fn materials(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialInput {
+    pub expected_revision: Option<String>,
     pub barcode: String,
 }
 
@@ -203,7 +209,7 @@ async fn worker_stock(
     state: &AppState,
     actor: &Principal,
     barcode: &str,
-    complete: bool,
+    expected_revision: Option<&str>,
 ) -> Result<Response, ApiError> {
     let store = state.raw_material_split.as_ref().ok_or_else(|| {
         error(
@@ -213,9 +219,9 @@ async fn worker_stock(
         )
     })?;
     store
-        .worker_metalayzer(&actor.ref_, barcode, complete)
+        .worker_metalayzer(&actor.ref_, barcode, expected_revision)
         .await
-        .map(response)
+        .map(|(stock,work)|worker_response(stock,work))
         .map_err(super::raw_material_split::error)
 }
 
@@ -226,7 +232,7 @@ pub async fn material(
 ) -> Result<Response, ApiError> {
     let actor = authorize(&state, &headers).await?;
     if actor.role == PrincipalRole::TayyorlovIshchisi {
-        return worker_stock(&state, &actor, &input.barcode, false).await;
+        return worker_stock(&state, &actor, &input.barcode, None).await;
     }
     let allowed = warehouses(&state, &actor).await?;
     let stock = state
@@ -268,7 +274,8 @@ pub async fn complete(
 ) -> Result<Response, ApiError> {
     let actor = authorize(&state, &headers).await?;
     if actor.role == PrincipalRole::TayyorlovIshchisi {
-        return worker_stock(&state, &actor, &input.barcode, true).await;
+        let revision=input.expected_revision.as_deref().ok_or_else(||error(StatusCode::CONFLICT,"metalayzer_start","Avval ishni boshlang"))?;
+        return worker_stock(&state, &actor, &input.barcode, Some(revision)).await;
     }
     let allowed = warehouses(&state, &actor).await?;
     let stock = state

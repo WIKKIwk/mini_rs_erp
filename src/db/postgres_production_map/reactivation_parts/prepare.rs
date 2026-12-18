@@ -38,13 +38,13 @@ async fn prepare(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
-    if control.is_some_and(|(state, early)| state != "active" || early.is_some()) {
-        deny!("order_closed");
+    if let Err(reason) = check_reactivation_state(&lifecycle, control, false) {
+        return Ok(Err(reason));
     }
     let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_queue_states WHERE canonical_apparatus_id=$1 AND state IN ('in_progress','print_preflight')) OR EXISTS(SELECT 1 FROM mini_order_run_sessions WHERE canonical_apparatus_id=$1 AND status='active') OR EXISTS(SELECT 1 FROM mini_print_preflight_holds WHERE canonical_apparatus_id=$1 AND status IN ('held','running','passed'))")
         .bind(&selector.apparatus).fetch_one(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-    if busy {
-        deny!("apparatus_busy");
+    if let Err(reason) = check_reactivation_state(&lifecycle, None, busy) {
+        return Ok(Err(reason));
     }
     let sessions = stage_execution::sessions_tx(tx, &selector.order_id).await?;
     if sessions
@@ -436,7 +436,7 @@ async fn prepare(
         deny!("apparatus_busy");
     }
     let continuations = sessions.iter().filter(|s| field(&s.payload_json, "_reactivation_of_session_id") == session.session_id).map(|s| &s.session_id).collect::<BTreeSet<_>>();
-    let token=format!("{:x}",Sha256::digest(serde_json::to_vec(&json!({"apparatus_config":apparatus_config,"map":map_json,"session":session,"selected_output":selected_output,"outputs":outputs,"input":input,"opening_input":opening_input,"raw":raw,"input_released":input_released,"raw_released":raw_released,"actor_role":actor.role,"actor_ref":actor.ref_,"queue":queue_state,"continuations":continuations})).map_err(|_| ProductionMapError::StoreFailed)?));
+    let token=checkpoint_token(&json!({"apparatus_config":apparatus_config,"map":map_json,"session":session,"selected_output":selected_output,"outputs":outputs,"input":input,"opening_input":opening_input,"raw":raw,"input_released":input_released,"raw_released":raw_released,"actor_role":actor.role,"actor_ref":actor.ref_,"queue":queue_state,"continuations":continuations}));
     let target = ReactivationTarget {
         apparatus: selector.apparatus.clone(),
         order_id: selector.order_id.clone(),

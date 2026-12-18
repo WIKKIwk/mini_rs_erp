@@ -51,7 +51,7 @@ pub struct ReactivationSelector {
     #[serde(default)]
     pub batch_id: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReactivationTarget {
     pub apparatus: String,
@@ -70,7 +70,32 @@ pub struct ReactivationPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<ReactivationTarget>,
 }
+impl ReactivationTarget {
+    pub(crate) fn checked(&self, expected: &Self) -> Result<(), &'static str> {
+        if self == expected { Ok(()) } else { Err("stale_target") }
+    }
+}
+
+pub(crate) fn check_reactivation_state(lifecycle: &str, control: Option<(String, Option<serde_json::Value>)>,
+    busy: bool) -> Result<(), &'static str> {
+    if matches!(lifecycle, "closed" | "cancelled")
+        || control.is_some_and(|(state, early)| state != "active" || early.is_some()) {
+        Err("order_closed")
+    } else if busy {
+        Err("apparatus_busy")
+    } else {
+        Ok(())
+    }
+}
+
 impl ReactivationPreview {
+    pub(crate) fn from_target(result: Result<ReactivationTarget, &'static str>) -> Self {
+        match result {
+            Ok(target) => Self { available: true, denial_reason: None, target: Some(target) },
+            Err(reason) => Self::denied(reason),
+        }
+    }
+
     pub(crate) fn denied(reason: &str) -> Self {
         Self {
             available: false,

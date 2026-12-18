@@ -1,5 +1,6 @@
 pub(crate) mod sequence;
 mod metalayzer;
+pub(crate) mod corrections;
 use metalayzer::WorkerScope;
 
 use crate::core::{
@@ -244,7 +245,7 @@ impl PreparationRezkaScope {
     async fn queue(&self, tx: &mut Transaction<'_, Postgres>, worker: Option<&str>) -> Result<Vec<Value>, SplitError> {
         // Child rolls retain the master's receipt but have their own barcode and lanes.
         let rows: Vec<(Value, Option<Value>)> = sqlx::query_as(&format!(
-            "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused,
+            "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused,'can_cancel_start',active.cancel_checkpoint IS NOT NULL,
                         'other_worker',active.worker_id <> $4),
                     CASE WHEN s.payload_json->'guided_roll' IS NULL
                           AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NULL
@@ -535,7 +536,7 @@ impl PostgresRawMaterialSplitStore {
             PrincipalRole::HomashyoRezkachi
         });
         let history: Vec<Value>=sqlx::query_scalar("SELECT response_json || jsonb_build_object('created_at',created_at)
-            FROM mini_raw_material_splits WHERE owner_ref=$1 AND owner_role=$2
+            FROM mini_current_raw_material_splits WHERE owner_ref=$1 AND owner_role=$2
             AND ($3::bigint IS NULL OR NOT is_partial)
             AND ($4='' OR lower(response_json->>'warehouse')=lower($4))
             ORDER BY created_at DESC,id DESC LIMIT CASE WHEN $3 IS NULL THEN 100 ELSE NULLIF($3,0) END")
@@ -581,7 +582,19 @@ impl PostgresRawMaterialSplitStore {
 
     async fn read_source(&self, owner: &str, barcode: &str, preparation: bool, start: Option<&SplitStart>) -> Result<(Value, Option<PreparationRezkaScope>), SplitError> {
         let mut tx = self.pool.begin().await?;
-        let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
+        let scope = if preparation {
+            match WorkerScope::load(&mut tx,owner).await? {
+                WorkerScope::Rezka(s)=>{
+                    if start.is_some(){corrections::lock_machine(&mut tx,&s.master,&s.assigned().apparatus_id).await?;}
+                    Some(s)
+                }
+                WorkerScope::Metalayzer(s)=>{
+                    let row=s.start(&mut tx,owner,start.ok_or(SplitError::Forbidden)?).await?;
+                    tx.commit().await?;
+                    return Ok((row,None));
+                }
+            }
+        } else { None };
         let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
         let lock = if start.is_some() { "FOR UPDATE OF s" } else { "" };
         let mut source: Value = sqlx::query_scalar(&format!(
@@ -614,32 +627,14 @@ impl PostgresRawMaterialSplitStore {
                 if assigned {
                     return Err(SplitError::Conflict("Rulon buyurtmaga biriktirilgan"));
                 }
-                if input.resume {
-                    // Retrying a resume on the same revision preserves the new clock.
-                    let updated = sqlx::query("UPDATE mini_preparation_split_starts
-                        SET started_at=CASE WHEN paused THEN clock_timestamp() ELSE started_at END,paused=false,cut_mode=$5
-                        WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4
-                            AND (cut_mode IS NULL OR cut_mode=$5)")
-                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id).bind(mode)
-                        .execute(&mut *tx).await?;
-                    if updated.rows_affected() != 1 {
-                        return Err(SplitError::Conflict("Davom ettiriladigan ish topilmadi"));
-                    }
-                } else {
-                    sqlx::query("INSERT INTO mini_preparation_split_starts AS active
-                        (stock_id,revision,worker_id,apparatus_id,cut_mode) VALUES($1,$2,$3,$4,$5)
-                        ON CONFLICT(stock_id) DO UPDATE SET revision=excluded.revision,paused=false,cut_mode=excluded.cut_mode,
-                        worker_id=excluded.worker_id,apparatus_id=excluded.apparatus_id,started_at=excluded.started_at
-                        WHERE active.revision<>excluded.revision")
-                        .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id).bind(mode)
-                        .execute(&mut *tx).await?;
-                }
+                start_clock(&mut tx, owner, &scope.master, input, Some(mode)).await?;
             }
-            let active: Option<(String, Value, bool, Option<String>)> = sqlx::query_as(
-                "SELECT worker_id,to_jsonb(started_at),paused,cut_mode FROM mini_preparation_split_starts
+            let active: Option<(String, Value, bool, Option<String>,bool)> = sqlx::query_as(
+                "SELECT worker_id,to_jsonb(started_at),paused,cut_mode,cancel_checkpoint IS NOT NULL FROM mini_preparation_split_starts
                  WHERE stock_id=$1 AND revision=$2")
                 .bind(stock).bind(revision).fetch_optional(&mut *tx).await?;
-            if let Some((worker, started_at, paused, mode)) = active {
+            if let Some((worker, started_at, paused, mode,can_cancel)) = active {
+                source["can_cancel_start"]=json!(can_cancel);
                 if worker != owner {
                     return Err(SplitError::Conflict("Bu rulonni boshqa ishchi boshlagan"));
                 }
@@ -660,7 +655,7 @@ impl PostgresRawMaterialSplitStore {
     }
     pub async fn saved(&self, actor: &Principal, id: &str) -> Result<Value, SplitError> {
         sqlx::query_scalar(
-            "SELECT response_json FROM mini_raw_material_splits
+            "SELECT response_json FROM mini_current_raw_material_splits
              WHERE owner_ref=$1 AND owner_role=$2 AND id=$3",
         )
         .bind(&actor.ref_)
@@ -1307,4 +1302,35 @@ mod preparation_rezka_tests {
         scope.stage = "small".into();
         assert!(!scope.allows_cut(&small_cut, 1_300_000_000));
     }
+}
+
+async fn start_clock(tx:&mut Transaction<'_,Postgres>,owner:&str,master:&str,input:&SplitStart,
+    mode:Option<&str>)->Result<(),SplitError>{
+    let stock=&input.stock_id;
+    let revision=&input.expected_revision;
+    if input.resume {
+        // Retrying a resume on the same revision preserves the new clock.
+        let updated = sqlx::query("UPDATE mini_preparation_split_starts
+            SET cancel_checkpoint=CASE WHEN paused THEN NULL ELSE cancel_checkpoint END,started_at=CASE WHEN paused THEN clock_timestamp() ELSE started_at END,paused=false,cut_mode=$5
+            WHERE stock_id=$1 AND revision=$2 AND worker_id=$3 AND apparatus_id=$4
+                AND (cut_mode IS NULL OR cut_mode=$5)")
+            .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id).bind(mode)
+            .execute(&mut **tx).await?;
+        if updated.rows_affected() != 1 {
+            return Err(SplitError::Conflict("Davom ettiriladigan ish topilmadi"));
+        }
+    } else {
+        let inserted=sqlx::query("INSERT INTO mini_preparation_split_starts AS active
+            (stock_id,revision,worker_id,apparatus_id,cut_mode) VALUES($1,$2,$3,$4,$5)
+            ON CONFLICT(stock_id) DO UPDATE SET cancel_checkpoint=NULL,revision=excluded.revision,paused=false,cut_mode=excluded.cut_mode,
+            worker_id=excluded.worker_id,apparatus_id=excluded.apparatus_id,started_at=excluded.started_at
+            WHERE active.revision<>excluded.revision")
+            .bind(stock).bind(revision).bind(owner).bind(&input.guided_apparatus_id).bind(mode)
+            .execute(&mut **tx).await?;
+
+        if inserted.rows_affected()==1 {
+            corrections::capture_roll_start(tx,stock,owner,master).await?;
+        }
+    }
+    Ok(())
 }

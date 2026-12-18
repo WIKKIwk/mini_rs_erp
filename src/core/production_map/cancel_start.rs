@@ -18,27 +18,36 @@ pub(crate) fn fingerprint(session: &OrderRunSession) -> String {
     if let Some(payload) = session.payload_json.as_object_mut() {
         payload.remove(CHECKPOINT);
     }
-    format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&session).expect("session serializes"))
-    )
+    checkpoint_token(&session)
+}
+
+pub(crate) fn checkpoint_token(value: &impl Serialize) -> String {
+    format!("{:x}", Sha256::digest(serde_json::to_vec(value).expect("checkpoint serializes")))
 }
 
 pub(crate) fn control(session: &OrderRunSession) -> Option<CancelStartControl> {
     let checkpoint = session.payload_json.get(CHECKPOINT)?;
     let control: CancelStartControl =
         serde_json::from_value(checkpoint.get("control")?.clone()).ok()?;
-    (session.status == OrderRunStatus::Active
-        && matches!(session.worker_role.as_str(), "aparatchi" | "rezka_master")
-        && !session.worker_ref.is_empty()
-        && control.worker_ref == session.worker_ref
-        && control.session_id == session.session_id
+    if !matches!(session.worker_role.as_str(), "aparatchi" | "rezka_master") {
+        return None;
+    }
+    checked_control(control, session.status == OrderRunStatus::Active, &session.worker_ref,
+                    &session.session_id, &fingerprint(session))
+}
+
+/// Adapters supply the locked, role-authorized worker and a fresh resource witness.
+pub(crate) fn checked_control(control: CancelStartControl, active: bool, worker: &str,
+    session_id: &str, fingerprint: &str) -> Option<CancelStartControl> {
+    (active && !worker.is_empty()
+        && control.worker_ref == worker
+        && control.session_id == session_id
         && matches!(
             control.previous_state,
             queue_state::ApparatusQueueOrderState::Pending
                 | queue_state::ApparatusQueueOrderState::Completed
         )
-        && control.token == fingerprint(session))
+        && control.token == fingerprint)
     .then_some(control)
 }
 

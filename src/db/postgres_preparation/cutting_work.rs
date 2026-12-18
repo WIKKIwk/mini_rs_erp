@@ -21,12 +21,17 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction, types::Json};
 use std::collections::BTreeMap;
 
+mod corrections;
+pub(crate) use corrections::correct_main_work;
+
 const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
+    j.cancel_checkpoint IS NOT NULL AND j.status='in_progress' AND j.control_state='active'
+        AND (j.cancel_checkpoint->>'session_id')=j.id::text || ':' || j.revision::text AS can_cancel_start,
     EXTRACT(EPOCH FROM j.submitted_at)::bigint AS submitted_at,
     EXTRACT(EPOCH FROM j.started_at)::bigint AS started_at,
     EXTRACT(EPOCH FROM j.completed_at)::bigint AS completed_at,
     COALESCE((SELECT sum((e.command->>'remainder_m')::double precision)
-        FROM mini_preparation_cutting_events e WHERE e.job_id=j.id AND e.action='remainder'), 0)
+        FROM mini_preparation_cutting_events e WHERE e.job_id=j.id AND (e.action='remainder' OR (e.action='complete' AND e.revision<j.revision))), 0)
         AS reported_remainder_m,
     outputs.detached_rolls,
     j.roll_detached, j.control_state, j.control_note,
@@ -35,7 +40,7 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
     ELSE (SELECT (e.command || jsonb_build_object(
         'rolls', outputs.detached_rolls || COALESCE(e.command->'recorded_rolls', e.command->'rolls'))) - 'recorded_rolls'
         FROM mini_preparation_cutting_events e
-        WHERE e.job_id=j.id AND e.action='complete') END AS completion";
+        WHERE e.job_id=j.id AND e.action='complete' AND e.revision=j.revision AND j.status='completed') END AS completion";
 
 const JOB_TABLE: &str = "mini_preparation_cutting_jobs j
     CROSS JOIN LATERAL (
@@ -44,7 +49,8 @@ const JOB_TABLE: &str = "mini_preparation_cutting_jobs j
         FROM mini_preparation_cutting_events e
         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(e.command->'recorded_rolls', e.command->'rolls'))
             WITH ORDINALITY AS roll(value, ordinality)
-        WHERE e.job_id=j.id AND e.action='pause' AND e.command->>'action'='detach_roll'
+        WHERE e.job_id=j.id AND ((e.action='pause' AND e.command->>'action'='detach_roll')
+            OR (e.action='complete' AND e.revision<j.revision))
     ) outputs";
 
 const QUEUE_ORDER: &str = "CASE
@@ -59,6 +65,7 @@ pub(crate) struct CuttingJob {
     queue_allowed: Option<bool>,
     pub id: i64,
     status: String,
+    can_cancel_start: bool,
     worker_id: Option<String>,
     pub(crate) revision: i64,
     plan: Json<CuttingPlan>,
@@ -958,7 +965,7 @@ impl PostgresPreparationStore {
             // The workspace snapshot is limited to recent operations. Read the entire day.
             let splits = sqlx::query_scalar(
                 "SELECT response_json || jsonb_build_object('created_at', created_at)
-                 FROM mini_raw_material_splits
+                 FROM mini_current_raw_material_splits
                  WHERE owner_role='tayyorlov_ishchisi' AND owner_ref=$1
                    AND created_at >= ($2::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
                    AND created_at < (($2::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
@@ -1104,7 +1111,7 @@ impl PostgresPreparationStore {
             "UPDATE mini_preparation_cutting_jobs SET status=$2, revision=$3,
                 worker_id=COALESCE(worker_id, $4), started_at=COALESCE(started_at, clock_timestamp()),
                 completed_at=CASE WHEN $2='completed' THEN clock_timestamp() ELSE NULL END,
-                roll_detached=$5, control_state=$6 WHERE id=$1",
+                roll_detached=$5, control_state=$6, cancel_checkpoint=NULL WHERE id=$1",
         ).bind(id).bind(next).bind(revision).bind(worker_ref)
             .bind(next == "paused" && (detach || job.roll_detached)).bind(control)
             .execute(&mut *tx).await?;
@@ -1119,6 +1126,9 @@ impl PostgresPreparationStore {
              VALUES ($1, $2, $3, $4, $5, $6)",
         ).bind(id).bind(revision).bind(&command.request_id).bind(worker_ref).bind(event_action.as_str())
             .bind(payload).execute(&mut *tx).await?;
+        if command.action == CuttingAction::Start {
+            corrections::capture_start(&mut tx, id, revision, worker_ref).await?;
+        }
         let job = read_job(&mut tx, team, id).await?;
         tx.commit().await?;
         Ok(AppliedCuttingCommand {
@@ -1217,7 +1227,7 @@ async fn read_history(tx: &mut Transaction<'_, Postgres>, team: i64, search: &st
             "SELECT {JOB_FIELDS} FROM {JOB_TABLE}
              LEFT JOIN LATERAL (
                  SELECT e.created_at FROM mini_preparation_cutting_events e
-                 WHERE e.job_id = j.id AND e.action IN ('pause', 'complete')
+                 WHERE e.job_id = j.id AND e.action IN ('pause', 'complete') AND e.command->>'action' IS DISTINCT FROM 'cancel_start'
                  ORDER BY e.revision DESC LIMIT 1
              ) history ON true
              WHERE j.team_id = $1 AND (

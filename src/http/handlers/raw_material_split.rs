@@ -118,6 +118,20 @@ pub(crate) async fn rezka_plan(
     store(&state)?.rezka_plan(&actor.ref_, input).await.map(Json).map_err(error)
 }
 
+pub(crate) async fn correction(
+    State(state):State<AppState>,headers:HeaderMap,
+    Json(input):Json<crate::db::postgres_raw_material_split::corrections::Correction>,
+)->Result<Json<Value>,ApiError>{
+    let actor=authorize(&state,&headers).await?;
+    let result=store(&state)?.correct_work(&actor,input).await.map_err(error)?;
+    if let Some(master)=result["master"].as_str(){
+        state.production_maps.notify_live();
+        state.warehouse_events.invalidate_preparation_journal(master);
+        return Ok(Json(json!({"applied":true})));
+    }
+    Ok(Json(result))
+}
+
 pub async fn start(
     State(state): State<AppState>,
     headers: HeaderMap,

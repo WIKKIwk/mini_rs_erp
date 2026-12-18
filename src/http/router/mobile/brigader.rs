@@ -63,7 +63,7 @@ fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
                 | "/v1/mobile/metalayzer/material");
     }
     method == Method::POST
-        && (matches!(path, "/v1/mobile/auth/live-ticket" | "/v1/mobile/metalayzer/complete" | "/v1/mobile/raw-material-split/start" | "/v1/mobile/raw-material-split/split" | "/v1/mobile/raw-material-split/print")
+        && (matches!(path, "/v1/mobile/auth/live-ticket" | "/v1/mobile/preparation/cutting/correction" | "/v1/mobile/metalayzer/complete" | "/v1/mobile/raw-material-split/start" | "/v1/mobile/raw-material-split/split" | "/v1/mobile/raw-material-split/print")
             || path
                 .strip_prefix("/v1/mobile/preparation/cutting/queue/")
                 .and_then(|value| value.strip_suffix("/action").or_else(|| value.strip_suffix("/label")))

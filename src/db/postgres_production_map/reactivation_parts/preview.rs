@@ -14,14 +14,7 @@ pub(super) async fn preview(
     tx.rollback()
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;
-    Ok(match result {
-        Ok(prepared) => ReactivationPreview {
-            available: true,
-            denial_reason: None,
-            target: Some(prepared.target),
-        },
-        Err(reason) => ReactivationPreview::denied(reason),
-    })
+    Ok(ReactivationPreview::from_target(result.map(|work| work.target)))
 }
 
 type ReactivationReceipt = (String, String, String, String, String, Value);
@@ -94,11 +87,8 @@ pub(super) async fn execute(
     )
     .await?
     .map_err(|reason| ProductionMapError::ReactivationDenied(reason.into()))?;
-    if serde_json::to_value(&prepared.target).ok() != serde_json::to_value(target).ok() {
-        return Err(ProductionMapError::ReactivationDenied(
-            "stale_target".into(),
-        ));
-    }
+    prepared.target.checked(target)
+        .map_err(|reason| ProductionMapError::ReactivationDenied(reason.into()))?;
     let source = &prepared.session;
     let now = crate::core::production_map::stage_execution::report_now();
     if prepared.latest_started > now {

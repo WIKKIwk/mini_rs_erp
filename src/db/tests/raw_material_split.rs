@@ -587,7 +587,7 @@ async fn verify_guided_rezka(
     let settings = prep.apparatus_settings("cut-master").await.unwrap().unwrap();
     let metal_id = settings["metalayzer_machines"][0]["apparatus_id"].as_str().unwrap();
     let id = &small_worker.ref_;
-    assert!(store.worker_metalayzer(id, &barcode, true).await.is_err());
+    assert!(store.worker_metalayzer(id, &barcode, Some("stale")).await.is_err());
     assert!(prep.assign_worker_machine("cut-master",id,WorkerApparatus::Metalayzer,Some("foreign")).await.is_err());
     prep.assign_worker_machine("cut-master",id,WorkerApparatus::Metalayzer,Some(metal_id)).await.unwrap();
     assert!(store.preparation_source(id, &barcode).await.is_err());
@@ -597,7 +597,7 @@ async fn verify_guided_rezka(
     assert!(snapshot["queue"].as_array().unwrap().iter().any(|row| row["barcode"] == barcode));
     assert!(snapshot["queue"].as_array().unwrap().iter().all(|row| row["warehouse"] == "Raw W"));
     seed(pool, "foreign-metal", "Other W", "FILM").await;
-    assert!(store.worker_metalayzer(id, "foreign-metal", true).await.is_err());
+    assert!(store.worker_metalayzer(id, "foreign-metal", Some("stale")).await.is_err());
     assert!(!sqlx::query_scalar::<_, bool>("SELECT is_metalayzer FROM mini_raw_material_stock WHERE barcode='foreign-metal'").fetch_one(pool).await.unwrap());
     let policy = |machine: &str, before: &str, next: &str| serde_json::from_value(json!({
         "queue_policy":{"apparatus_id":machine,"expected":before,"policy":next}
@@ -613,12 +613,17 @@ async fn verify_guided_rezka(
         "request_id":"metal-first"})).unwrap();
     store.move_rezka("cut-master",move_first).await.unwrap();
     prep.patch_apparatus_settings("cut-master",policy(metal_id,free,strict)).await.unwrap();
-    assert!(matches!(store.worker_metalayzer(id,&barcode,true).await, Err(SplitError::Conflict(_))));
-    let initial = store.worker_metalayzer(id, &barcode, false).await.unwrap();
+    assert!(matches!(store.worker_metalayzer(id,&barcode,Some("stale")).await, Err(SplitError::Conflict(_))));
+    let (initial,work) = store.worker_metalayzer(id, &barcode, None).await.unwrap();
     prep.patch_apparatus_settings("cut-master",policy(metal_id,strict,free)).await.unwrap();
     assert!(!initial.is_metalayzer);
+    let revision=work["revision"].as_str().unwrap();
+    assert!(store.worker_metalayzer(id,&barcode,Some(revision)).await.is_err());
+    let start=serde_json::from_value(json!({"stock_id":initial.id,"source_barcode":barcode,
+        "expected_revision":revision,"guided_apparatus_id":metal_id})).unwrap();
+    store.start(&small_worker,&start).await.unwrap();
     for _ in 0..2 {
-        let marked = store.worker_metalayzer(id, &barcode, true).await.unwrap();
+        let (marked,_) = store.worker_metalayzer(id, &barcode, Some(revision)).await.unwrap();
         assert!(marked.is_metalayzer);
         assert_eq!(marked.qty, initial.qty);
         assert_eq!(marked.uom, initial.uom);
@@ -627,7 +632,7 @@ async fn verify_guided_rezka(
     assert!(after["queue"].as_array().unwrap().iter().all(|row| row["barcode"] != barcode));
     assert_eq!(after["history"][0]["barcode"], barcode);
     prep.set_worker_apparatus("cut-master",id,WorkerApparatus::Small).await.unwrap();
-    assert!(store.worker_metalayzer(id, &barcode, true).await.is_err());
+    assert!(store.worker_metalayzer(id, &barcode, Some("stale")).await.is_err());
     let legacy = prep.legacy_rezka_layout("cut-master", &barcode, None).await.unwrap();
     let revision = legacy["revision"].as_str().unwrap();
     assert!(prep.legacy_rezka_layout("split-2", &barcode, Some((revision, &order_ids))).await.is_err());
