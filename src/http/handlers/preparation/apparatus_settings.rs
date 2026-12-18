@@ -62,6 +62,7 @@ pub(crate) async fn patch_apparatus_settings(
         && settings.rezka_apparatus_enabled.is_none()
         && settings.rezka_diameter_enabled.is_none()
         && settings.rezka_setup.is_none()
+        && settings.metalayzer_machine.is_none()
         && settings.rezka_machine.is_none()
     {
         return Err(error(PreparationError::Invalid("Sozlama yuborilmadi")));
@@ -162,6 +163,7 @@ pub(crate) async fn workers(
         "apparatus_by_worker": members.iter().filter(|member| member.preparation_only)
             .map(|member| (&member.id, &member.apparatus)).collect::<std::collections::BTreeMap<_, _>>(),
         "rezka_configured": rezka_configured,
+        "metalayzer_machines": settings.as_ref().and_then(|s| s.get("metalayzer_machines")),
         "rezka_machines": settings.as_ref().and_then(|s| configured_rezka(s).map(|setup| machines::machines(s,&setup))).unwrap_or_default(),
         "machine_by_worker": members.iter().filter(|m| m.preparation_only).filter_map(|m| {
             let id = m.rezka_machine_id.as_deref().or_else(|| machines::default_id(m.apparatus.as_deref()?))?;

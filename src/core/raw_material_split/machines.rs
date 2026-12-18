@@ -9,6 +9,27 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn metalayzer_is_independent_of_rezka_and_requires_an_active_binding() {
+        let mut list = vec![];
+        let machine: Machine = serde_json::from_value(json!({
+            "name":"Metalayzer №1","stage":"metalayzer","active":true
+        }))
+        .unwrap();
+        save_metalayzer(&mut list, machine).unwrap();
+        let id = list[0].apparatus_id.clone();
+        let settings = json!({"metalayzer_machines": list});
+        assert!(assigned_metalayzer(&settings, Some(&id)).is_some());
+        assert!(assigned_metalayzer(&settings, None).is_none());
+        assert!(assigned_metalayzer(&settings, Some("foreign")).is_none());
+        let mut edit = list[0].clone();
+        edit.active = false;
+        save_metalayzer(&mut list, edit.clone()).unwrap();
+        assert!(assigned_metalayzer(&json!({"metalayzer_machines": list}), Some(&id)).is_none());
+        edit.stage = "small".into();
+        assert!(save_metalayzer(&mut list, edit).is_err());
+    }
+
+    #[test]
     fn legacy_pair_keeps_ids_and_new_machines_are_independent() {
         let mut setup: RezkaSetup = serde_json::from_value(json!({
             "large":{"max_width_mm":2600}, "small":{"max_width_mm":1400}
@@ -48,7 +69,9 @@ pub(crate) struct Machine {
     pub apparatus_id: String,
     pub name: String,
     pub stage: String,
+    #[serde(default)]
     pub max_width_mm: u32,
+    #[serde(default)]
     pub diameter_enabled: bool,
     pub active: bool,
 }
@@ -93,13 +116,8 @@ pub(crate) fn assigned(
         .find(|m| m.active && m.apparatus_id == id && m.stage == stage)
 }
 
-pub(crate) fn save_machine(
-    list: &mut Vec<Machine>,
-    setup: &mut RezkaSetup,
-    mut next: Machine,
-) -> Result<(), PreparationError> {
+fn upsert(list: &mut Vec<Machine>, mut next: Machine, base: &str) -> Result<(), PreparationError> {
     next.name = next.name.trim().to_owned();
-    let base = default_id(&next.stage).ok_or(PreparationError::Invalid("Rezka turini tanlang"))?;
     if next.name.is_empty()
         || next.name.chars().count() > 80
         || list.iter().any(|m| {
@@ -110,13 +128,6 @@ pub(crate) fn save_machine(
             "Apparat uchun takrorlanmaydigan nom kiriting",
         ));
     }
-    if next.max_width_mm == 0
-        || (next.stage == "small" && next.max_width_mm > RezkaSetup::SMALL_MAX_WIDTH_MM)
-    {
-        return Err(PreparationError::Invalid(
-            "Kirish enini tekshiring. Kichik rezka uchun chegara 1600 mm.",
-        ));
-    }
     if next.apparatus_id.is_empty() {
         next.apparatus_id = format!("{base}:{:032x}", rand::random::<u128>());
         list.push(next);
@@ -124,9 +135,47 @@ pub(crate) fn save_machine(
         let current = list
             .iter_mut()
             .find(|m| m.apparatus_id == next.apparatus_id && m.stage == next.stage)
-            .ok_or(PreparationError::Invalid("Rezka apparati topilmadi"))?;
+            .ok_or(PreparationError::Invalid("Apparat topilmadi"))?;
         *current = next;
     }
+    Ok(())
+}
+
+pub(crate) fn save_metalayzer(
+    list: &mut Vec<Machine>,
+    next: Machine,
+) -> Result<(), PreparationError> {
+    if next.stage != "metalayzer" || next.diameter_enabled || next.max_width_mm != 0 {
+        return Err(PreparationError::Invalid(
+            "Metalayzer apparatini tekshiring",
+        ));
+    }
+    upsert(list, next, "metalayzer")
+}
+
+pub(crate) fn assigned_metalayzer(settings: &Value, id: Option<&str>) -> Option<Machine> {
+    let id = id?;
+    let machines: Vec<Machine> =
+        serde_json::from_value(settings["metalayzer_machines"].clone()).ok()?;
+    machines
+        .into_iter()
+        .find(|m| m.active && m.stage == "metalayzer" && m.apparatus_id == id)
+}
+
+pub(crate) fn save_machine(
+    list: &mut Vec<Machine>,
+    setup: &mut RezkaSetup,
+    next: Machine,
+) -> Result<(), PreparationError> {
+    let base = default_id(&next.stage).ok_or(PreparationError::Invalid("Rezka turini tanlang"))?;
+    if next.max_width_mm == 0
+        || (next.stage == "small" && next.max_width_mm > RezkaSetup::SMALL_MAX_WIDTH_MM)
+    {
+        return Err(PreparationError::Invalid(
+            "Kirish enini tekshiring. Kichik rezka uchun chegara 1600 mm.",
+        ));
+    }
+    upsert(list, next, base)?;
     // Keep a valid planning envelope while a whole stage is offline.
     // Only active machines can be assigned or receive work.
     let widest = |stage: &str| {

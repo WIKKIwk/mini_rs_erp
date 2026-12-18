@@ -1,4 +1,6 @@
 pub(crate) mod sequence;
+mod metalayzer;
+use metalayzer::WorkerScope;
 
 use crate::core::{
     auth::models::{Principal, PrincipalRole},
@@ -115,16 +117,10 @@ impl PreparationRezkaScope {
     }
 
     async fn load(tx: &mut Transaction<'_, Postgres>, worker: &str) -> Result<Self, SplitError> {
-        let (team, stage, binding) = lock_worker_membership(tx, worker).await.map_err(preparation_scope_error)?;
-        let stage = stage.filter(|stage| matches!(stage.as_str(), "large" | "small"))
-            .ok_or(SplitError::Forbidden)?;
-        let master = cutting_team_master(tx, team).await.map_err(preparation_scope_error)?;
-        let settings = locked_apparatus_settings(tx, &master).await.map_err(preparation_scope_error)?;
-        let setup = configured_rezka(&settings).ok_or(SplitError::Forbidden)?;
-        let machine = machines::assigned(&settings, &setup, &stage, binding.as_deref()).ok_or(SplitError::Forbidden)?;
-        let small_available = stage == "small" || machines::machines(&settings, &setup).iter()
-            .any(|m| m.active && m.stage == "small");
-        Ok(Self::for_machine(&master, &setup, &machine, small_available))
+        match WorkerScope::load(tx, worker).await? {
+            WorkerScope::Rezka(scope) => Ok(scope),
+            WorkerScope::Metalayzer(_) => Err(SplitError::Forbidden),
+        }
     }
 
     async fn resolve_source(
@@ -478,27 +474,31 @@ impl PostgresRawMaterialSplitStore {
     async fn warehouses(
         tx: &mut Transaction<'_, Postgres>,
         owner: &str,
-        scope: Option<&PreparationRezkaScope>,
+        warehouse_role: &str,
     ) -> Result<Vec<String>, SplitError> {
-        let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope);
-        let warehouses: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT w.name FROM mini_warehouses w
+        let mut warehouses: Vec<String> = sqlx::query_scalar(
+            "SELECT w.name FROM mini_warehouses w
             JOIN mini_warehouse_assignments a ON lower(a.warehouse_name)=lower(w.name)
             WHERE a.assignment_kind='warehouse' AND a.principal_role=$2
-            AND a.principal_ref=$1 AND NOT w.is_group ORDER BY w.name",
+            AND a.principal_ref=$1 AND NOT w.is_group ORDER BY w.name FOR SHARE OF a,w",
         )
-        .bind(warehouse_owner)
+        .bind(owner)
         .bind(warehouse_role)
         .fetch_all(&mut **tx)
         .await?;
+        warehouses.dedup();
         Ok(warehouses)
     }
 
     pub(crate) async fn preparation_live_scope(&self, owner: &str) -> Result<String, SplitError> {
         let mut tx = self.pool.begin().await?;
-        let scope = PreparationRezkaScope::load(&mut tx, owner).await?;
-        let warehouses = Self::warehouses(&mut tx, owner, Some(&scope)).await?;
-        Ok(scope.live_key(owner, &warehouses))
+        match WorkerScope::load(&mut tx, owner).await? {
+            WorkerScope::Metalayzer(scope) => Ok(scope.live_key(owner)),
+            WorkerScope::Rezka(scope) => {
+                let warehouses = Self::warehouses(&mut tx, &scope.master, "tayyorlov_masteri").await?;
+                Ok(scope.live_key(owner, &warehouses))
+            }
+        }
     }
 
     pub(crate) async fn read_snapshot(&self, owner: &str, preparation: bool, limit: Option<i64>, warehouse: &str) -> Result<Value, SplitError> {
@@ -506,8 +506,18 @@ impl PostgresRawMaterialSplitStore {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
             .await?;
-        let scope = if preparation { Some(PreparationRezkaScope::load(&mut tx, owner).await?) } else { None };
-        let warehouses = Self::warehouses(&mut tx, owner, scope.as_ref()).await?;
+        let scope = if preparation {
+            match WorkerScope::load(&mut tx, owner).await? {
+                WorkerScope::Rezka(scope) => Some(scope),
+                WorkerScope::Metalayzer(scope) => {
+                    let snapshot = scope.snapshot(&mut tx, owner, limit, warehouse).await?;
+                    tx.commit().await?;
+                    return Ok(snapshot);
+                }
+            }
+        } else { None };
+        let (warehouse_owner, warehouse_role) = warehouse_scope(owner, scope.as_ref());
+        let warehouses = Self::warehouses(&mut tx, warehouse_owner, warehouse_role).await?;
         let owner_role = inventory_role_code(&if preparation {
             PrincipalRole::TayyorlovIshchisi
         } else {

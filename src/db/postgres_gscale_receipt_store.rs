@@ -236,33 +236,9 @@ impl MaterialReceiptStorePort for PostgresGscaleReceiptStore {
     ) -> Result<RawMaterialStockEntry, GscalePortError> {
         let mut tx = self.pool.begin().await
             .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
-        let mut row = sqlx::query_as::<_, RawMaterialStockRow>(
-            "SELECT id, warehouse, item_code, item_name, barcode,
-                    qty::float8 AS qty, width_mm::float8 AS width_mm,
-                    micron::float8 AS micron, length_m::float8 AS length_m, uom,
-                    status, reserved_order_id, source_receipt_id, is_metalayzer
-             FROM mini_raw_material_stock WHERE lower(barcode) = lower($1) FOR UPDATE"
-        ).bind(barcode.trim()).fetch_optional(&mut *tx).await
-            .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?
-            .ok_or_else(|| GscalePortError::InvalidInput("raw_material_stock_not_found".into()))?;
-        if !warehouses.iter().any(|warehouse| warehouse.trim().eq_ignore_ascii_case(row.warehouse.trim())) {
-            return Err(GscalePortError::InvalidInput("metalayzer_warehouse_forbidden".into()));
-        }
-        if row.status == "deleted" {
-            return Err(GscalePortError::InvalidInput("raw_material_stock_not_found".into()));
-        }
-        if row.status == "consumed" || row.qty <= 0.0 {
-            return Err(GscalePortError::InvalidInput("metalayzer_material_unavailable".into()));
-        }
-        // A repeated request succeeds without rewriting the row or emitting live changes.
-        if !row.is_metalayzer {
-            sqlx::query("UPDATE mini_raw_material_stock SET is_metalayzer = true, updated_at = now() WHERE id = $1")
-                .bind(&row.id).execute(&mut *tx).await
-                .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
-            row.is_metalayzer = true;
-        }
+        let stock = metalayzer_stock_tx(&mut tx, barcode, warehouses, true).await?;
         tx.commit().await.map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
-        Ok(row_to_stock(row))
+        Ok(stock)
     }
 
     async fn raw_material_stock(
@@ -482,3 +458,38 @@ impl MaterialReceiptStorePort for PostgresGscaleReceiptStore {
 }
 
 include!("postgres_gscale_receipt_store_parts/update_stock_entry.rs");
+
+pub(crate) async fn metalayzer_stock_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    barcode: &str,
+    warehouses: &[String],
+    complete: bool,
+) -> Result<RawMaterialStockEntry, GscalePortError> {
+    let lock = if complete { "FOR UPDATE" } else { "" };
+    let mut row = sqlx::query_as::<_, RawMaterialStockRow>(&format!(
+        "SELECT id, warehouse, item_code, item_name, barcode,
+                qty::float8 AS qty, width_mm::float8 AS width_mm,
+                micron::float8 AS micron, length_m::float8 AS length_m, uom,
+                status, reserved_order_id, source_receipt_id, is_metalayzer
+         FROM mini_raw_material_stock WHERE lower(barcode) = lower($1) {lock}")
+    ).bind(barcode.trim()).fetch_optional(&mut **tx).await
+        .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?
+        .ok_or_else(|| GscalePortError::InvalidInput("raw_material_stock_not_found".into()))?;
+    if !warehouses.iter().any(|warehouse| warehouse.trim().eq_ignore_ascii_case(row.warehouse.trim())) {
+        return Err(GscalePortError::InvalidInput("metalayzer_warehouse_forbidden".into()));
+    }
+    if row.status == "deleted" {
+        return Err(GscalePortError::InvalidInput("raw_material_stock_not_found".into()));
+    }
+    if row.status == "consumed" || row.qty <= 0.0 {
+        return Err(GscalePortError::InvalidInput("metalayzer_material_unavailable".into()));
+    }
+    // A repeated request succeeds without rewriting the row or emitting live changes.
+    if complete && !row.is_metalayzer {
+        sqlx::query("UPDATE mini_raw_material_stock SET is_metalayzer = true, updated_at = now() WHERE id = $1")
+            .bind(&row.id).execute(&mut **tx).await
+            .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
+        row.is_metalayzer = true;
+    }
+    Ok(row_to_stock(row))
+}

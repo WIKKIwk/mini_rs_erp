@@ -70,7 +70,17 @@ impl PostgresPreparationStore {
         .bind(owner_ref)
         .fetch_one(&mut *tx)
         .await?;
-        if let Some(machine) = settings.rezka_machine {
+        if let Some(machine) = settings.metalayzer_machine {
+            if patch.as_object().is_none_or(|p| p.len() != 1) {
+                return Err(PreparationError::Invalid("Apparatni alohida saqlang"));
+            }
+            let mut list = match current.get("metalayzer_machines") {
+                None => Vec::new(),
+                Some(rows) => serde_json::from_value(rows.clone()).map_err(|_| PreparationError::StoreFailed)?,
+            };
+            machines::save_metalayzer(&mut list, machine)?;
+            patch = json!({"metalayzer_machines":list});
+        } else if let Some(machine) = settings.rezka_machine {
             if patch.as_object().is_none_or(|p| p.len() != 1) {
                 return Err(PreparationError::Invalid("Apparatni alohida saqlang"));
             }

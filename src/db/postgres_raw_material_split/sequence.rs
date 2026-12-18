@@ -172,7 +172,7 @@ impl PostgresRawMaterialSplitStore {
             .await
             .map_err(preparation_scope_error)?;
         let scope = PreparationRezkaScope::master_machine(master, &settings, id)?;
-        let warehouses = Self::warehouses(&mut tx, master, Some(&scope)).await?;
+        let warehouses = Self::warehouses(&mut tx, master, "tayyorlov_masteri").await?;
         let queue = scope.queue(&mut tx, None).await?;
         tx.commit().await?;
         Ok(json!({"warehouses":warehouses,"history":[],"queue":queue,

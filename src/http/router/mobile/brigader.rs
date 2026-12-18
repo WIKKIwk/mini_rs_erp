@@ -59,10 +59,11 @@ fn allows_preparation_cutting(method: &Method, path: &str) -> bool {
                 | "/v1/mobile/preparation/cutting/daily"
                 | "/v1/mobile/preparation/cutting/history"
                 | "/v1/mobile/raw-material-split/snapshot"
-                | "/v1/mobile/raw-material-split/source");
+                | "/v1/mobile/raw-material-split/source"
+                | "/v1/mobile/metalayzer/material");
     }
     method == Method::POST
-        && (matches!(path, "/v1/mobile/auth/live-ticket" | "/v1/mobile/raw-material-split/start" | "/v1/mobile/raw-material-split/split" | "/v1/mobile/raw-material-split/print")
+        && (matches!(path, "/v1/mobile/auth/live-ticket" | "/v1/mobile/metalayzer/complete" | "/v1/mobile/raw-material-split/start" | "/v1/mobile/raw-material-split/split" | "/v1/mobile/raw-material-split/print")
             || path
                 .strip_prefix("/v1/mobile/preparation/cutting/queue/")
                 .and_then(|value| value.strip_suffix("/action").or_else(|| value.strip_suffix("/label")))
@@ -187,6 +188,17 @@ mod tests {
             &Method::GET,
             "/v1/mobile/preparation/cutting/work-map/completed",
         ));
+    }
+
+    #[test]
+    fn preparation_metalayzer_uses_only_lookup_and_complete_alongside_worker_feed() {
+        let read = "/v1/mobile/metalayzer/material";
+        let write = "/v1/mobile/metalayzer/complete";
+        assert!(allows_preparation_cutting(&Method::GET, read));
+        assert!(allows_preparation_cutting(&Method::POST, write));
+        assert!(!allows_preparation_cutting(&Method::POST, read));
+        assert!(!allows_preparation_cutting(&Method::GET, write));
+        assert!(!allows_preparation_cutting(&Method::GET, "/v1/mobile/metalayzer/materials"));
     }
 
     #[test]

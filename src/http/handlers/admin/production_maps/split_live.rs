@@ -600,6 +600,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn metalayzer_uses_worker_delta_for_mark_and_replay() {
+        let feed = super::super::StateLiveHub::default().split_feed("metal-worker");
+        let mut first = view("metal", &["stock"]);
+        first["apparatus"] = json!("metalayzer");
+        let mut data = feed.data.lock().await;
+        publish(&mut data, &mut first).unwrap();
+        let mut done = view("metal", &[]);
+        done["apparatus"] = json!("metalayzer");
+        done["history"] = json!([{"id":"stock","stock_id":"stock","is_metalayzer":true}]);
+        publish(&mut data, &mut done).unwrap();
+        publish(&mut data, &mut done).unwrap();
+        assert_eq!(done["rev"], 2);
+        let frames = data.history.recover(1, 2).unwrap();
+        let frame: Value = serde_json::from_str(frames[0].frame(2).as_str()).unwrap();
+        assert_eq!(frame["protocol"], "state_delta_v2");
+        assert_eq!(frame["patch"]["queue"]["remove"], json!(["stock"]));
+        assert_eq!(frame["patch"]["history"]["upsert"]["stock"]["is_metalayzer"], true);
+    }
+
+    #[tokio::test]
     async fn split_live_replays_only_changed_rows_and_completed_work() {
         let feed = super::super::StateLiveHub::default().split_feed("worker");
         let mut first = view("large", &["parent", "unchanged"]);

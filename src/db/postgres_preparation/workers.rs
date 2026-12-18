@@ -29,6 +29,7 @@ pub(crate) enum WorkerApparatus {
     Preparation,
     Large,
     Small,
+    Metalayzer,
 }
 
 impl WorkerApparatus {
@@ -37,6 +38,7 @@ impl WorkerApparatus {
             Self::Preparation => "preparation",
             Self::Large => "large",
             Self::Small => "small",
+            Self::Metalayzer => "metalayzer",
         }
     }
 }
@@ -136,6 +138,10 @@ impl PostgresPreparationStore {
         let machine = if matches!(apparatus, WorkerApparatus::Preparation) {
             if requested.is_some() { return Err(PreparationError::Invalid("Apparat turini tekshiring")); }
             None
+        } else if matches!(apparatus, WorkerApparatus::Metalayzer) {
+            let settings = locked_apparatus_settings(&mut tx, master).await?;
+            Some(machines::assigned_metalayzer(&settings, requested)
+                .ok_or(PreparationError::Invalid("Faol Metalayzer apparatini tanlang"))?.apparatus_id)
         } else {
             let settings = locked_apparatus_settings(&mut tx, master).await?;
             let setup = configured_rezka(&settings).ok_or(PreparationError::Invalid("Avval Katta va Kichik Rezka apparatlarini sozlang."))?;

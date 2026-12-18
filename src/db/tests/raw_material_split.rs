@@ -581,6 +581,36 @@ async fn verify_guided_rezka(
     let result = act(json!({"request_id":"guided-finish","revision":1,"action":"complete",
         "remainder_m":0,"rolls":[{"width_mm":2500,"metres":600,"kg":100}]})).await.unwrap();
     let barcode = result.label_barcode.unwrap();
+    let metal = json!({"metalayzer_machine":{"name":"Metalayzer №1","stage":"metalayzer","active":true}});
+    prep.patch_apparatus_settings("cut-master", serde_json::from_value(metal).unwrap()).await.unwrap();
+    let settings = prep.apparatus_settings("cut-master").await.unwrap().unwrap();
+    let metal_id = settings["metalayzer_machines"][0]["apparatus_id"].as_str().unwrap();
+    let id = &small_worker.ref_;
+    assert!(store.worker_metalayzer(id, &barcode, true).await.is_err());
+    assert!(prep.assign_worker_machine("cut-master",id,WorkerApparatus::Metalayzer,Some("foreign")).await.is_err());
+    prep.assign_worker_machine("cut-master",id,WorkerApparatus::Metalayzer,Some(metal_id)).await.unwrap();
+    assert!(store.preparation_source(id, &barcode).await.is_err());
+    let snapshot = store.preparation_snapshot(id).await.unwrap();
+    assert_eq!(snapshot["apparatus"], "metalayzer");
+    assert_eq!(snapshot["scope"], store.preparation_live_scope(id).await.unwrap());
+    assert!(snapshot["queue"].as_array().unwrap().iter().any(|row| row["barcode"] == barcode));
+    assert!(snapshot["queue"].as_array().unwrap().iter().all(|row| row["warehouse"] == "Raw W"));
+    seed(pool, "foreign-metal", "Other W", "FILM").await;
+    assert!(store.worker_metalayzer(id, "foreign-metal", true).await.is_err());
+    assert!(!sqlx::query_scalar::<_, bool>("SELECT is_metalayzer FROM mini_raw_material_stock WHERE barcode='foreign-metal'").fetch_one(pool).await.unwrap());
+    let initial = store.worker_metalayzer(id, &barcode, false).await.unwrap();
+    assert!(!initial.is_metalayzer);
+    for _ in 0..2 {
+        let marked = store.worker_metalayzer(id, &barcode, true).await.unwrap();
+        assert!(marked.is_metalayzer);
+        assert_eq!(marked.qty, initial.qty);
+        assert_eq!(marked.uom, initial.uom);
+    }
+    let after = store.preparation_snapshot(id).await.unwrap();
+    assert!(after["queue"].as_array().unwrap().iter().all(|row| row["barcode"] != barcode));
+    assert_eq!(after["history"][0]["barcode"], barcode);
+    prep.set_worker_apparatus("cut-master",id,WorkerApparatus::Small).await.unwrap();
+    assert!(store.worker_metalayzer(id, &barcode, true).await.is_err());
     let legacy = prep.legacy_rezka_layout("cut-master", &barcode, None).await.unwrap();
     let revision = legacy["revision"].as_str().unwrap();
     assert!(prep.legacy_rezka_layout("split-2", &barcode, Some((revision, &order_ids))).await.is_err());

@@ -31,6 +31,15 @@ async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, A
             "Avval akkauntga kiring",
         )
     })?;
+    if actor.role == PrincipalRole::TayyorlovIshchisi
+        && state
+            .admin
+            .principal_is_active(&actor)
+            .await
+            .unwrap_or(false)
+    {
+        return Ok(actor);
+    }
     if actor.role != PrincipalRole::Metalayzer
         || !state
             .admin
@@ -103,6 +112,7 @@ fn response(stock: RawMaterialStockEntry) -> Response {
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({
+            "stock_id": stock.id,
             "barcode": stock.barcode,
             "item_code": stock.item_code,
             "item_name": stock.item_name,
@@ -129,6 +139,13 @@ pub async fn materials(
     Query(input): Query<MaterialsQuery>,
 ) -> Result<Response, ApiError> {
     let actor = authorize(&state, &headers).await?;
+    if actor.role != PrincipalRole::Metalayzer {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Metalayzer huquqi kerak",
+        ));
+    }
     let allowed = warehouses(&state, &actor).await?;
     let limit = input.limit.unwrap_or(50).clamp(1, 100);
     let mut stocks = state
@@ -182,12 +199,35 @@ pub struct MaterialInput {
     pub barcode: String,
 }
 
+async fn worker_stock(
+    state: &AppState,
+    actor: &Principal,
+    barcode: &str,
+    complete: bool,
+) -> Result<Response, ApiError> {
+    let store = state.raw_material_split.as_ref().ok_or_else(|| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "metalayzer_unavailable",
+            "Xomashyo ombori hozir mavjud emas",
+        )
+    })?;
+    store
+        .worker_metalayzer(&actor.ref_, barcode, complete)
+        .await
+        .map(response)
+        .map_err(super::raw_material_split::error)
+}
+
 pub async fn material(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(input): Query<MaterialInput>,
 ) -> Result<Response, ApiError> {
     let actor = authorize(&state, &headers).await?;
+    if actor.role == PrincipalRole::TayyorlovIshchisi {
+        return worker_stock(&state, &actor, &input.barcode, false).await;
+    }
     let allowed = warehouses(&state, &actor).await?;
     let stock = state
         .gscale
@@ -227,6 +267,9 @@ pub async fn complete(
     Json(input): Json<MaterialInput>,
 ) -> Result<Response, ApiError> {
     let actor = authorize(&state, &headers).await?;
+    if actor.role == PrincipalRole::TayyorlovIshchisi {
+        return worker_stock(&state, &actor, &input.barcode, true).await;
+    }
     let allowed = warehouses(&state, &actor).await?;
     let stock = state
         .gscale

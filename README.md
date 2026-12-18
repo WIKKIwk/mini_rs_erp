@@ -229,14 +229,25 @@ PostgreSQL behavior also have focused Rust test suites.
 
 | Worker | GET baseline | Private WebSocket |
 | --- | --- | --- |
-| Large and small cutters | `/v1/mobile/raw-material-split/snapshot` | `/v1/mobile/raw-material-split/live` |
+| Large and small cutters, Metalayzer | `/v1/mobile/raw-material-split/snapshot` | `/v1/mobile/raw-material-split/live` |
 | Main preparation machine | `/v1/mobile/preparation/cutting/queue` | `/v1/mobile/preparation/cutting/live` |
 
 Send the same `queue_limit` (5, 10, 20, 50 or 0 for all), optional
-`queue_search` and optional cutter `warehouse` on both reads. Request a
+`queue_search` and optional cutter or Metalayzer `warehouse` on both reads. Request a
 private ticket for the socket path and supply the last applied `epoch`,
 `scope` and `rev`. Worker `state_delta_v2` patches `queue`, `history` and
 `sequences`. Keys are stock and split IDs for cutters and stringified job IDs
-for the main machine. On a gap or scope change read a fresh baseline.
+for the main machine. Metalayzer uses stock IDs in both lists. On a gap
+or scope change read a fresh baseline.
+
+Migration 0250 allows the master to add a `metalayzer_machine` in apparatus
+settings and assign its `apparatus_id` to a preparation worker with
+`apparatus=metalayzer`. The active assignment grants access to the master's
+warehouses. Use `GET /v1/mobile/metalayzer/material?barcode=…` for lookup and
+`POST /v1/mobile/metalayzer/complete` with a JSON `barcode` to mark the roll.
+The response includes `stock_id`, quantity, unit and `is_metalayzer`. Marking
+is idempotent and does not consume stock. Existing standalone accounts retain
+their own warehouse grants and paginated history.
+
 The master work map keeps its existing protocol. Migration 0247 adds
 commit topics to distinguish warehouse stock and unrelated inventory changes.
