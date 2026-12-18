@@ -18,6 +18,8 @@ pub(crate) struct CuttingPlanRequest {
     pub width_mm: f64,
     pub parent_metres: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_limit_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warehouse: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_variant_id: Option<String>,
@@ -55,6 +57,8 @@ pub(crate) struct CuttingPlan {
     pub micron: u32,
     pub width_mm: f64,
     pub parent_metres: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_limit_m: Option<f64>,
     pub extra_width_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warehouse: Option<String>,
@@ -151,6 +155,11 @@ impl CuttingPlanRequest {
     ) -> Result<CuttingPlan, PreparationError> {
         let changed = || PreparationError::Conflict("Bichim o‘zgargan. Qayta hisoblang.");
         let (min, max, extra, budget) = limits(settings, self.micron)?;
+        let roll_limit_m = super::apparatus_settings::roll_limit(settings, self.micron);
+        // New clients send zero for an explicitly unlimited micron. Older clients omit it.
+        if self.roll_limit_m.is_some_and(|seen| seen != roll_limit_m.unwrap_or_default()) {
+            return Err(changed());
+        }
         let mut width = extra;
         let mut variant_total = 0.0;
         let mut conversions = BTreeMap::new();
@@ -221,6 +230,7 @@ impl CuttingPlanRequest {
             micron: self.micron,
             width_mm: self.width_mm,
             parent_metres: self.parent_metres,
+            roll_limit_m,
             warehouse: None,
             extra_width_mm: extra,
             preparation_formula: None,
@@ -468,6 +478,18 @@ pub(crate) struct CuttingActualRoll {
 }
 
 impl CuttingCommand {
+    pub(crate) fn validate_for_plan(
+        &self, has_detached_rolls: bool, plan: &CuttingPlan,
+    ) -> Result<(), PreparationError> {
+        self.validate(has_detached_rolls)?;
+        if let Some(limit) = plan.roll_limit_m
+            && self.rolls.iter().any(|roll| roll.metres > limit)
+        {
+            return Err(PreparationError::Invalid("Rulon metraji mikron uchun belgilangan chegaradan oshdi"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate(&self, has_detached_rolls: bool) -> Result<(), PreparationError> {
         let invalid = PreparationError::Invalid("Bichim hisoboti noto‘g‘ri");
         if !valid_request_id(&self.request_id)
@@ -541,6 +563,35 @@ mod tests {
     use super::{CuttingCandidate, CuttingCommand, CuttingPlanRequest, PreparationError};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn physical_roll_limit_is_frozen_per_job_and_checked_per_output() {
+        let mut settings = json!({"mouth_width_min_m":1.0,"mouth_width_max_m":2.5});
+        let candidates = BTreeMap::from([("zakaz-1".into(), CuttingCandidate {
+            code:"1".into(), title:String::new(), width_mm:2100.0, metres:30000.0,
+        })]);
+        let request: CuttingPlanRequest = serde_json::from_value(json!({
+            "request_id":"roll-limit", "material_id":"film", "micron":30,
+            "width_mm":2100, "parent_metres":30000, "roll_limit_m":12000,
+            "orders":[{"order_id":"zakaz-1","width_mm":2100,"lanes":1,"metres":30000}]
+        })).unwrap();
+        let resolve = |settings: &Value| request.resolve("Film".into(), &candidates, settings, None);
+        let plan = resolve(&settings).unwrap();
+        assert_eq!(plan.parent_metres, 30000.0);
+        assert_eq!(plan.roll_limit_m, Some(12000.0));
+        settings["roll_limits"] = json!([]);
+        assert!(matches!(resolve(&settings), Err(PreparationError::Conflict(_))));
+        let mut command: CuttingCommand = serde_json::from_value(json!({
+            "request_id":"detach-roll", "revision":1, "action":"detach_roll",
+            "rolls":[{"width_mm":2100,"metres":12000,"kg":123},{"width_mm":2100,"metres":6000,"kg":60}]
+        })).unwrap();
+        assert!(command.validate_for_plan(false, &plan).is_ok());
+        command.rolls[1].metres = 12001.0;
+        assert!(command.validate_for_plan(false, &plan).is_err());
+        let mut legacy = json!(plan);
+        legacy.as_object_mut().unwrap().remove("roll_limit_m");
+        assert!(command.validate_for_plan(false, &serde_json::from_value(legacy).unwrap()).is_ok());
+    }
 
     #[test]
     fn rezka_layout_is_saved_without_lane_confirmation_and_selects_the_machine() {

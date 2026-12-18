@@ -163,7 +163,7 @@ async fn check_settings(url: String, db: String) {
         .unwrap();
     assert_eq!(
         json_body(enabled_settings).await,
-        json!({"settings":{"worker_required":true}})
+        json!({"settings":{"worker_required":true,"roll_limits":crate::core::preparation::default_roll_limits()}})
     );
     let workers = router
         .clone()
@@ -179,6 +179,7 @@ async fn check_settings(url: String, db: String) {
     let settings = json!({
         "mouth_width_mm": 1100.5, "worker_required": true,
         "variant_limit_m": 40000.0,
+        "roll_limits":[{"micron":30,"max_metres":9500.0}],
         "width_rules": [{"from_micron": 20.0, "to_micron": 30.0, "extra_mm": 40.0}]
     });
     for (token, expected) in [
@@ -232,7 +233,7 @@ async fn check_settings(url: String, db: String) {
 
     for (token, expected) in [
         (&second_device, settings.clone()),
-        (&other, serde_json::Value::Null),
+        (&other, json!({"roll_limits":crate::core::preparation::default_roll_limits()})),
     ] {
         let response = router
             .clone()

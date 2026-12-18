@@ -35,6 +35,10 @@ pub(crate) async fn apparatus_settings(
         settings["rezka_machines"] = json!(machines::machines(settings, &setup));
         settings["rezka_setup"] = json!(setup);
     }
+    let mut settings = settings.unwrap_or_else(|| json!({}));
+    if settings.get("roll_limits").is_none() {
+        settings["roll_limits"] = crate::core::preparation::default_roll_limits();
+    }
     Ok(Json(json!({"settings": settings})))
 }
 

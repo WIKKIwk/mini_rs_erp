@@ -1058,7 +1058,7 @@ impl PostgresPreparationStore {
                 label_barcode,
             });
         }
-        command.validate(!job.detached_rolls.is_empty())?;
+        command.validate_for_plan(!job.detached_rolls.is_empty(), &job.plan)?;
         if job.revision != command.revision {
             return Err(changed());
         }

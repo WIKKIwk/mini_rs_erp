@@ -19,6 +19,34 @@ pub(super) fn apparatus_widths_mm(settings: &Value) -> Option<(f64, f64)> {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct RollLimit {
+    micron: u32,
+    max_metres: f64,
+}
+
+// Only an absent table inherits the factory defaults. An empty table is intentional.
+const DEFAULT_ROLL_LIMITS: &[(u32, u32)] = &[
+    (20, 18000), (23, 15000), (25, 12300), (30, 12000), (35, 9000),
+    (40, 6200), (45, 6200), (50, 6000), (55, 6000), (60, 6000), (70, 3000),
+];
+
+pub(crate) fn default_roll_limits() -> Value {
+    Value::Array(DEFAULT_ROLL_LIMITS.iter().map(|&(micron, metres)| {
+        serde_json::json!({"micron":micron, "max_metres":metres})
+    }).collect())
+}
+
+pub(super) fn roll_limit(settings: &Value, micron: u32) -> Option<f64> {
+    match settings.get("roll_limits") {
+        Some(table) => table.as_array()?.iter()
+            .find(|row| row["micron"] == micron)?["max_metres"].as_f64(),
+        None => DEFAULT_ROLL_LIMITS.iter()
+            .find_map(|&(m, limit)| (m == micron).then_some(f64::from(limit))),
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PreparationApparatusSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     mouth_width_mm: Option<f64>,
@@ -30,6 +58,8 @@ pub(crate) struct PreparationApparatusSettings {
     worker_required: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     variant_limit_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roll_limits: Option<Vec<RollLimit>>,
     width_rules: Vec<WidthRule>,
 }
 
@@ -90,6 +120,17 @@ impl PreparationApparatusSettings {
                 "Variant metraji limiti 0 yoki musbat son bo‘lishi kerak",
             ));
         }
+        if let Some(rows) = &mut self.roll_limits {
+            rows.sort_unstable_by_key(|row| row.micron);
+            if rows.iter().any(|row| row.micron == 0
+                || crate::core::quantity::positive_erp_quantity(row.max_metres).is_none())
+                || rows.windows(2).any(|pair| pair[0].micron == pair[1].micron)
+            {
+                return Err(PreparationError::Invalid(
+                    "Har bir mikron uchun bitta musbat maksimal metraj kiriting",
+                ));
+            }
+        }
         match (self.mouth_width_min_m, self.mouth_width_max_m) {
             (Some(min), Some(max))
                 if min.is_finite() && min > 0.0 && max >= min && (max * 1000.0).is_finite() =>
@@ -138,6 +179,29 @@ impl PreparationApparatusSettings {
 mod tests {
     use super::PreparationApparatusSettings;
     use serde_json::json;
+
+    #[test]
+    fn roll_limits_are_exact_unique_and_can_be_cleared() {
+        let mut data = json!({"mouth_width_mm": 2200, "width_rules": []});
+        assert_eq!(super::roll_limit(&data, 30), Some(12000.0));
+        assert_eq!(super::roll_limit(&data, 31), None);
+        let rule = json!({"micron":30, "max_metres":9500.5});
+        for (rules, valid) in [
+            (json!([rule]), true), (json!([]), true), (json!([rule,rule]), false),
+            (json!([{"micron":0,"max_metres":3000}]), false),
+            (json!([{"micron":30,"max_metres":0}]), false),
+            (json!([{"micron":30,"max_metres":-1}]), false),
+        ] {
+            data["roll_limits"] = rules;
+            let mut settings: PreparationApparatusSettings = serde_json::from_value(data.clone()).unwrap();
+            assert_eq!(settings.validate_and_normalize().is_ok(), valid);
+            if valid {
+                let stored = serde_json::to_value(settings).unwrap();
+                assert_eq!(super::roll_limit(&stored, 20), None);
+                assert_eq!(super::roll_limit(&stored, 30), data["roll_limits"][0]["max_metres"].as_f64());
+            }
+        }
+    }
 
     #[test]
     fn preparation_variant_limit_accepts_zero_and_rejects_negative_values() {
