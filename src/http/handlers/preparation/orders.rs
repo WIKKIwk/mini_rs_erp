@@ -29,6 +29,7 @@ pub struct OrderListQuery {
     #[serde(default)]
     all_apparatus: bool,
     phase: Option<String>,
+    watch_order_id: Option<String>,
     // Omit the parameter for the combined list. An empty parameter selects
     // the first material assigned to the current master.
     material_id: Option<String>,
@@ -67,6 +68,8 @@ impl OrderListQuery {
         self.search = self.search.trim().to_lowercase();
         self.material_id = self.material_id.map(|id| id.trim().to_owned());
         if !(1..=50).contains(&self.limit)
+            || self.watch_order_id.as_ref().is_some_and(|id|
+                self.phase.is_none() || !id.starts_with("zakaz-") || id.len() > 256)
             || self.phase.as_deref().is_some_and(|phase| !self.all_apparatus
                 || !matches!(phase, "free" | "active" | "ready"))
             || self.search.chars().count() > 120
@@ -345,6 +348,7 @@ struct OrderRow {
 }
 
 struct CompactRows {
+    layers: BTreeMap<String, Vec<crate::db::postgres_preparation::orders::PreparationOrderMaterialLayer>>,
     rows: Vec<OrderRow>,
     micron_counts: BTreeMap<u32, usize>,
     version: String,

@@ -6,13 +6,23 @@ pub(super) struct Allocation {
     micron: i32,
     mixed: bool,
     planned: f64,
+    running: bool,
     ready: f64,
     wide: f64,
     job_id: i64,
 }
 
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct LayerProgress {
+    pub status: &'static str,
+    pub ready_m: f64,
+    pub queued_m: f64,
+    pub remaining_m: f64,
+}
+
 #[derive(Default)]
 pub(crate) struct Progress {
+    pub layers: Vec<LayerProgress>,
     pub phase: &'static str,
     pub remaining: BTreeMap<u32, f64>,
     pub last_job: i64,
@@ -64,6 +74,7 @@ pub(super) fn calculate(
     let mut active = false;
     let mut covered = BTreeMap::<(String, u32), f64>::new();
     let mut ready = BTreeMap::<(String, u32), f64>::new();
+    let mut pending = BTreeMap::new();
     // Reserve exact materials before distributing mixed CPP runs of the same
     // thickness. Each metre belongs to one layer, including on partial runs.
     let mut jobs = jobs.iter().collect::<Vec<_>>();
@@ -72,6 +83,7 @@ pub(super) fn calculate(
         let mut reserved = job.planned.max(job.ready + job.wide);
         active |= reserved > 0.;
         let mut finished = job.ready;
+        let mut wide = job.wide;
         let mut targets = demand
             .keys()
             .filter(|(id, micron)| {
@@ -88,22 +100,63 @@ pub(super) fn calculate(
             let output = finished.min(amount);
             *ready.entry(layer.clone()).or_default() += output;
             finished -= output;
+            let in_cut = wide.min(amount - output);
+            wide -= in_cut;
+            if amount > output {
+                let stage = pending.entry(layer.clone()).or_insert("queued");
+                if in_cut > 0. {
+                    *stage = "cutting";
+                } else if job.running && *stage == "queued" {
+                    *stage = "running";
+                }
+            }
         }
     }
     let mut complete = !demand.is_empty() && base > 0.;
     let mut remaining = BTreeMap::<u32, f64>::new();
-    for (layer, total) in demand {
-        complete &= ready.get(&layer).copied().unwrap_or_default() + 1e-7 >= total;
+    for (layer, total) in &demand {
+        complete &= ready.get(layer).copied().unwrap_or_default() + 1e-7 >= *total;
         if selected.is_some_and(|id| id != layer.0) {
             continue;
         }
-        let left = total - covered.get(&layer).copied().unwrap_or_default();
+        let left = total - covered.get(layer).copied().unwrap_or_default();
         // A mixed plan has one order entry per micron. Do not merge distinct
         // materials into a single film run.
         let value = remaining.entry(layer.1).or_default();
         *value = value.max(if left > 1e-7 { left } else { 0. });
     }
+    // Identical films share a cutting budget. Consume each metre just once,
+    // in specification order, showing finished metres before pending ones.
+    let mut details = Vec::new();
+    if base > 0. {
+        for layer in layers {
+            let finished = ready.entry(layer.clone()).or_default();
+            let used = covered.entry(layer.clone()).or_default();
+            let ready_m = finished.min(base);
+            let allocated = used.min(base);
+            *finished -= ready_m;
+            *used -= allocated;
+            let queued_m = (allocated - ready_m).max(0.);
+            let remaining_m = (base - allocated).max(0.);
+            let status = if ready_m + 1e-7 >= base {
+                "ready"
+            } else if ready_m > 0. {
+                "partial"
+            } else if queued_m > 0. {
+                pending.get(layer).copied().unwrap_or("queued")
+            } else {
+                "free"
+            };
+            details.push(LayerProgress {
+                status,
+                ready_m,
+                queued_m,
+                remaining_m,
+            });
+        }
+    }
     Progress {
+        layers: details,
         phase: if complete {
             "ready"
         } else if active {
@@ -142,6 +195,7 @@ mod tests {
             micron: 20,
             mixed: false,
             planned,
+            running: false,
             ready,
             wide,
             job_id: 1,
@@ -164,6 +218,46 @@ mod tests {
         assert_eq!(plan(&cutting, None).phase, "active");
         let ready = [job("pe", 0., 10000., 0.), job("cpp", 0., 10000., 0.)];
         assert_eq!(plan(&ready, None).phase, "ready");
+    }
+
+    #[test]
+    fn layer_progress_is_per_material_even_in_a_filtered_tab() {
+        let layers = vec![("pe".into(), 20), ("cpp".into(), 20), ("pe".into(), 30)];
+        let progress = calculate(
+            &layers,
+            Some(10000.),
+            &[job("pe", 7000., 4000., 1000.), job("cpp", 0., 10000., 0.)],
+            Some("cpp"),
+        );
+        let rows = progress.layers;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            (rows[0].ready_m, rows[0].queued_m, rows[0].remaining_m),
+            (4000., 3000., 3000.)
+        );
+        assert_eq!(rows[0].status, "partial");
+        assert_eq!(rows[1].status, "ready");
+        assert_eq!(rows[2].status, "free");
+        assert_eq!(rows[2].remaining_m, 10000.);
+        assert_eq!(progress.remaining[&20], 0.);
+    }
+
+    #[test]
+    fn repeated_layers_never_duplicate_a_roll_or_reservation() {
+        let layers = vec![("pe".into(), 20); 2];
+        let rows = calculate(&layers, Some(100.), &[job("pe", 160., 120., 30.)], None).layers;
+        assert_eq!(
+            (rows[0].ready_m, rows[0].queued_m, rows[0].remaining_m),
+            (100., 0., 0.)
+        );
+        assert_eq!(
+            (rows[1].ready_m, rows[1].queued_m, rows[1].remaining_m),
+            (20., 40., 40.)
+        );
+        let wide = calculate(&layers, Some(100.), &[job("pe", 0., 0., 100.)], None);
+        assert_eq!(wide.layers[0].status, "cutting");
+        assert_eq!(wide.layers[1].status, "free");
+        assert!(calculate(&layers, None, &[], None).layers.is_empty());
     }
 
     #[test]

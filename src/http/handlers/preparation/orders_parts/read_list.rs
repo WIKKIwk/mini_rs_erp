@@ -225,7 +225,13 @@ async fn read_list(
             // A display list only changes when its actual content changes.
             // Unrelated global writes advance rev but can keep a checkpoint.
             let version = list_version(&scope.key, epoch, &rows, &micron_counts);
+            // Keep authorized layers before phase filtering. An open order can
+            // move to another tab without leaving the master's responsibility.
+            let layers = catalog.candidates.into_iter()
+                .filter(|c| query.phase.is_some() && c.allowed)
+                .map(|c| (c.map.id, c.layers)).collect();
             *cached = Some(CompactRows {
+                layers,
                 rows,
                 micron_counts,
                 version,
@@ -267,6 +273,10 @@ async fn read_list(
             "apparatus":scope.apparatus,"search":query.search,"limit":query.limit,
             "rows":&rows[start..end],"total":rows.len(),
             "next_cursor":next_cursor});
+        if let Some(id) = &query.watch_order_id {
+            payload["watch_order_id"] = json!(id);
+            payload["watched_layers"] = json!(value.layers.get(id));
+        }
         if let Some(phase) = &query.phase {
             payload["phase"] = json!(phase);
         }
@@ -422,7 +432,7 @@ pub async fn order_detail(
                 .map(|calculation| calculation.effective_layers())
                 .unwrap_or_default();
             let material_layers = store(&state)?
-                .order_detail_material_layers(&principal.ref_, &id, layers)
+                .order_detail_material_layers(&principal.ref_, &id, layers, saved.map.base_length)
                 .await
                 .map_err(error)?;
             let numbers = state.production_orders.order_document_numbers(std::slice::from_ref(&id)).await

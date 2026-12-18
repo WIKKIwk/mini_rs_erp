@@ -93,6 +93,9 @@ fn list_live_frame(previous: Option<&Value>, mut next: Value, query: &OrderListQ
         Some(before) if before["version"] == next["version"] => "checkpoint",
         Some(_) => "list_delta",
     };
+    if previous.is_some_and(|before| same_scope(before) && before["watched_layers"] == next["watched_layers"]) {
+        next.as_object_mut().expect("list window object").remove("watched_layers");
+    }
     if kind == "list_delta" {
         let before = previous.expect("delta has a baseline");
         let old_rows = before["rows"]

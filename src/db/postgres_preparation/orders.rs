@@ -8,8 +8,24 @@ use std::collections::BTreeSet;
 
 #[derive(Serialize)]
 pub(crate) struct PreparationOrderMaterialLayer {
+    #[serde(flatten)]
+    progress: Option<super::order_progress::LayerProgress>,
     material_name: String,
     micron: Option<u32>,
+}
+
+fn material_layers(
+    layers: &[(String, u32)],
+    materials: &BTreeMap<String, String>,
+    progress: &super::order_progress::Progress,
+) -> Vec<PreparationOrderMaterialLayer> {
+    layers.iter().enumerate().filter_map(|(index, (id, micron))| {
+        Some(PreparationOrderMaterialLayer {
+            material_name: materials.get(id)?.clone(),
+            micron: (*micron > 0).then_some(*micron),
+            progress: progress.layers.get(index).cloned(),
+        })
+    }).collect()
 }
 
 pub(super) struct Planning {
@@ -18,6 +34,7 @@ pub(super) struct Planning {
 
 pub(crate) struct PreparationOrderCandidate {
     pub(crate) progress: super::order_progress::Progress,
+    pub(crate) layers: Vec<PreparationOrderMaterialLayer>,
     pub map: ProductionMapDefinition,
     pub allowed: bool,
     pub microns: BTreeSet<u32>,
@@ -196,6 +213,7 @@ impl PostgresPreparationStore {
                     allowed: row.try_get::<Option<bool>, _>("allowed")?.unwrap_or(false),
                     microns: BTreeSet::new(),
                     progress: Default::default(),
+                    layers: Vec::new(),
                     needs_authority: row.try_get("needs_authority")?,
                 }),
                 Err(error) => tracing::warn!(?error, "skipping invalid preparation order topology"),
@@ -236,6 +254,9 @@ impl PostgresPreparationStore {
             .await?
             .into_iter()
             .collect::<BTreeMap<_, _>>();
+            let names = responsibilities.iter().filter_map(|row| Some((
+                row["material_id"].as_str()?.to_owned(), row["material_name"].as_str()?.to_owned(),
+            ))).collect();
             let allocations = if let Some(plan) = planning {
                 super::order_progress::allocations(tx, owner, &ids, plan.excluding).await?
             } else {
@@ -251,6 +272,7 @@ impl PostgresPreparationStore {
                     &layers, candidate.map.base_length,
                     allocations.get(&candidate.map.id).map(Vec::as_slice).unwrap_or_default(), material_id,
                 );
+                candidate.layers = material_layers(&layers, &names, &candidate.progress);
             }
         }
         Ok(PreparationOrderCatalog {
@@ -290,6 +312,7 @@ impl PostgresPreparationStore {
         owner: &str,
         order_id: &str,
         mut layers: Vec<LayerInput>,
+        length: Option<f64>,
     ) -> Result<Vec<PreparationOrderMaterialLayer>, PreparationError> {
         if layers.is_empty() {
             layers = self.legacy_order_material_layers(order_id).await?;
@@ -326,15 +349,17 @@ impl PostgresPreparationStore {
         .await?
         .into_iter()
         .collect();
-        Ok(planned
-            .into_iter()
-            .filter_map(|(id, micron)| {
-                Some(PreparationOrderMaterialLayer {
-                    material_name: assigned.get(&id)?.clone(),
-                    micron,
-                })
-            })
-            .collect())
+        let layers = planned.into_iter()
+            .filter(|(id, _)| assigned.contains_key(id))
+            .map(|(id, micron)| (id, micron.unwrap_or_default()))
+            .collect::<Vec<_>>();
+        let mut tx = self.pool.begin().await?;
+        let allocations = super::order_progress::allocations(&mut tx, owner, &[order_id], None).await?;
+        tx.commit().await?;
+        let progress = super::order_progress::calculate(
+            &layers, length, allocations.get(order_id).map(Vec::as_slice).unwrap_or_default(), None,
+        );
+        Ok(material_layers(&layers, &assigned, &progress))
     }
 
     async fn legacy_order_material_layers(

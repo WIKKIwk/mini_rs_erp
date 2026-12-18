@@ -23,6 +23,7 @@ fn live_query(version: &str) -> OrderListQuery {
 fn preparation_cache_validates_metadata_and_shares_concurrent_forced_refreshes() {
     let requested = Instant::now();
     let cached = CompactRows {
+        layers: Default::default(),
         rows: Vec::new(),
         micron_counts: BTreeMap::new(),
         version: "content".into(),
@@ -205,4 +206,23 @@ fn preparation_tabs_send_removals_and_new_metres_even_without_a_map_revision() {
     assert_eq!(event["type"],"list_delta");
     assert_eq!(event["removed_ids"],json!(["a"]));
     assert_eq!(event["upserts"][0]["cutting"]["remaining_m"]["20"],3000);
+}
+
+#[test]
+fn preparation_watched_layer_changes_without_reloading_list_or_losing_tab_transition() {
+    let mut first = window("v1", 8, json!([{"id":"zakaz-a"}]));
+    first["watched_layers"] = json!([{"ready_m":0}]);
+    let query = live_query("v1");
+    let unchanged = list_live_frame(Some(&first), first.clone(), &query);
+    assert!(unchanged.get("watched_layers").is_none());
+    let mut partial = first.clone();
+    partial["watched_layers"][0]["ready_m"] = json!(400);
+    let frame = list_live_frame(Some(&first), partial.clone(), &query);
+    assert_eq!(frame["watched_layers"][0]["ready_m"],400);
+    assert!(frame.get("rows").is_none());
+    let mut done = window("v2", 8, json!([]));
+    done["watched_layers"] = json!([{"ready_m":1000}]);
+    let frame = list_live_frame(Some(&partial),done,&query);
+    assert_eq!(frame["removed_ids"],json!(["zakaz-a"]));
+    assert_eq!(frame["watched_layers"][0]["ready_m"],1000);
 }

@@ -16,6 +16,7 @@ SELECT c.order_id, c.plan->>'material_id' AS material, (c.plan->>'micron')::int 
     COALESCE((c.plan->>'mixed_materials')::boolean,false) AS mixed,
     CASE WHEN b.active AND j.control_state<>'cancelled' THEN (c.allocation->>'metres')::float8
          ELSE 0::float8 END AS planned,
+    j.status IN ('in_progress','paused') AS running,
     b.total_length_m::float8 AS ready, COALESCE(p.wide,0)::float8 AS wide, c.job_id
 FROM cutting_plans c JOIN journal_batches b USING(batch_id)
 JOIN mini_preparation_cutting_jobs j ON j.id=c.job_id
@@ -23,5 +24,5 @@ LEFT JOIN pending_stock p USING(batch_id)
 WHERE c.order_id=ANY($2::text[]) AND c.job_id IS DISTINCT FROM $3::bigint
 UNION ALL
 SELECT r.order_id, COALESCE(NULLIF(r.preparation_formula->>'material_id',''),r.item_code),
-    COALESCE(r.micron,0)::int,false,0::float8,COALESCE(r.length_m,0)::float8,0::float8,0::bigint
+    COALESCE(r.micron,0)::int,false,0::float8,false,COALESCE(r.length_m,0)::float8,0::float8,0::bigint
 FROM rolls r WHERE r.order_id=ANY($2::text[]) AND COALESCE(r.cutting_job_id,'')=''
