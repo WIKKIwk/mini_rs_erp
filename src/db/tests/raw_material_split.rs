@@ -813,7 +813,34 @@ async fn verify_guided_rezka(
     assert_eq!(paused["paused"], true);
     assert_eq!(paused["kg"], "26");
     assert_eq!(paused["length_m"], "300");
-    cut.expected_revision = paused["revision"].as_str().unwrap().into();
+    assert_eq!(saved["cut_mode"], "small");
+    assert_eq!(saved["outputs"][0]["lanes"][0]["order_id"], "zakaz-600");
+    let stock = paused["stock_id"].as_str().unwrap();
+    let request = |mode: Option<&str>, revisions: Value| serde_json::from_value(json!({
+        "receipt_names": [], "paused_stock_id":stock, "mode":mode, "revisions":revisions
+    })).unwrap();
+    let plan = store.rezka_plan("cut-master", request(None, json!({}))).await.unwrap();
+    assert_eq!(plan["paused"], true);
+    assert_eq!(plan["options"], json!(["small"]));
+    let rev = &plan["revisions"];
+    assert!(store.rezka_plan("cut-master", request(Some("direct"), rev.clone())).await.is_err());
+    assert!(store.rezka_plan("split-2", request(Some("small"), rev.clone())).await.is_err());
+    let mut moved = request(Some("small"), rev.clone());
+    moved.apparatus_id = Some("another".into());
+    assert!(store.rezka_plan("cut-master", moved).await.is_err());
+    store.rezka_plan("cut-master", request(Some("small"), rev.clone())).await.unwrap();
+    assert!(store.rezka_plan("cut-master", request(Some("auto"), rev.clone())).await.is_err());
+    let after = store.preparation_source(&small_worker.ref_, first).await.unwrap().0;
+    assert_ne!(after["revision"], paused["revision"]);
+    for key in ["barcode", "started_at", "paused", "kg", "length_m"] {
+        assert_eq!(after[key], paused[key]);
+    }
+    assert_eq!(store.saved(&small_worker, saved["id"].as_str().unwrap()).await.unwrap(), saved);
+    let mut stale = resume.clone();
+    stale.resume = true;
+    stale.expected_revision = paused["revision"].as_str().unwrap().into();
+    assert!(store.start(&small_worker, &stale).await.is_err());
+    cut.expected_revision = after["revision"].as_str().unwrap().into();
     cut.expected_kg = "26".into();
     assert!(store.split(&small_worker, cut.clone()).await.is_err());
     resume.expected_revision = cut.expected_revision.clone();
@@ -822,6 +849,7 @@ async fn verify_guided_rezka(
     assert!(store.start(&worker, &resume).await.is_err());
     let started = store.start(&small_worker, &resume).await.unwrap();
     assert_eq!(store.start(&small_worker, &resume).await.unwrap(), started);
+    assert!(store.rezka_plan("cut-master", request(None, json!({}))).await.is_err());
     let finals = store.split(&small_worker, cut.clone()).await.unwrap();
     assert_eq!(finals["started_at"], started["started_at"]);
     assert_eq!(store.split(&small_worker, cut).await.unwrap(), finals);

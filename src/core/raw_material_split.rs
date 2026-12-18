@@ -86,6 +86,7 @@ pub fn split_item_name(name: &str, width: &str, micron: &str) -> String {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RezkaPlanRequest {
     pub receipt_names: Vec<String>,
+    pub paused_stock_id: Option<String>,
     pub apparatus_id: Option<String>,
     pub mode: Option<String>,
     #[serde(default)]
