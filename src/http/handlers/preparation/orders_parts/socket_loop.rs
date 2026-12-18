@@ -142,6 +142,8 @@ async fn optimized_socket_loop(
     mut query: OrderListQuery,
 ) {
     let mut events = state.production_maps.subscribe_live();
+    let mut changes = state.warehouse_events.subscribe_workers();
+    let topics = ["split".to_owned()];
     // A live subscription always reads its loaded prefix, never a cursor page.
     query.cursor.clear();
     query.if_version.clear();
@@ -163,6 +165,7 @@ async fn optimized_socket_loop(
                 break;
             }
         };
+        let watermark = state.warehouse_events.worker_version(&topics);
         let result = timeout(READ_TIMEOUT, read_list(&state, &current, &query)).await;
         let next = match result {
             Ok(Ok(value)) => value,
@@ -190,6 +193,13 @@ async fn optimized_socket_loop(
         }
         previous = Some(next);
         tokio::select! {
+            _ = async {
+                while state.warehouse_events.worker_version(&topics) == watermark {
+                    if matches!(changes.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                        break;
+                    }
+                }
+            }, if query.phase.is_some() => {},
             event=events.recv()=>{if matches!(event,Err(tokio::sync::broadcast::error::RecvError::Closed)){break;}},
             _=heartbeat.tick()=>{},
             message=socket.recv()=>{

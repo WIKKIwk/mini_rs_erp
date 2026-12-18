@@ -196,3 +196,13 @@ fn preparation_order_material_selection_uses_only_assigned_ids() {
     assert_eq!(selected_material(&materials, "unassigned"), "cpp");
     assert_eq!(selected_material(&json!([]), ""), "");
 }
+
+#[test]
+fn preparation_tabs_send_removals_and_new_metres_even_without_a_map_revision() {
+    let old = window("v1", 8, json!([{"id":"a"},{"id":"b"}]));
+    let new = window("v2", 8, json!([{"id":"b","cutting":{"remaining_m":{"20":3000}}}]));
+    let event = list_live_frame(Some(&old), new, &live_query("v1"));
+    assert_eq!(event["type"],"list_delta");
+    assert_eq!(event["removed_ids"],json!(["a"]));
+    assert_eq!(event["upserts"][0]["cutting"]["remaining_m"]["20"],3000);
+}

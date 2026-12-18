@@ -32,6 +32,7 @@ mod production_notes;
 pub(crate) mod history;
 mod history_documents;
 pub(crate) mod orders;
+pub(crate) mod order_progress;
 mod order_customers;
 
 impl From<sqlx::Error> for PreparationError {

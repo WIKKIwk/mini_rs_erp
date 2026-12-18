@@ -16,7 +16,7 @@ async fn read_list(
         // exact revision. Cursor pages retain the same coherent baseline and
         // do not reopen map tables just to advance their display window.
         let metadata_stamp = if cached.is_none() || query.cursor.is_empty() {
-            Some(read_metadata_stamp(state, &scope).await?)
+            Some(read_metadata_stamp(state, &scope, query.phase.is_some()).await?)
         } else {
             None
         };
@@ -33,6 +33,7 @@ async fn read_list(
                     scope.all_apparatus,
                     scope.selected_material.as_deref(),
                     scope.with_cutting(),
+                    query.phase.is_some(),
                 )
                 .await
                 .map_err(error)?;
@@ -175,7 +176,8 @@ async fn read_list(
                 .enumerate()
                 .filter_map(|(index, id)| {
                     let candidate = by_id.get(id.as_str())?;
-                    if !candidate.allowed {
+                    if !candidate.allowed || query.phase.as_deref()
+                        .is_some_and(|phase| phase != candidate.progress.phase) {
                         return None;
                     }
                     for &micron in &candidate.microns {
@@ -190,6 +192,8 @@ async fn read_list(
                     let mut row = row(&candidate.map, index + 1);
                     if scope.with_cutting() {
                         row.cutting = Some(CuttingDimensions {
+                            remaining_m: query.phase.as_ref().map(|_| candidate.progress.remaining.clone()),
+                            last_job: query.phase.as_ref().map(|_| candidate.progress.last_job),
                             width_mm: candidate.map.width_mm.filter(|v| *v > 0.0),
                             length_m: candidate.map.base_length.filter(|v| *v > 0.0),
                             microns: candidate.microns.clone(),
@@ -254,7 +258,7 @@ async fn read_list(
         if latest.key != scope.key
             || state.production_maps.snapshot_revision() != revision
             || (metadata_stamp.is_some()
-                && read_metadata_stamp(state, &latest).await? != value.metadata_stamp)
+                && read_metadata_stamp(state, &latest, query.phase.is_some()).await? != value.metadata_stamp)
         {
             continue;
         }
@@ -263,6 +267,9 @@ async fn read_list(
             "apparatus":scope.apparatus,"search":query.search,"limit":query.limit,
             "rows":&rows[start..end],"total":rows.len(),
             "next_cursor":next_cursor});
+        if let Some(phase) = &query.phase {
+            payload["phase"] = json!(phase);
+        }
         if let Some(requested) = &query.material_id {
             payload["material_id"] = json!(requested);
             payload["selected_material_id"] = json!(scope.selected_material);
@@ -286,18 +293,23 @@ async fn read_list(
     ))
 }
 
-async fn read_metadata_stamp(state: &AppState, scope: &ReadScope) -> Result<String, ApiError> {
+async fn read_metadata_stamp(state: &AppState, scope: &ReadScope, planning: bool) -> Result<String, ApiError> {
     if (!scope.all_apparatus && scope.selected.is_none()) || scope.responsibilities.is_empty() {
         return Ok(String::new());
     }
-    store(state)?
+    let stamp = store(state)?
         .order_list_metadata_stamp(
             &scope.apparatus_id,
             scope.all_apparatus,
-            scope.with_cutting(),
+            scope.with_cutting() || planning,
         )
         .await
-        .map_err(error)
+        .map_err(error)?;
+    if planning {
+        Ok(format!("{stamp}:{}", state.warehouse_events.worker_version(&["split".into()])))
+    } else {
+        Ok(stamp)
+    }
 }
 
 fn list_version(

@@ -249,6 +249,7 @@ async fn resolve_cutting_plan(
     master: &str,
     request: &CuttingPlanRequest,
     previous_layout: Option<&crate::core::raw_material_split::guided::GuidedRoll>,
+    excluding: Option<i64>,
 ) -> Result<CuttingPlan, PreparationError> {
     let settings = super::workers::locked_apparatus_settings(tx, master).await?;
     if request.mixed_materials && settings["cpp_apparatus_enabled"] != true {
@@ -256,7 +257,7 @@ async fn resolve_cutting_plan(
     }
     let material = (!request.mixed_materials).then_some(request.material_id.as_str());
     let catalog = PostgresPreparationStore::order_list_catalog_tx(
-        tx, master, "", true, material, true,
+        tx, master, "", true, material, true, Some(super::orders::Planning { excluding }),
     ).await?;
     let material_name: String = sqlx::query_scalar(
         "SELECT material_name FROM mini_preparation_material_responsibilities
@@ -280,7 +281,7 @@ async fn resolve_cutting_plan(
                     code,
                     title: map.title,
                     width_mm: map.width_mm?,
-                    metres: map.base_length?,
+                    metres: *candidate.progress.remaining.get(&request.micron)?,
                 },
             ))
         })
@@ -520,7 +521,7 @@ impl PostgresPreparationStore {
         } else {
             None
         };
-        let mut plan = resolve_cutting_plan(&mut tx, master, &request, None).await?;
+        let mut plan = resolve_cutting_plan(&mut tx, master, &request, None, legacy_job).await?;
         plan.preparation_formula =
             Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?);
 
@@ -595,7 +596,7 @@ impl PostgresPreparationStore {
         if job.plan.mixed_materials != edit.plan.mixed_materials {
             return Err(changed());
         }
-        let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan, job.plan.guided_roll.as_ref()).await?;
+        let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan, job.plan.guided_roll.as_ref(), Some(id)).await?;
         if job.plan.guided_roll.is_some() && plan.guided_roll.is_none() {
             return Err(PreparationError::Invalid("Mavjud Rezka sxemasi kamida ikkita kadr va variantsiz bichim talab qiladi"));
         }

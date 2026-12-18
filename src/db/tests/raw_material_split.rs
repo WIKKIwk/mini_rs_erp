@@ -581,6 +581,7 @@ async fn verify_guided_rezka(
     let result = act(json!({"request_id":"guided-finish","revision":1,"action":"complete",
         "remainder_m":0,"rolls":[{"width_mm":2500,"metres":600,"kg":100}]})).await.unwrap();
     let barcode = result.label_barcode.unwrap();
+    crate::db::postgres_preparation::order_progress::check_guided_progress(pool, false).await;
     let metal = json!({"metalayzer_machine":{"name":"Metalayzer №1","stage":"metalayzer","active":true}});
     prep.patch_apparatus_settings("cut-master", serde_json::from_value(metal).unwrap()).await.unwrap();
     let settings = prep.apparatus_settings("cut-master").await.unwrap().unwrap();
@@ -956,6 +957,7 @@ async fn verify_guided_rezka(
     let final_qr = finals["outputs"][0]["barcode"].as_str().unwrap();
     let source = store.source(&actor.ref_, final_qr).await.unwrap();
     assert!(guided_roll(&source).unwrap().unwrap().cut("600").unwrap().is_none());
+    crate::db::postgres_preparation::order_progress::check_guided_progress(pool, true).await;
     let row = prep.production_journal_order("cut-master", "zakaz-600", 0, 30).await.unwrap().unwrap();
     assert_eq!(row["order"]["roll_count"], 2);
 

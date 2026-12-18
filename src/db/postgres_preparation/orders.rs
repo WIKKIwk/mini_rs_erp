@@ -1,5 +1,4 @@
-//! Small read catalogue for the preparation order list. No inventory, operation
-//! history, compiled programs or full map payloads are read on this path.
+//! Compact preparation orders. Planning reads share the production journal in the same snapshot.
 use super::*;
 use crate::core::calculate_orders::CalculateOrderTemplate;
 use crate::core::formula::LayerInput;
@@ -13,7 +12,12 @@ pub(crate) struct PreparationOrderMaterialLayer {
     micron: Option<u32>,
 }
 
+pub(super) struct Planning {
+    pub excluding: Option<i64>,
+}
+
 pub(crate) struct PreparationOrderCandidate {
+    pub(crate) progress: super::order_progress::Progress,
     pub map: ProductionMapDefinition,
     pub allowed: bool,
     pub microns: BTreeSet<u32>,
@@ -73,6 +77,7 @@ impl PostgresPreparationStore {
         all_apparatus: bool,
         material_id: Option<&str>,
         with_microns: bool,
+        planning: bool,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -80,6 +85,7 @@ impl PostgresPreparationStore {
             .await?;
         let catalog = Self::order_list_catalog_tx(
             &mut tx, owner, apparatus, all_apparatus, material_id, with_microns,
+            planning.then_some(Planning { excluding: None }),
         ).await?;
         tx.commit().await?;
         Ok(catalog)
@@ -92,6 +98,7 @@ impl PostgresPreparationStore {
         all_apparatus: bool,
         material_id: Option<&str>,
         with_microns: bool,
+        planning: Option<Planning>,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id',material_id,'material_name',material_name)
@@ -188,6 +195,7 @@ impl PostgresPreparationStore {
                     map,
                     allowed: row.try_get::<Option<bool>, _>("allowed")?.unwrap_or(false),
                     microns: BTreeSet::new(),
+                    progress: Default::default(),
                     needs_authority: row.try_get("needs_authority")?,
                 }),
                 Err(error) => tracing::warn!(?error, "skipping invalid preparation order topology"),
@@ -206,14 +214,11 @@ impl PostgresPreparationStore {
         {
             candidate.map = map;
         }
-        if with_microns {
+        if with_microns || planning.is_some() {
             let materials = responsibilities
                 .iter()
                 .filter_map(|row| {
                     let id = row["material_id"].as_str()?;
-                    if material_id.is_some_and(|selected| selected != id) {
-                        return None;
-                    }
                     let name = row["material_name"].as_str().unwrap_or_default();
                     Some((id, crate::core::calculate_materials::normalize_key(name)))
                 })
@@ -231,10 +236,21 @@ impl PostgresPreparationStore {
             .await?
             .into_iter()
             .collect::<BTreeMap<_, _>>();
+            let allocations = if let Some(plan) = planning {
+                super::order_progress::allocations(tx, owner, &ids, plan.excluding).await?
+            } else {
+                BTreeMap::new()
+            };
             for candidate in &mut candidates {
-                if let Some(layers) = specs.remove(&candidate.map.id) {
-                    candidate.microns = planned_order_microns(layers.0, &materials);
-                }
+                let layers = specs.remove(&candidate.map.id)
+                    .map(|specs| planned_layers(specs.0, &materials)).unwrap_or_default();
+                candidate.microns = layers.iter()
+                    .filter(|(id, micron)| *micron > 0 && material_id.is_none_or(|selected| selected == id))
+                    .map(|(_, micron)| *micron).collect();
+                candidate.progress = super::order_progress::calculate(
+                    &layers, candidate.map.base_length,
+                    allocations.get(&candidate.map.id).map(Vec::as_slice).unwrap_or_default(), material_id,
+                );
             }
         }
         Ok(PreparationOrderCatalog {
@@ -377,10 +393,10 @@ impl PostgresPreparationStore {
 
 type VecLayerSpecs = sqlx::types::Json<Vec<Vec<Value>>>;
 
-fn planned_order_microns(
+fn planned_layers(
     specs: Vec<Vec<Value>>,
     materials: &[(&str, String)],
-) -> BTreeSet<u32> {
+) -> Vec<(String, u32)> {
     specs
         .into_iter()
         .flatten()
@@ -391,14 +407,14 @@ fn planned_order_microns(
             }
             let layer: LayerInput = serde_json::from_value(raw).ok()?;
             let id = layer.planned_material_id();
-            let matches = if id.is_empty() {
+            let material = if id.is_empty() {
                 let name = crate::core::calculate_materials::normalize_key(&layer.planned_material());
-                !name.is_empty() && materials.iter().any(|(_, key)| key == &name)
+                materials.iter().find(|(_, key)| !name.is_empty() && key == &name)
             } else {
-                materials.iter().any(|(allowed, _)| id.eq_ignore_ascii_case(allowed))
-            };
-            let micron = layer.planned_micron_text().parse::<u32>().ok()?;
-            (matches && micron > 0).then_some(micron)
+                materials.iter().find(|(allowed, _)| id.eq_ignore_ascii_case(allowed))
+            }?;
+            let micron = layer.planned_micron_text().parse::<u32>().unwrap_or_default();
+            Some((material.0.to_owned(), micron))
         })
         .collect()
 }

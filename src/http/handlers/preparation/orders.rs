@@ -28,6 +28,7 @@ pub struct OrderListQuery {
     apparatus: String,
     #[serde(default)]
     all_apparatus: bool,
+    phase: Option<String>,
     // Omit the parameter for the combined list. An empty parameter selects
     // the first material assigned to the current master.
     material_id: Option<String>,
@@ -66,6 +67,8 @@ impl OrderListQuery {
         self.search = self.search.trim().to_lowercase();
         self.material_id = self.material_id.map(|id| id.trim().to_owned());
         if !(1..=50).contains(&self.limit)
+            || self.phase.as_deref().is_some_and(|phase| !self.all_apparatus
+                || !matches!(phase, "free" | "active" | "ready"))
             || self.search.chars().count() > 120
             || self.cursor.len() > 256
             || self.scope.len() > 256
@@ -303,7 +306,7 @@ async fn read_scope(
         ))
     };
     Ok(ReadScope {
-        key,
+        key: query.phase.as_ref().map(|phase| digest((&key, phase))).unwrap_or(key),
         apparatus_id,
         apparatus,
         selected,
@@ -317,6 +320,10 @@ async fn read_scope(
 
 #[derive(Clone, PartialEq, Serialize)]
 struct CuttingDimensions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remaining_m: Option<BTreeMap<u32, f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_job: Option<i64>,
     width_mm: Option<f64>,
     length_m: Option<f64>,
     microns: BTreeSet<u32>,

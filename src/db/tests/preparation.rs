@@ -73,7 +73,7 @@ async fn preparation_order_catalog_filters_each_assigned_material() {
             (Some("pet"), &[][..]),
         ] {
             let catalog = store
-                .order_list_catalog("master", "", true, material, material.is_some())
+                .order_list_catalog("master", "", true, material, material.is_some(), false)
                 .await
                 .unwrap();
             let allowed = catalog
