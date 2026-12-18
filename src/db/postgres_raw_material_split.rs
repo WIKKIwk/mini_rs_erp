@@ -78,6 +78,7 @@ pub(crate) fn guided_roll(source: &Value) -> Result<Option<guided::GuidedRoll>, 
 }
 
 pub(crate) struct PreparationRezkaScope {
+    strict: bool,
     master: String,
     stage: String,
     setup: guided::RezkaSetup,
@@ -92,7 +93,7 @@ impl PreparationRezkaScope {
         let assigned = if machine.stage == "large" { &mut setup.large } else { &mut setup.small };
         assigned.apparatus_id.clone_from(&machine.apparatus_id);
         assigned.max_width_mm = machine.max_width_mm;
-        Self { master: master.into(), stage: machine.stage.clone(), setup,
+        Self { strict: false, master: master.into(), stage: machine.stage.clone(), setup,
             diameter_enabled: machine.diameter_enabled, name: machine.name.clone(), small_available }
     }
 
@@ -243,7 +244,8 @@ impl PreparationRezkaScope {
     async fn queue(&self, tx: &mut Transaction<'_, Postgres>, worker: Option<&str>) -> Result<Vec<Value>, SplitError> {
         // Child rolls retain the master's receipt but have their own barcode and lanes.
         let rows: Vec<(Value, Option<Value>)> = sqlx::query_as(&format!(
-            "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused),
+            "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused,
+                        'other_worker',active.worker_id <> $4),
                     CASE WHEN s.payload_json->'guided_roll' IS NULL
                           AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NULL
                          THEN j.plan END
@@ -261,7 +263,7 @@ impl PreparationRezkaScope {
                AND (s.payload_json ? 'guided_roll' OR j.id IS NOT NULL
                     OR (receipt.barcode=s.barcode AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NOT NULL))
                AND {SPLITTABLE} AND {SCOPE}
-               AND (active.worker_id IS NULL OR (active.apparatus_id=$5 AND ($4::text IS NULL OR active.worker_id=$4)))
+               AND (active.worker_id IS NULL OR (active.apparatus_id=$5 AND ($4::text IS NULL OR active.worker_id=$4 OR $6)))
                AND NOT EXISTS (SELECT 1 FROM mini_raw_material_assignments a
                                WHERE lower(a.barcode)=lower(s.barcode))
              ORDER BY active.started_at NULLS LAST,s.created_at,s.id",
@@ -271,6 +273,7 @@ impl PreparationRezkaScope {
         .bind("tayyorlov_masteri")
         .bind(worker)
         .bind(&self.assigned().apparatus_id)
+        .bind(self.strict)
         .fetch_all(&mut **tx)
         .await?;
         let mut visible: Vec<_> = rows.into_iter().filter_map(|(mut source, plan)| {
@@ -280,6 +283,13 @@ impl PreparationRezkaScope {
             self.queue_item(source)
         }).collect();
         self.order_queue(tx, &mut visible).await?;
+        // Rank before hiding a colleague's active roll or filtering the worker window.
+        for (index, row) in visible.iter_mut().enumerate() {
+            if self.strict && index > 0 {
+                row["queue_blocked"] = json!(true);
+            }
+        }
+        visible.retain_mut(|row| row.as_object_mut().and_then(|obj| obj.remove("other_worker")) != Some(Value::Bool(true)));
         Ok(visible)
     }
 
@@ -354,6 +364,7 @@ impl PostgresRawMaterialSplitStore {
         let settings = locked_apparatus_settings(&mut tx, master).await.map_err(preparation_scope_error)?;
         let setup = configured_rezka(&settings).ok_or(SplitError::Invalid("Avval Rezka apparatlarini sozlang"))?;
         let scope = PreparationRezkaScope {
+            strict: false,
             master: master.to_owned(), stage: "large".into(), diameter_enabled: false, name: String::new(), small_available: true, setup,
         };
         let mut options = vec!["halves", "direct", "small"];
@@ -586,6 +597,13 @@ impl PostgresRawMaterialSplitStore {
         if let Some(scope) = &scope {
             scope.resolve_source(&mut tx, &mut source).await?;
             source["diameter_enabled"] = json!(scope.diameter_enabled);
+            if scope.strict && scope.queue(&mut tx, None).await?.first()
+                .is_none_or(|head| head["stock_id"] != source["stock_id"]) {
+                if start.is_some() {
+                    return Err(SplitError::Conflict("Avval navbat boshidagi rulonni tugating"));
+                }
+                source["queue_blocked"] = json!(true);
+            }
             let stock = source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?;
             let revision = source["revision"].as_str().ok_or(SplitError::StoreFailed)?;
             if let Some(input) = start {
@@ -1160,6 +1178,7 @@ mod preparation_rezka_tests {
     #[test]
     fn preparation_rezka_mix_preserves_five_frames_and_locks_the_plan() {
         let mut scope = PreparationRezkaScope {
+            strict: false,
             master: "master".into(),
             stage: "large".into(),
             diameter_enabled: false, name: String::new(), small_available: true,
@@ -1237,6 +1256,7 @@ mod preparation_rezka_tests {
             "setup": settings["rezka_setup"], "lanes": lanes, "max_trim_mm": "0"
         }})).unwrap().unwrap();
         let mut scope = PreparationRezkaScope {
+            strict: false,
             master: "master".into(),
             stage: "small".into(),
             diameter_enabled: false, name: String::new(), small_available: true,

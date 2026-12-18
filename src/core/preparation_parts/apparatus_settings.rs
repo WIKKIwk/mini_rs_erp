@@ -1,4 +1,5 @@
 use super::PreparationError;
+use crate::core::production_map::ApparatusQueuePolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -44,6 +45,8 @@ struct WidthRule {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparationApparatusSettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_policy: Option<QueuePolicyChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_required: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpp_apparatus_enabled: Option<bool>,
@@ -57,6 +60,24 @@ pub(crate) struct PreparationApparatusSettingsPatch {
     pub rezka_machine: Option<crate::core::raw_material_split::machines::Machine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rezka_setup: Option<crate::core::raw_material_split::guided::RezkaSetup>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QueuePolicyChange {
+    pub apparatus_id: String,
+    pub expected: ApparatusQueuePolicy,
+    pub policy: ApparatusQueuePolicy,
+}
+
+// Preserve the operating mode of machines configured before this setting existed.
+pub(crate) fn queue_policy(settings: &Value, id: &str) -> ApparatusQueuePolicy {
+    settings["queue_policies"][id].as_str().and_then(ApparatusQueuePolicy::parse)
+        .unwrap_or(if id == "preparation" {
+            ApparatusQueuePolicy::StrictSequence
+        } else {
+            ApparatusQueuePolicy::FreePick
+        })
 }
 
 impl PreparationApparatusSettings {

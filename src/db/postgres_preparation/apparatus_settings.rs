@@ -1,9 +1,57 @@
 use super::PostgresPreparationStore;
 use crate::core::preparation::{
-    PreparationApparatusSettings, PreparationApparatusSettingsPatch, PreparationError,
+    PreparationApparatusSettings, PreparationApparatusSettingsPatch, PreparationError, QueuePolicyChange, queue_policy,
 };
 use serde_json::Value;
 use sqlx::types::Json;
+
+fn policy_patch(current: &Value, change: QueuePolicyChange) -> Result<Value, PreparationError> {
+    use crate::core::raw_material_split::machines;
+    let id = change.apparatus_id.as_str();
+    let valid = id == "preparation"
+        || machines::assigned_metalayzer(current, Some(id)).is_some()
+        || super::workers::configured_rezka(current).is_some_and(|setup| {
+            machines::machines(current, &setup).iter().any(|m| m.active && m.apparatus_id == id)
+        });
+    if !valid {
+        return Err(PreparationError::Invalid("Faol apparatni tanlang"));
+    }
+    let policy = queue_policy(current, id);
+    if policy != change.expected && policy != change.policy {
+        return Err(PreparationError::Conflict("Navbat sozlamasi o‘zgardi. Qayta yuklang."));
+    }
+    let mut policies = current["queue_policies"].clone();
+    policies[id] = serde_json::json!(change.policy);
+    Ok(serde_json::json!({"queue_policies":policies}))
+}
+
+#[cfg(test)]
+mod queue_policy_tests {
+    use super::*;
+    use crate::core::production_map::ApparatusQueuePolicy::{StrictSequence, FreePick};
+    use serde_json::json;
+
+    #[test]
+    fn queue_policy_is_per_active_machine_and_preserves_legacy_modes() {
+        let mut settings = json!({"rezka_apparatus_enabled":true,
+          "rezka_setup":{"large":{"max_width_mm":2500},"small":{"max_width_mm":1600}},
+          "metalayzer_machines":[{"name":"Metal","stage":"metalayzer","apparatus_id":"m","active":true}]});
+        let change = |id:&str| QueuePolicyChange { apparatus_id:id.into(),expected:FreePick,policy:StrictSequence };
+        assert_eq!(queue_policy(&settings,"preparation"),StrictSequence);
+        let small = "preparation:rezka:small";
+        assert_eq!(queue_policy(&settings,small),FreePick);
+        for id in [small, "m"] {
+            let patch = policy_patch(&settings,change(id)).unwrap();
+            settings["queue_policies"] = patch["queue_policies"].clone();
+        }
+        assert_eq!(queue_policy(&settings,small),StrictSequence);
+        assert_eq!(queue_policy(&settings,"preparation:rezka:large"),FreePick);
+        assert_eq!(queue_policy(&settings,"m"),StrictSequence);
+        assert!(policy_patch(&settings,change("other")).is_err());
+        settings["metalayzer_machines"][0]["active"] = json!(false);
+        assert!(policy_patch(&settings,change("m")).is_err());
+    }
+}
 
 impl PostgresPreparationStore {
     pub(crate) async fn apparatus_settings(
@@ -70,7 +118,12 @@ impl PostgresPreparationStore {
         .bind(owner_ref)
         .fetch_one(&mut *tx)
         .await?;
-        if let Some(machine) = settings.metalayzer_machine {
+        if let Some(change) = settings.queue_policy {
+            if patch.as_object().is_none_or(|p| p.len() != 1) {
+                return Err(PreparationError::Invalid("Apparatni alohida saqlang"));
+            }
+            patch = policy_patch(&current, change)?;
+        } else if let Some(machine) = settings.metalayzer_machine {
             if patch.as_object().is_none_or(|p| p.len() != 1) {
                 return Err(PreparationError::Invalid("Apparatni alohida saqlang"));
             }

@@ -3,7 +3,7 @@
 
 #[path = "preparation_parts/apparatus_settings.rs"]
 mod apparatus_settings;
-pub(crate) use apparatus_settings::{PreparationApparatusSettings, PreparationApparatusSettingsPatch};
+pub(crate) use apparatus_settings::{PreparationApparatusSettings, PreparationApparatusSettingsPatch, QueuePolicyChange, queue_policy};
 #[path = "preparation_parts/cutting_work.rs"]
 pub(crate) mod cutting_work;
 use serde::{Deserialize, Serialize};

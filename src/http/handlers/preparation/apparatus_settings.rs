@@ -57,7 +57,8 @@ pub(crate) async fn patch_apparatus_settings(
     Json(mut settings): Json<PreparationApparatusSettingsPatch>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = authorize(&state, &headers).await?;
-    if settings.worker_required.is_none()
+    if settings.queue_policy.is_none()
+        && settings.worker_required.is_none()
         && settings.cpp_apparatus_enabled.is_none()
         && settings.rezka_apparatus_enabled.is_none()
         && settings.rezka_diameter_enabled.is_none()

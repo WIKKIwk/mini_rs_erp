@@ -171,10 +171,19 @@ impl PostgresRawMaterialSplitStore {
         let settings = locked_apparatus_settings(&mut tx, master)
             .await
             .map_err(preparation_scope_error)?;
-        let scope = PreparationRezkaScope::master_machine(master, &settings, id)?;
-        let warehouses = Self::warehouses(&mut tx, master, "tayyorlov_masteri").await?;
-        let queue = scope.queue(&mut tx, None).await?;
+        let snapshot = Self::machine_queue(&mut tx, master, &settings, id).await?;
         tx.commit().await?;
+        Ok(snapshot)
+    }
+
+    async fn machine_queue(tx: &mut Transaction<'_, Postgres>, master: &str, settings: &Value, id: &str) -> Result<Value, SplitError> {
+        let warehouses = Self::warehouses(tx, master, "tayyorlov_masteri").await?;
+        if let Some(machine) = machines::assigned_metalayzer(settings, Some(id)) {
+            let scope = metalayzer::MetalayzerScope::new(master.into(), machine, warehouses);
+            return scope.snapshot(tx, master, Some(0), "").await;
+        }
+        let scope = PreparationRezkaScope::master_machine(master, settings, id)?;
+        let queue = scope.queue(tx, None).await?;
         Ok(json!({"warehouses":warehouses,"history":[],"queue":queue,
             "apparatus_id":id,"apparatus":scope.stage,"apparatus_name":scope.name,
             "scope":scope.live_key(master,&warehouses)}))
@@ -197,7 +206,6 @@ impl PostgresRawMaterialSplitStore {
         .await?
         .ok_or(SplitError::Forbidden)?;
         let id = &movement.apparatus_id;
-        let scope = PreparationRezkaScope::master_machine(master, &settings, id)?;
         let request = json!(movement);
         let prior: Option<Value> = sqlx::query_scalar(
             "SELECT last_move FROM mini_preparation_rezka_sequences
@@ -214,8 +222,9 @@ impl PostgresRawMaterialSplitStore {
             }
             return Ok(());
         }
-        let rows = scope.queue(&mut tx, None).await?;
-        let ids = movement.reorder(&rows)?;
+        let snapshot = Self::machine_queue(&mut tx, master, &settings, id).await?;
+        let rows = snapshot["queue"].as_array().ok_or(SplitError::StoreFailed)?;
+        let ids = movement.reorder(rows)?;
         sqlx::query("INSERT INTO mini_preparation_rezka_sequences(owner_ref,apparatus_id,stock_ids,last_move)
             VALUES($1,$2,$3,$4) ON CONFLICT(owner_ref,apparatus_id) DO UPDATE
             SET stock_ids=EXCLUDED.stock_ids,last_move=EXCLUDED.last_move")

@@ -598,7 +598,23 @@ async fn verify_guided_rezka(
     seed(pool, "foreign-metal", "Other W", "FILM").await;
     assert!(store.worker_metalayzer(id, "foreign-metal", true).await.is_err());
     assert!(!sqlx::query_scalar::<_, bool>("SELECT is_metalayzer FROM mini_raw_material_stock WHERE barcode='foreign-metal'").fetch_one(pool).await.unwrap());
+    let policy = |machine: &str, before: &str, next: &str| serde_json::from_value(json!({
+        "queue_policy":{"apparatus_id":machine,"expected":before,"policy":next}
+    })).unwrap();
+    let strict = "strict_sequence";
+    let free = "free_pick";
+    seed(pool, "metal-first", "Raw W", "FILM").await;
+    let metal_map = store.master_sequence("cut-master", metal_id).await.unwrap();
+    let metal_rows = metal_map["queue"].as_array().unwrap();
+    let move_first = serde_json::from_value(json!({"apparatus_id":metal_id,
+        "stock_id":"metal-first","before_id":metal_rows.iter().find(|r|r["stock_id"]!="metal-first").unwrap()["stock_id"],
+        "expected_version":crate::db::postgres_raw_material_split::sequence::version(metal_id,metal_rows),
+        "request_id":"metal-first"})).unwrap();
+    store.move_rezka("cut-master",move_first).await.unwrap();
+    prep.patch_apparatus_settings("cut-master",policy(metal_id,free,strict)).await.unwrap();
+    assert!(matches!(store.worker_metalayzer(id,&barcode,true).await, Err(SplitError::Conflict(_))));
     let initial = store.worker_metalayzer(id, &barcode, false).await.unwrap();
+    prep.patch_apparatus_settings("cut-master",policy(metal_id,strict,free)).await.unwrap();
     assert!(!initial.is_metalayzer);
     for _ in 0..2 {
         let marked = store.worker_metalayzer(id, &barcode, true).await.unwrap();
@@ -729,6 +745,7 @@ async fn verify_guided_rezka(
     prep.patch_apparatus_settings("cut-master",serde_json::from_value(add_small).unwrap()).await.unwrap();
     let settings = prep.apparatus_settings("cut-master").await.unwrap().unwrap();
     let machine = settings["rezka_machines"].as_array().unwrap().last().unwrap()["apparatus_id"].as_str().unwrap();
+    prep.patch_apparatus_settings("cut-master",policy(machine,free,strict)).await.unwrap();
     let before = store.master_sequence("cut-master",machine).await.unwrap();
     let rows = before["queue"].as_array().unwrap();
     assert_eq!(rows.len(),2);
@@ -742,7 +759,21 @@ async fn verify_guided_rezka(
     assert!(store.move_rezka("cut-master",movement("stale")).await.is_err());
     assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"], small_queue["queue"]);
     prep.assign_worker_machine("cut-master",&small_worker.ref_,WorkerApparatus::Small,Some(machine)).await.unwrap();
-    assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"][0]["stock_id"],rows[1]["stock_id"]);
+    let strict_queue = store.preparation_snapshot(&small_worker.ref_).await.unwrap();
+    assert_eq!(strict_queue["queue"][0]["stock_id"],rows[1]["stock_id"]);
+    assert_eq!(strict_queue["queue"][1]["queue_blocked"],true);
+    let skipped = &rows[0];
+    let skipped_start = SplitStart {
+        cut_mode: None, resume: false,
+        source_barcode: skipped["barcode"].as_str().unwrap().into(),
+        stock_id: skipped["stock_id"].as_str().unwrap().into(),
+        expected_revision: skipped["revision"].as_str().unwrap().into(),
+        guided_apparatus_id: machine.into(),
+    };
+    assert!(matches!(store.start(&small_worker,&skipped_start).await, Err(SplitError::Conflict(_))));
+    let skipped_source = store.preparation_source(&small_worker.ref_,&skipped_start.source_barcode).await.unwrap().0;
+    assert!(skipped_source["started_at"].is_null());
+    assert_eq!(skipped_source["queue_blocked"],true);
     prep.set_worker_apparatus("cut-master",&small_worker.ref_,WorkerApparatus::Small).await.unwrap();
 
     let large_id = children["id"].as_str().unwrap();

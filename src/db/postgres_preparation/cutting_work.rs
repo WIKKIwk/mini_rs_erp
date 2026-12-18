@@ -1,5 +1,6 @@
 use super::{PostgresPreparationStore, RULON_GROUPS_SQL};
 use crate::core::auth::models::Principal;
+use crate::core::production_map::ApparatusQueuePolicy;
 use crate::core::gscale::{
     epc::GscaleEpcGenerator,
     models::{CreateMaterialReceiptDraftInput, MaterialReceiptPrintRequest},
@@ -53,6 +54,9 @@ const QUEUE_ORDER: &str = "CASE
 
 #[derive(Serialize, sqlx::FromRow)]
 pub(crate) struct CuttingJob {
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    queue_allowed: Option<bool>,
     pub id: i64,
     status: String,
     worker_id: Option<String>,
@@ -132,6 +136,41 @@ impl CuttingWorkMap {
         Self { jobs, sequence_version }
     }
 
+}
+
+async fn main_queue_policy(tx: &mut Transaction<'_, Postgres>, master: &str)
+    -> Result<ApparatusQueuePolicy, PreparationError> {
+    let settings: Option<Value> = sqlx::query_scalar(
+        "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1 FOR SHARE")
+        .bind(master).fetch_optional(&mut **tx).await?;
+    Ok(crate::core::preparation::queue_policy(&settings.unwrap_or_default(), "preparation"))
+}
+
+fn allowed_opening(policy: ApparatusQueuePolicy, occupied: Option<i64>, first: Option<i64>, id: i64) -> bool {
+    match occupied {
+        Some(current) => current == id,
+        None => policy == ApparatusQueuePolicy::FreePick || first == Some(id),
+    }
+}
+
+fn apply_queue_policy(jobs: &mut [CuttingJob], policy: ApparatusQueuePolicy) {
+    let occupied = jobs.iter().find(|job| job.occupies_machine()).map(|job| job.id);
+    let first = jobs.iter().find(|job| job.is_movable()).map(|job| job.id);
+    for job in jobs {
+        job.queue_allowed = Some(job.is_movable() && allowed_opening(policy, occupied, first, job.id));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn main_queue_policy_free_pick_never_bypasses_occupied_machine() {
+    use ApparatusQueuePolicy::*;
+    assert!(allowed_opening(FreePick, None, Some(1), 2));
+    assert!(!allowed_opening(StrictSequence, None, Some(1), 2));
+    for policy in [FreePick, StrictSequence] {
+        assert!(!allowed_opening(policy, Some(1), Some(2), 2));
+        assert!(allowed_opening(policy, Some(1), Some(2), 1));
+    }
 }
 
 impl CuttingJob {
@@ -640,10 +679,11 @@ impl PostgresPreparationStore {
         let warehouses = sqlx::query_as(&format!(
             "SELECT w.id,w.name {CUTTING_WAREHOUSE_SCOPE} ORDER BY lower(w.name),w.id",
         ))
-        .bind(master)
+        .bind(&master)
         .fetch_all(&mut *tx)
         .await?;
-        let jobs = read_queue(&mut tx, team).await?;
+        let mut jobs = read_queue(&mut tx, team).await?;
+        apply_queue_policy(&mut jobs, main_queue_policy(&mut tx, &master).await?);
         let completed = match history {
             Some((search, limit)) => read_history(&mut tx, team, search, limit).await?,
             None => Vec::new(),
@@ -1039,10 +1079,10 @@ impl PostgresPreparationStore {
             return Err(PreparationError::Conflict("Shnek formulasi biriktirilmagan."));
         }
         if opening {
-            let queue = read_queue(&mut tx, team).await?;
-            let head = queue.iter().find(|job| job.occupies_machine())
-                .or_else(|| queue.iter().find(|job| job.is_movable()));
-            if head.map(|job| job.id) != Some(id) {
+            let master = cutting_team_master(&mut tx, team).await?;
+            let mut queue = read_queue(&mut tx, team).await?;
+            apply_queue_policy(&mut queue, main_queue_policy(&mut tx, &master).await?);
+            if !queue.iter().any(|job| job.id == id && job.queue_allowed == Some(true)) {
                 return Err(PreparationError::Conflict("Avval navbat boshidagi bichimni tugating."));
             }
         }

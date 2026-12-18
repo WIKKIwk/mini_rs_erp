@@ -540,6 +540,28 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn queue_policy_change_reaches_a_filtered_worker_without_moving_the_head() {
+        let projection = Projection::new("worker", Window {
+            queue_limit: Some(5), queue_search: "second".into(), warehouse: "B".into(),
+        }, false).unwrap();
+        let feed = super::super::StateLiveHub::default().split_feed("worker");
+        let mut data = feed.data.lock().await;
+        let mut snapshot = json!({"scope":"team","queue":[
+            {"stock_id":"1","barcode":"first","warehouse":"A"},
+            {"stock_id":"2","barcode":"second","warehouse":"B","queue_blocked":true}
+        ],"history":[]});
+        projection.project(&mut snapshot);
+        assert_eq!(snapshot["queue"][0]["queue_blocked"], true);
+        publish(&mut data,&mut snapshot).unwrap();
+        snapshot["queue"][0]["queue_blocked"] = json!(false);
+        publish(&mut data,&mut snapshot).unwrap();
+        let frames = data.history.recover(1,2).unwrap();
+        let frame: Value = serde_json::from_str(frames[0].frame(2).as_str()).unwrap();
+        assert_eq!(frame["patch"]["queue"]["upsert"]["2"]["queue_blocked"], false);
+        assert!(frame["patch"]["sequences"].is_null());
+    }
+
     #[test]
     fn split_window_matches_warehouse_and_dimensions_before_limit() {
         let projection = Projection::new(
