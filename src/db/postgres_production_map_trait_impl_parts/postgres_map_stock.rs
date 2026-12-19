@@ -169,6 +169,13 @@ postgres_map_execution! {
         PostgresProductionMapStore::receive_finished_goods_batch(self, batch, stock).await
     }
 
+    async fn commit_queue_progress(
+        &self,
+        write: &QueueActionProgressWrite,
+    ) -> Result<(QueueActionProgressWriteResult, Option<String>), ProductionMapError> {
+        self.persist_queue_progress(write, true).await
+    }
+
     async fn put_apparatus_queue_states_with_event_and_progress(
         &self,
         write: &QueueActionProgressWrite,

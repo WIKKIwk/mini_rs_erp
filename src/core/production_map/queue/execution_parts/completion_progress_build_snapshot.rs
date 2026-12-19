@@ -185,13 +185,10 @@ impl ProductionMapService {
             print_preflight_hold_id: prepared.print_preflight_hold_id,
             print_preflight_cancel_hold_id: prepared.print_preflight_cancel_hold_id,
         };
-        let write_result = self
-            .store
-            .put_apparatus_queue_states_with_event_and_progress(&write)
-            .await?;
+        let (write_result, tag) = self.store.commit_queue_progress(&write).await?;
         // The write is durable. Invalidate before response reads can fail or
         // be cancelled, so live consumers cannot retain the pre-commit view.
-        self.notify_live();
+        self.notify_queue_commit(tag.as_deref());
         let order_status = self.order_status_detail(&write.event.order_id).await?;
         let QueueActionProgressWrite {
             states,

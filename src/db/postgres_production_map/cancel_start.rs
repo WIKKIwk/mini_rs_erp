@@ -179,7 +179,7 @@ pub(super) async fn execute(
     token: &str,
     actor: &QueueActionActor,
     assigned: &[String],
-) -> Result<(), ProductionMapError> {
+) -> Result<Option<String>, ProductionMapError> {
     if !crate::core::production_map::temporary_pause::valid_actor(
         apparatus, order, session_id, token, actor, assigned,
     ) {
@@ -206,11 +206,12 @@ pub(super) async fn execute(
             actor.ref_.as_str(),
             session_id,
         ) {
-            Ok(())
+            Ok(None)
         } else {
             Err(ProductionMapError::QueueActionNotAllowed)
         };
     }
+    let tag = realtime::tag_queue_notification(&mut tx).await?;
     sqlx::query("SELECT session_id FROM mini_order_run_sessions WHERE session_id=$1 FOR UPDATE")
         .bind(session_id)
         .fetch_optional(&mut *tx)
@@ -336,7 +337,8 @@ pub(super) async fn execute(
         "cancel_start",
     )
     .await?;
-    tx.commit().await.map_err(failed)
+    tx.commit().await.map_err(failed)?;
+    Ok(Some(tag))
 }
 
 async fn record_material_return(

@@ -154,6 +154,15 @@ production_map_queue_methods! {
     async fn receive_paddon(&self, _write: PaddonReceiveWrite) -> StoreResult<PaddonReceipt> {
         Err(ProductionMapError::StoreFailed)
     }
+    /// Stores with transaction notifications can return the matching tag
+    /// after commit. Other stores retain the ordinary local invalidation.
+    async fn commit_queue_progress(
+        &self,
+        write: &QueueActionProgressWrite,
+    ) -> StoreResult<(QueueActionProgressWriteResult, Option<String>)> {
+        let result = self.put_apparatus_queue_states_with_event_and_progress(write).await?;
+        Ok((result, None))
+    }
     async fn put_apparatus_queue_states_with_event_and_progress(
         &self,
         write: &QueueActionProgressWrite,

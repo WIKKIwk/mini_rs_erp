@@ -181,6 +181,14 @@ impl ProductionMapService {
         let _ = self.live_notify.send(ProductionMapLiveEvent::Invalidate);
     }
 
+    pub(crate) fn notify_queue_commit(&self, tag: Option<&str>) {
+        if let Some(tag) = tag {
+            self.notify_committed_event_once(tag, || self.notify_live());
+        } else {
+            self.notify_live();
+        }
+    }
+
     pub fn notify_live_delta(&self, delta: ProductionMapLiveDelta) {
         self.snapshot_cache.revision.fetch_add(1, Ordering::AcqRel);
         let _ = self

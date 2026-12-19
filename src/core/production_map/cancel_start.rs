@@ -91,10 +91,10 @@ impl ProductionMapService {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }
         let _guard = self.apparatus_action_guard(apparatus).await;
-        self.store
-            .cancel_started_work(apparatus, order_id, session_id, token, &actor, assigned)
+        let tag = self.store
+            .commit_cancel_start(apparatus, order_id, session_id, token, &actor, assigned)
             .await?;
-        self.notify_live();
+        self.notify_queue_commit(tag.as_deref());
         Ok(())
     }
 }

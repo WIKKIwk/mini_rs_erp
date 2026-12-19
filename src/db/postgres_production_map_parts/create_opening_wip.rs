@@ -137,10 +137,23 @@ impl PostgresProductionMapStore {
         &self,
         write: &QueueActionProgressWrite,
     ) -> Result<QueueActionProgressWriteResult, ProductionMapError> {
+        self.persist_queue_progress(write, false).await.map(|(result, _)| result)
+    }
+
+    async fn persist_queue_progress(
+        &self,
+        write: &QueueActionProgressWrite,
+        tag_notification: bool,
+    ) -> Result<(QueueActionProgressWriteResult, Option<String>), ProductionMapError> {
         let mut tx = self.pool.begin().await.map_err(|_| ProductionMapError::StoreFailed)?;
+        let tag = if tag_notification {
+            Some(realtime::tag_queue_notification(&mut tx).await?)
+        } else {
+            None
+        };
         let result = apply_queue_progress_tx(&mut tx, write).await?;
         tx.commit().await.map_err(|_| ProductionMapError::StoreFailed)?;
-        Ok(result)
+        Ok((result, tag))
     }
 
     async fn raw_material_assignments(

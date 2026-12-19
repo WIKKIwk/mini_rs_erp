@@ -395,6 +395,13 @@ macro_rules! production_map_catalog_methods {
             async fn return_scanned_wip(
                 &self, _target: &super::ScannedWipReturn, _actor: &QueueActionActor, _assigned: &[String],
             ) -> StoreResult<()> { Err(ProductionMapError::QueueActionNotAllowed) }
+            async fn commit_cancel_start(
+                &self, apparatus: &str, order_id: &str, session_id: &str, token: &str,
+                actor: &QueueActionActor, assigned: &[String],
+            ) -> StoreResult<Option<String>> {
+                self.cancel_started_work(apparatus, order_id, session_id, token, actor, assigned).await?;
+                Ok(None)
+            }
             async fn cancel_started_work(
                 &self, _apparatus: &str, _order_id: &str, _session_id: &str, _token: &str,
                 _actor: &QueueActionActor, _assigned: &[String],

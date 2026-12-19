@@ -80,6 +80,10 @@ macro_rules! postgres_map_catalog {
             }
             async fn cancel_started_work(&self, apparatus: &str, order_id: &str, session_id: &str, token: &str,
                 actor: &QueueActionActor, assigned: &[String]) -> Result<(), ProductionMapError> {
+                self.commit_cancel_start(apparatus, order_id, session_id, token, actor, assigned).await.map(|_| ())
+            }
+            async fn commit_cancel_start(&self, apparatus: &str, order_id: &str, session_id: &str, token: &str,
+                actor: &QueueActionActor, assigned: &[String]) -> Result<Option<String>, ProductionMapError> {
                 cancel_start::execute(self, apparatus, order_id, session_id, token, actor, assigned).await
             }
             async fn temporarily_pause_work(&self, apparatus: &str, order_id: &str, session_id: &str, token: &str,

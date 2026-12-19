@@ -229,6 +229,47 @@ impl Fixture {
 
 #[tokio::test]
 #[ignore = "requires CANCEL_START_TEST_DATABASE_URL pointing at a disposable PostgreSQL server"]
+async fn start_and_cancel_tag_distinct_commits_and_denial_is_silent() {
+    let f = Fixture::new(MACHINES[0]).await;
+    let mut listener = sqlx::postgres::PgListener::connect_with(&f.pool).await.unwrap();
+    listener.listen("mini_production_live").await.unwrap();
+    let mut events = f.service.subscribe_live();
+    let control = f.start().await;
+    assert_eq!(events.try_recv().unwrap(), ProductionMapLiveEvent::Invalidate);
+    let held = f.batch().await;
+    let mut stranger = actor();
+    stranger.ref_ = "other-worker".into();
+    assert!(f.service.cancel_started_work(
+        &f.machine, &f.order, &control.session_id, &control.token, &[f.machine.clone()], stranger,
+    ).await.is_err());
+    assert_eq!(f.batch().await, held);
+    assert!(events.try_recv().is_err());
+    f.cancel(&control).await.unwrap();
+    assert_eq!(events.try_recv().unwrap(), ProductionMapLiveEvent::Invalidate);
+    assert!(events.try_recv().is_err());
+    assert_eq!(f.batch().await.wip_status, OrderProgressBatchWipStatus::Waiting);
+
+    // Bound the read with a later committed marker, not a sleep. No additional
+    // generic notification should accompany either multi-table transaction.
+    sqlx::query("SELECT pg_notify('mini_production_live', 'test_end')")
+        .execute(&f.pool).await.unwrap();
+    let mut tags = Vec::new();
+    loop {
+        let message = tokio::time::timeout(std::time::Duration::from_secs(5), listener.recv())
+            .await.unwrap().unwrap();
+        if message.payload() == "test_end" {
+            break;
+        }
+        let id = message.payload().strip_prefix("queue:").expect("tagged queue write");
+        assert!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        tags.push(id.to_owned());
+    }
+    assert_eq!(tags.len(), 2);
+    assert_ne!(tags[0], tags[1]);
+}
+
+#[tokio::test]
+#[ignore = "requires CANCEL_START_TEST_DATABASE_URL pointing at a disposable PostgreSQL server"]
 async fn all_wip_operators_can_undo_only_their_untouched_start_and_retry_safely() {
     for machine in MACHINES {
         let f = Fixture::new(machine).await;
