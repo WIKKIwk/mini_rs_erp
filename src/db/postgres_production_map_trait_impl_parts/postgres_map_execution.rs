@@ -1,6 +1,16 @@
 macro_rules! postgres_map_execution {
     ($($following:tt)*) => {
         postgres_map_catalog! {
+            async fn snapshot_queues(
+                &self,
+            ) -> Result<crate::core::production_map::SnapshotQueues, ProductionMapError> {
+                #[cfg(test)]
+                if self.legacy_queue_reads {
+                    return tokio::try_join!(self.apparatus_sequences_with_revisions(), self.apparatus_queue_states());
+                }
+                self.snapshot_queues.lock().await.read(&self.pool).await
+            }
+
             async fn apparatus_queue_states(
                 &self,
             ) -> Result<BTreeMap<String, BTreeMap<String, String>>, ProductionMapError> {

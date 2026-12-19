@@ -207,9 +207,8 @@ impl ProductionMapService {
     ) -> Result<WorkerSnapshotInputs, ProductionMapError> {
         // These are small shared queue/control records, not every map's graph
         // or WIP. Other orders' active states must still block a busy machine.
-        let (sequences, queue_states, order_controls) = tokio::try_join!(
-            self.store.apparatus_sequences_with_revisions(),
-            self.store.apparatus_queue_states(),
+        let ((sequences, queue_states), order_controls) = tokio::try_join!(
+            self.store.snapshot_queues(),
             self.store.order_control_states(),
         )?;
         let mut extra = scope.history.iter().cloned().collect::<BTreeSet<_>>();

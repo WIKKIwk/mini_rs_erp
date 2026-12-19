@@ -144,7 +144,7 @@ pub(crate) use service_progress_metrics::{
 };
 pub(crate) use store_port::validate_queue_progress_write;
 pub use store_port::{
-    ProductionMapApparatusTransferWrite, ProductionMapStorePort, QueueActionProgressWrite,
+    ProductionMapApparatusTransferWrite, ProductionMapStorePort, QueueActionProgressWrite, SnapshotQueues,
     QueueActionProgressWriteResult, RawMaterialStockTransition, RawMaterialStockTransitionKind,
 };
 pub use types::*;

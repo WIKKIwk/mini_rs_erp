@@ -1,6 +1,9 @@
 macro_rules! production_map_queue_methods {
     ($($following:tt)*) => {
         production_map_catalog_methods! {
+            async fn snapshot_queues(&self) -> StoreResult<SnapshotQueues> {
+                tokio::try_join!(self.apparatus_sequences_with_revisions(), self.apparatus_queue_states())
+            }
             async fn apparatus_queue_states(&self) -> StoreResult<ApparatusQueueStateMap>;
             async fn put_apparatus_queue_states(
                 &self,

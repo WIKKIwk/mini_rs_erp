@@ -19,6 +19,7 @@ pub type StoreResult<T> = Result<T, ProductionMapError>;
 pub type ApparatusSequenceMap = BTreeMap<String, Vec<String>>;
 pub type QueueStateMap = BTreeMap<String, String>;
 pub type ApparatusQueueStateMap = BTreeMap<String, QueueStateMap>;
+pub type SnapshotQueues = ((ApparatusSequenceMap, BTreeMap<String, i64>), ApparatusQueueStateMap);
 pub type OrderLogMap = BTreeMap<String, Vec<ProductionOrderLogEntry>>;
 pub type OrderControlMap = BTreeMap<String, OrderControlRecord>;
 

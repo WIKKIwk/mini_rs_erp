@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use sqlx::PgPool;
 
+mod delta_queues;
 mod output_stats;
 
 use crate::core::apparatus_standard::ApparatusId;
@@ -305,6 +306,7 @@ use self::wip_query_helpers::load_wip_progress_batches;
 #[derive(Clone)]
 pub struct PostgresProductionMapStore {
     pool: PgPool,
+    snapshot_queues: std::sync::Arc<tokio::sync::Mutex<delta_queues::QueueCache>>,
     // Replays pre-optimization reads for DB parity and A/B benchmarks only.
     #[cfg(test)]
     legacy_queue_reads: bool,
@@ -312,7 +314,12 @@ pub struct PostgresProductionMapStore {
 
 impl PostgresProductionMapStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool, #[cfg(test)] legacy_queue_reads: false }
+        Self {
+            pool,
+            snapshot_queues: Default::default(),
+            #[cfg(test)]
+            legacy_queue_reads: false,
+        }
     }
 
     pub async fn reconcile_alternative_order_lifecycles(&self) -> Result<usize, ProductionMapError> {

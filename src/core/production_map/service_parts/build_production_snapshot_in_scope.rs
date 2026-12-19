@@ -20,10 +20,9 @@ impl ProductionMapService {
                 Some((inputs.order_ids, inputs.apparatus_ids)),
             )
         } else {
-            let (maps, sequences, states, controls) = tokio::try_join!(
+            let (maps, (sequences, states), controls) = tokio::try_join!(
                 self.store.maps(),
-                self.store.apparatus_sequences_with_revisions(),
-                self.store.apparatus_queue_states(),
+                self.store.snapshot_queues(),
                 self.store.order_control_states(),
             )?;
             (maps, sequences, states, controls, None)
