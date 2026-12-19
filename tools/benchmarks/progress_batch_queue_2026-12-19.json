@@ -1,0 +1,413 @@
+{
+  "baseline": {
+    "clients": 1,
+    "events": 20,
+    "deliveries": 20,
+    "erp_cpu_pct_one_core": 92.57,
+    "erp_peak_rss_MiB": 158.88,
+    "erp_initial_rss_MiB": 157.48,
+    "duration_s": 9.0749,
+    "json_bytes": 37580,
+    "sql": {
+      "calls": 2593.0,
+      "execution_ms": 1347.1254,
+      "rows": 117795.0,
+      "delta_calls": 40.0,
+      "delta_exec_ms": 1.6183,
+      "delta_rows": 60.0,
+      "full_queue_calls": 0.0,
+      "batch_calls": 0.0,
+      "batch_exec_ms": 0.0,
+      "batch_rows": 0.0,
+      "auth_calls": 200.0,
+      "auth_exec_ms": 1.9661,
+      "journal_calls": 40.0,
+      "journal_exec_ms": 1.036,
+      "journal_rows": 40.0
+    },
+    "start": {
+      "http": [
+        454.793,
+        476.745,
+        476.745
+      ],
+      "message": [
+        453.874,
+        475.621,
+        475.621
+      ],
+      "apply": [
+        0.337,
+        0.793,
+        0.793
+      ],
+      "render": [
+        2.998,
+        4.425,
+        4.425
+      ],
+      "frame": [
+        457.164,
+        480.445,
+        480.445
+      ],
+      "last": [
+        454.204,
+        476.414,
+        476.414
+      ],
+      "bytes": [
+        1882.0,
+        1882,
+        1882
+      ],
+      "notify_ms": [
+        40.086,
+        57.386,
+        57.386
+      ],
+      "after_notify_ms": [
+        413.83,
+        418.235,
+        418.235
+      ],
+      "all_clients_apply_ms": [
+        454.204,
+        476.414,
+        476.414
+      ]
+    },
+    "cancel_start": {
+      "http": [
+        14.805,
+        27.191,
+        27.191
+      ],
+      "message": [
+        426.019,
+        439.814,
+        439.814
+      ],
+      "apply": [
+        0.281,
+        0.366,
+        0.366
+      ],
+      "render": [
+        4.152,
+        4.316,
+        4.316
+      ],
+      "frame": [
+        429.841,
+        444.417,
+        444.417
+      ],
+      "last": [
+        426.343,
+        440.113,
+        440.113
+      ],
+      "bytes": [
+        1876.0,
+        1876,
+        1876
+      ],
+      "notify_ms": [
+        14.084,
+        26.325,
+        26.325
+      ],
+      "after_notify_ms": [
+        413.046,
+        421.585,
+        421.585
+      ],
+      "all_clients_apply_ms": [
+        426.343,
+        440.113,
+        440.113
+      ]
+    },
+    "all_apply_ms": [
+      443.986,
+      465.501,
+      476.414
+    ],
+    "erp_cpu_seconds": 8.4003
+  },
+  "thousand": {
+    "clients": 1000,
+    "events": 20,
+    "deliveries": 20000,
+    "erp_cpu_pct_one_core": 100.19,
+    "erp_peak_rss_MiB": 615.58,
+    "erp_initial_rss_MiB": 614.55,
+    "duration_s": 10.8801,
+    "json_bytes": 37586000,
+    "sql": {
+      "calls": 42576.0,
+      "execution_ms": 1657.5849,
+      "rows": 158197.0,
+      "delta_calls": 40.0,
+      "delta_exec_ms": 2.0258,
+      "delta_rows": 60.0,
+      "full_queue_calls": 0.0,
+      "batch_calls": 0.0,
+      "batch_exec_ms": 0.0,
+      "batch_rows": 0.0,
+      "auth_calls": 40162.0,
+      "auth_exec_ms": 289.6638,
+      "journal_calls": 40.0,
+      "journal_exec_ms": 1.4442,
+      "journal_rows": 40.0
+    },
+    "start": {
+      "http": [
+        508.127,
+        546.686,
+        546.686
+      ],
+      "message": [
+        503.178,
+        524.968,
+        524.968
+      ],
+      "apply": [
+        0.545,
+        1.945,
+        1.945
+      ],
+      "render": [
+        5.057,
+        8.41,
+        8.41
+      ],
+      "frame": [
+        510.226,
+        531.927,
+        531.927
+      ],
+      "last": [
+        547.562,
+        593.093,
+        593.093
+      ],
+      "bytes": [
+        1882000.0,
+        1884000,
+        1884000
+      ],
+      "notify_ms": [
+        42.183,
+        52.528,
+        52.528
+      ],
+      "after_notify_ms": [
+        463.519,
+        472.44,
+        472.44
+      ],
+      "all_clients_apply_ms": [
+        521.091,
+        558.409,
+        593.093
+      ]
+    },
+    "cancel_start": {
+      "http": [
+        10.785,
+        14.145,
+        14.145
+      ],
+      "message": [
+        476.801,
+        489.514,
+        489.514
+      ],
+      "apply": [
+        0.678,
+        1.01,
+        1.01
+      ],
+      "render": [
+        5.623,
+        7.627,
+        7.627
+      ],
+      "frame": [
+        481.767,
+        497.94,
+        497.94
+      ],
+      "last": [
+        520.214,
+        544.97,
+        544.97
+      ],
+      "bytes": [
+        1876000.0,
+        1878000,
+        1878000
+      ],
+      "notify_ms": [
+        9.739,
+        13.038,
+        13.038
+      ],
+      "after_notify_ms": [
+        466.417,
+        481.745,
+        481.745
+      ],
+      "all_clients_apply_ms": [
+        491.962,
+        523.378,
+        544.97
+      ]
+    },
+    "all_apply_ms": [
+      505.084,
+      547.773,
+      593.093
+    ],
+    "erp_cpu_seconds": 10.9003
+  },
+  "verify1000": {
+    "clients": 1000,
+    "events": 20,
+    "deliveries": 20000,
+    "erp_cpu_pct_one_core": 101.16,
+    "erp_peak_rss_MiB": 705.3,
+    "erp_initial_rss_MiB": 705.16,
+    "duration_s": 10.7852,
+    "json_bytes": 37620000,
+    "sql": {
+      "calls": 42577.0,
+      "execution_ms": 1624.7163,
+      "rows": 158637.0,
+      "delta_calls": 40.0,
+      "delta_exec_ms": 1.6052,
+      "delta_rows": 60.0,
+      "full_queue_calls": 0.0,
+      "batch_calls": 0.0,
+      "batch_exec_ms": 0.0,
+      "batch_rows": 0.0,
+      "auth_calls": 40162.0,
+      "auth_exec_ms": 289.0664,
+      "journal_calls": 40.0,
+      "journal_exec_ms": 1.0604,
+      "journal_rows": 40.0
+    },
+    "start": {
+      "http": [
+        487.666,
+        517.146,
+        517.146
+      ],
+      "message": [
+        494.374,
+        507.951,
+        507.951
+      ],
+      "apply": [
+        0.418,
+        0.792,
+        0.792
+      ],
+      "render": [
+        4.611,
+        7.379,
+        7.379
+      ],
+      "frame": [
+        499.822,
+        513.229,
+        513.229
+      ],
+      "last": [
+        537.842,
+        555.193,
+        555.193
+      ],
+      "bytes": [
+        1884000.0,
+        1884000,
+        1884000
+      ],
+      "notify_ms": [
+        36.38,
+        45.277,
+        45.277
+      ],
+      "after_notify_ms": [
+        454.862,
+        473.442,
+        473.442
+      ],
+      "all_clients_apply_ms": [
+        512.84,
+        537.295,
+        555.193
+      ]
+    },
+    "cancel_start": {
+      "http": [
+        8.971,
+        13.403,
+        13.403
+      ],
+      "message": [
+        470.725,
+        512.247,
+        512.247
+      ],
+      "apply": [
+        0.385,
+        1.416,
+        1.416
+      ],
+      "render": [
+        5.107,
+        7.517,
+        7.517
+      ],
+      "frame": [
+        477.177,
+        515.561,
+        515.561
+      ],
+      "last": [
+        515.706,
+        544.09,
+        544.09
+      ],
+      "bytes": [
+        1878000.0,
+        1878000,
+        1878000
+      ],
+      "notify_ms": [
+        8.065,
+        12.497,
+        12.497
+      ],
+      "after_notify_ms": [
+        462.913,
+        502.593,
+        502.593
+      ],
+      "all_clients_apply_ms": [
+        493.673,
+        532.016,
+        544.09
+      ]
+    },
+    "all_apply_ms": [
+      503.53,
+      535.602,
+      555.193
+    ],
+    "erp_cpu_seconds": 10.9107
+  }
+}
