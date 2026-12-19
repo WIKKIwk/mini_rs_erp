@@ -40,6 +40,18 @@ async fn queue_page_batches_keep_visible_rows_and_all_distinct_peer_routes() {
         )
         .await
         .unwrap();
+    let ids = [peer.id.clone(), visible.id.clone()];
+    let complete = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    let scoped = store
+        .queue_batch_snapshot(&ids[1..], &ids[..1])
+        .await
+        .unwrap();
+    assert_eq!(scoped[&peer.id].as_ref(), &page[&peer.id]);
+    assert_eq!(complete[&peer.id].as_ref(), &all[&peer.id]);
+    assert_eq!(
+        store.queue_batch_snapshot(&ids, &[]).await.unwrap(),
+        complete
+    );
     assert_eq!(all[&visible.id], page[&visible.id]);
     assert_eq!(all[&peer.id].len(), 4);
     assert_eq!(page[&peer.id].len(), 3);
@@ -81,5 +93,104 @@ async fn order_snapshot_maps_match_two_reads_with_alternatives_and_missing_node_
         assert_eq!(maps, expected);
         assert_eq!(actual_stations, expected_stations);
     }
+    cleanup(pool, store, admin, name).await;
+}
+
+#[tokio::test]
+async fn queue_histories_match_fresh_reads_across_commit_order_and_scope_changes() {
+    let (pool, store, admin, name) = fixture().await;
+    let first = alternative_map();
+    let mut second = first.clone();
+    second.id = "zakaz-batch-peer".into();
+    let ids = vec![first.id.clone(), second.id.clone()];
+    store.put_map(first).await.unwrap();
+    store.put_map(second).await.unwrap();
+    let empty = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert!(empty.is_empty());
+    for (i, id) in ids.iter().enumerate() {
+        let mut row = original_batch();
+        row.batch_id = format!("batch-{i}");
+        row.qr_payload = format!("{:024X}", 200 + i);
+        row.order_id = id.clone();
+        store.put_order_progress_batch(row).await.unwrap();
+    }
+    let original = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert_eq!(original.len(), 2);
+    let change = "UPDATE mini_progress_batches SET description=$1 WHERE batch_id=$2";
+    let mut late = pool.begin().await.unwrap();
+    sqlx::query(change)
+        .bind("late")
+        .bind("batch-0")
+        .execute(&mut *late)
+        .await
+        .unwrap();
+    sqlx::query(change)
+        .bind("early")
+        .bind("batch-1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let early = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert!(Arc::ptr_eq(&early[&ids[0]], &original[&ids[0]]));
+    assert_eq!(early[&ids[1]][0].description, "early");
+    late.commit().await.unwrap();
+    let both = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert_eq!(both[&ids[0]][0].description, "late");
+    assert!(Arc::ptr_eq(&early[&ids[1]], &both[&ids[1]]));
+    let mut rollback = pool.begin().await.unwrap();
+    sqlx::query(change)
+        .bind("never")
+        .bind("batch-0")
+        .execute(&mut *rollback)
+        .await
+        .unwrap();
+    rollback.rollback().await.unwrap();
+    let unchanged = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert!(ids.iter().all(|id| Arc::ptr_eq(&both[id], &unchanged[id])));
+
+    sqlx::query(
+        "INSERT INTO mini_progress_batch_changes(order_id)
+                 SELECT 'other' FROM generate_series(1,2049)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let reset = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert_eq!(reset, both);
+    assert!(!Arc::ptr_eq(&both[&ids[0]], &reset[&ids[0]]));
+
+    let subset = vec![ids[1].clone(), "zakaz-missing".into()];
+    let scoped = store.queue_batch_snapshot(&subset, &[]).await.unwrap();
+    assert_eq!(scoped.len(), 1);
+    assert!(scoped.contains_key(&ids[1]));
+    let restored = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert_eq!(restored, both);
+    sqlx::query("UPDATE mini_progress_batches SET order_id=$1 WHERE batch_id='batch-1'")
+        .bind(&ids[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let moved = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    let fresh = store.progress_batches_for_orders(&ids).await.unwrap();
+    assert_eq!(moved.len(), 1);
+    assert_eq!(moved[&ids[0]].as_ref(), &fresh[&ids[0]]);
+    assert_eq!(fresh[&ids[0]].len(), 2);
+    sqlx::query("DELETE FROM mini_progress_batches WHERE batch_id='batch-1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let deleted = store.queue_batch_snapshot(&ids, &[]).await.unwrap();
+    assert_eq!(deleted[&ids[0]].len(), 1);
+    sqlx::query("TRUNCATE mini_progress_batches CASCADE")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .queue_batch_snapshot(&ids, &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     cleanup(pool, store, admin, name).await;
 }

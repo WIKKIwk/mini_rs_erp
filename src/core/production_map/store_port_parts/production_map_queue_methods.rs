@@ -240,6 +240,14 @@ macro_rules! production_map_queue_methods {
                 let ids = detail_ids.iter().chain(peer_ids).cloned().collect::<Vec<_>>();
                 self.progress_batches_for_orders(&ids).await
             }
+            /// Immutable histories can be shared between queue projections.
+            /// Other stores retain their existing queue read and peer semantics.
+            async fn queue_batch_snapshot(
+                &self, detail_ids: &[String], peer_ids: &[String],
+            ) -> StoreResult<BTreeMap<String, std::sync::Arc<Vec<OrderProgressBatch>>>> {
+                Ok(self.queue_control_batches(detail_ids, peer_ids).await?
+                    .into_iter().map(|(id, rows)| (id, std::sync::Arc::new(rows))).collect())
+            }
             async fn progress_batch_corrections_for_order(
                 &self,
                 _order_id: &str,

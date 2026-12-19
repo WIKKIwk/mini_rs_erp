@@ -190,6 +190,32 @@ pub(super) async fn load_queue_control_batches(
     if order_ids.is_empty() && peer_ids.is_empty() {
         return Ok(BTreeMap::new());
     }
+    use sqlx::{Connection, TransactionManager, postgres::PgTransactionManager};
+    let mut conn = pool.acquire().await.map_err(|_| ProductionMapError::StoreFailed)?;
+    if order_ids.len() == 1 && peer_ids.is_empty() {
+        return read_queue_batches(&mut conn, &order_ids, peer_ids).await;
+    }
+    let mut tx = if PgTransactionManager::get_transaction_depth(&conn) == 0 {
+        conn.begin_with("BEGIN READ ONLY").await
+    } else {
+        conn.begin().await
+    }.map_err(|_| ProductionMapError::StoreFailed)?;
+    let batches = read_queue_batches(&mut tx, &order_ids, peer_ids).await?;
+    // Roll back the local work_mem override even inside a page savepoint.
+    tx.rollback().await.map_err(|_| ProductionMapError::StoreFailed)?;
+    Ok(batches)
+}
+
+pub(super) async fn read_queue_batches(
+    conn: &mut sqlx::PgConnection,
+    order_ids: &[String],
+    peer_ids: &[String],
+) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
+    if order_ids.len() > 1 || !peer_ids.is_empty() {
+        sqlx::query("SELECT set_config('work_mem', '16MB', true)
+                     WHERE pg_size_bytes(current_setting('work_mem')) < 16777216")
+            .execute(&mut *conn).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    }
     // Keep peers partitioned by every persisted input to chain::ProjectionMap::route.
     // Raw values deliberately distinguish even more cases than the route cache.
     // Detail rows retain their full identity and chronological order.
@@ -206,30 +232,11 @@ pub(super) async fn load_queue_control_batches(
     let predicate = if peer_ids.is_empty() { "batch.order_id = ANY($1)" } else { WITH_PEERS };
     let sql = format!("{SELECT_ORDER_PROGRESS_BATCHES} WHERE {predicate}
         ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC");
-    let mut query = sqlx::query_as::<_, ProgressBatchRow>(&sql).bind(&order_ids);
+    let mut query = sqlx::query_as::<_, ProgressBatchRow>(&sql).bind(order_ids);
     if !peer_ids.is_empty() {
         query = query.bind(peer_ids);
     }
-    let rows = if order_ids.len() == 1 && peer_ids.is_empty() {
-        query.fetch_all(pool).await.map_err(|_| ProductionMapError::StoreFailed)?
-    } else {
-        // The full WIP rows are wide. Keep this sort's budget on its own connection
-        // for just this read, and respect larger preconfigured budgets.
-        use sqlx::{Connection, TransactionManager, postgres::PgTransactionManager};
-        let mut conn = pool.acquire().await.map_err(|_| ProductionMapError::StoreFailed)?;
-        let mut tx = if PgTransactionManager::get_transaction_depth(&conn) == 0 {
-            conn.begin_with("BEGIN READ ONLY").await
-        } else {
-            conn.begin().await
-        }.map_err(|_| ProductionMapError::StoreFailed)?;
-        sqlx::query("SELECT set_config('work_mem', '16MB', true)
-                     WHERE pg_size_bytes(current_setting('work_mem')) < 16777216")
-            .execute(&mut *tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-        let rows = query.fetch_all(&mut *tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-        // Roll back the local work_mem override even inside a page savepoint.
-        tx.rollback().await.map_err(|_| ProductionMapError::StoreFailed)?;
-        rows
-    };
+    let rows = query.fetch_all(conn).await.map_err(|_| ProductionMapError::StoreFailed)?;
     let mut batches = BTreeMap::new();
     for row in rows {
         let batch = progress_batch_from_row(row)?;

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use sqlx::PgPool;
 
+mod batch_snapshot;
 mod delta_queues;
 mod output_stats;
 
@@ -306,6 +307,7 @@ use self::wip_query_helpers::load_wip_progress_batches;
 #[derive(Clone)]
 pub struct PostgresProductionMapStore {
     pool: PgPool,
+    batch_snapshot: std::sync::Arc<batch_snapshot::BatchCache>,
     snapshot_queues: std::sync::Arc<tokio::sync::Mutex<delta_queues::QueueCache>>,
     // Replays pre-optimization reads for DB parity and A/B benchmarks only.
     #[cfg(test)]
@@ -317,6 +319,7 @@ impl PostgresProductionMapStore {
         Self {
             pool,
             snapshot_queues: Default::default(),
+            batch_snapshot: Default::default(),
             #[cfg(test)]
             legacy_queue_reads: false,
         }

@@ -216,7 +216,7 @@ impl ProductionMapService {
                 }
             },
             self.store.order_run_sessions_for_orders(&detail_order_ids),
-            self.store.queue_control_batches(&detail_order_ids, &peer_order_ids),
+            self.store.queue_batch_snapshot(&detail_order_ids, &peer_order_ids),
             async {
                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
                     self.store.opening_wip_records_for_orders(&opening_order_ids).await
@@ -279,7 +279,7 @@ impl ProductionMapService {
                     .unwrap_or_default();
                 let batches = progress_batches_by_order
                     .get(&map.id)
-                    .map(Vec::as_slice)
+                    .map(|rows| rows.as_slice())
                     .unwrap_or_default();
                 let opening = opening_wip_by_order
                     .get(&map.id)
@@ -399,7 +399,7 @@ impl ProductionMapService {
                 };
                 let batches = progress_batches_by_order
                     .get(order_id.trim())
-                    .map(Vec::as_slice)
+                    .map(|rows| rows.as_slice())
                     .unwrap_or_default();
                 let opening_wip_records = opening_wip_by_order
                     .get(order_id.trim())
