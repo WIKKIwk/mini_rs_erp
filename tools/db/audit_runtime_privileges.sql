@@ -44,6 +44,21 @@ BEGIN
         IF hardened AND relation.relowner <> owner_oid THEN
             RAISE EXCEPTION 'unexpected owner on %', relation.relname;
         END IF;
+        -- The queue reader may inspect committed keys only. The owner trigger
+        -- alone appends/prunes keys and drives the maintenance sequence.
+        IF relation.relname = 'mini_queue_snapshot_sweep' THEN
+            IF has_sequence_privilege(runtime_role, relation.oid, 'USAGE,SELECT,UPDATE') THEN
+                RAISE EXCEPTION 'runtime can access queue journal sweep';
+            END IF;
+            CONTINUE;
+        END IF;
+        IF relation.relname = 'mini_queue_snapshot_keys' THEN
+            IF NOT has_table_privilege(runtime_role, relation.oid, 'SELECT')
+               OR has_table_privilege(runtime_role, relation.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER') THEN
+                RAISE EXCEPTION 'runtime queue journal must be read-only';
+            END IF;
+            CONTINUE;
+        END IF;
         IF relation.relkind = 'S' THEN
             IF NOT has_sequence_privilege(runtime_role, relation.oid, 'USAGE')
                OR NOT has_sequence_privilege(runtime_role, relation.oid, 'SELECT')
@@ -92,6 +107,14 @@ BEGIN
     FOR relation IN SELECT p.oid, p.proname, p.proowner, p.prosecdef, p.proconfig, p.proacl
         FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'mini\_%'
     LOOP
+        IF relation.proname = 'mini_record_queue_key' THEN
+            IF has_function_privilege(runtime_role, relation.oid, 'EXECUTE')
+               OR NOT relation.prosecdef OR relation.proowner IS DISTINCT FROM owner_oid
+               OR NOT COALESCE(relation.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'], false) THEN
+                RAISE EXCEPTION 'unsafe queue journal trigger';
+            END IF;
+            CONTINUE;
+        END IF;
         IF NOT has_function_privilege(runtime_role, relation.oid, 'EXECUTE') THEN
             RAISE EXCEPTION 'runtime function EXECUTE missing on %', relation.proname;
         END IF;
