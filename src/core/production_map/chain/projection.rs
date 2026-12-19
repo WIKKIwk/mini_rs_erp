@@ -51,9 +51,20 @@ impl<'a> ProjectionMap<'a> {
         if !self.cached {
             return linear_work_stages(self.map);
         }
-        self.stages
-            .get_or_init(|| linear_work_stages(self.map))
-            .clone()
+        self.cached_stages().to_vec()
+    }
+
+    fn cached_stages(&self) -> &[ChainStage] {
+        self.stages.get_or_init(|| linear_work_stages(self.map))
+    }
+
+    pub(crate) fn is_final_work_stage_node(&self, node: &str) -> bool {
+        if !self.cached {
+            return is_final_work_stage_node(self.map, node);
+        }
+        self.cached_stages().iter().any(|stage| {
+            stage.node_id.trim() == node.trim() && stage.apparatus_id.is_some()
+        }) && first_regular_stage(self.map, self.next_stages(node)).is_none()
     }
 
     pub(crate) fn work_stage(&self, station: &str, node: &str) -> Option<ChainStage> {

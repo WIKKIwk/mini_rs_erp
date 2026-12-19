@@ -40,7 +40,7 @@ impl ProductionMapService {
         };
         let stage_node_id = stage.node_id.clone();
         let rezka_total_waste_only = station.is_rezka
-            && !chain::is_final_work_stage_node(order_map, &stage_node_id);
+            && !projection.is_final_work_stage_node(&stage_node_id);
         let stage_work = super::super::stage_execution::work_control_projected(
             projection,
             station.storage_key,
@@ -245,7 +245,7 @@ impl ProductionMapService {
                         let is_final_stage = if stage_node_id.trim().is_empty() {
                             chain::is_final_work_stage_station(order_map, station.storage_key)
                         } else {
-                            chain::is_final_work_stage_node(order_map, &stage_node_id)
+                            !rezka_total_waste_only
                         };
                         complete_requires_full_report =
                             is_final_stage && !has_unprocessed_previous_wips;

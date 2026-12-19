@@ -57,6 +57,28 @@ fn fixture_batch(order: &str, index: usize) -> OrderProgressBatch {
 }
 
 #[test]
+fn projected_final_stage_matches_concrete_occurrences_and_selected_rolls() {
+    let mut map = fixture_map(1, 4);
+    // A later occurrence of the same machine makes the first cut intermediate.
+    assert!(!chain::is_final_work_stage_node(&map, "cut1"));
+    assert!(chain::is_final_work_stage_node(&map, "later-cut"));
+    for branch in ["", pm::flexo_lak::SELECTED_ROLLS, pm::flexo_lak::RETAINED_ROLLS] {
+        map.edges.last_mut().unwrap().branch = branch.to_string();
+        let view = ProjectionMap::new(&map);
+        assert_eq!(view.is_final_work_stage_node("cut1"), !branch.is_empty());
+        for node in ["cut1", " cut1 ", "later-cut", "lam1", "start", "missing", ""] {
+            for _ in 0..2 {
+                assert_eq!(
+                    view.is_final_work_stage_node(node),
+                    chain::is_final_work_stage_node(&map, node),
+                    "node={node:?} branch={branch:?}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn cached_routes_topology_and_stage_statuses_match_reference() {
     let maps = (0..6).map(|i| fixture_map(i, i)).collect::<Vec<_>>();
     let mut batches = BTreeMap::new();
@@ -156,6 +178,12 @@ fn cached_routes_topology_and_stage_statuses_match_reference() {
                 compared += 2;
             }
             assert_eq!(format!("{:?}", view.stages()), expected_stages[i]);
+            for node in &map.nodes {
+                assert_eq!(
+                    view.is_final_work_stage_node(&node.id),
+                    chain::is_final_work_stage_node(map, &node.id)
+                );
+            }
             for station in [LAM, CUT, CUT2, "missing"] {
                 assert_eq!(
                     view.previous_stations(station),
