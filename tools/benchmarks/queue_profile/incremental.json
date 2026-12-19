@@ -1,0 +1,194 @@
+{
+  "before": {
+    "start": {
+      "method_to_notify": [
+        39.853,
+        54.776,
+        54.776
+      ],
+      "notify_to_decode": [
+        132.8,
+        139.308,
+        139.308
+      ],
+      "method_to_frame": [
+        176.867,
+        191.596,
+        191.596
+      ],
+      "http": [
+        162.791,
+        184.826,
+        184.826
+      ]
+    },
+    "cancel": {
+      "method_to_notify": [
+        10.811,
+        16.799,
+        16.799
+      ],
+      "notify_to_decode": [
+        127.059,
+        137.896,
+        137.896
+      ],
+      "method_to_frame": [
+        145.499,
+        157.749,
+        157.749
+      ],
+      "http": [
+        11.805,
+        17.775,
+        17.775
+      ]
+    },
+    "all_applied": [
+      175.687,
+      219.351,
+      249.1
+    ],
+    "revisions_per_action": 1,
+    "validated_deliveries": 20000,
+    "seconds": 4.303,
+    "erp_cpu_seconds": 4.6806,
+    "erp_cpu_pct": 108.8,
+    "erp_peak_mib": 618.36,
+    "sql_calls": 42101,
+    "sql_ms": 1115.6768,
+    "journal_reads": 20,
+    "account_checks": 40160,
+    "map_json_calls": 150,
+    "map_json_rows": 25810,
+    "delta_json_bytes": 37570000
+  },
+  "candidate": {
+    "start": {
+      "method_to_notify": [
+        41.675,
+        53.595,
+        53.595
+      ],
+      "notify_to_decode": [
+        106.668,
+        137.155,
+        137.155
+      ],
+      "method_to_frame": [
+        156.951,
+        186.781,
+        186.781
+      ],
+      "http": [
+        171.948,
+        197.06,
+        197.06
+      ]
+    },
+    "cancel": {
+      "method_to_notify": [
+        12.081,
+        15.41,
+        15.41
+      ],
+      "notify_to_decode": [
+        114.49,
+        141.317,
+        141.317
+      ],
+      "method_to_frame": [
+        135.125,
+        159.521,
+        159.521
+      ],
+      "http": [
+        13.122,
+        16.486,
+        16.486
+      ]
+    },
+    "all_applied": [
+      175.226,
+      218.313,
+      244.547
+    ],
+    "revisions_per_action": 1,
+    "validated_deliveries": 20000,
+    "seconds": 4.284,
+    "erp_cpu_seconds": 4.5569,
+    "erp_cpu_pct": 106.4,
+    "erp_peak_mib": 626.78,
+    "sql_calls": 42102,
+    "sql_ms": 1111.2246,
+    "journal_reads": 20,
+    "account_checks": 40160,
+    "map_json_calls": 150,
+    "map_json_rows": 25810,
+    "delta_json_bytes": 37568000
+  },
+  "repeat": {
+    "start": {
+      "method_to_notify": [
+        34.802,
+        47.834,
+        47.834
+      ],
+      "notify_to_decode": [
+        124.019,
+        138.049,
+        138.049
+      ],
+      "method_to_frame": [
+        165.227,
+        177.592,
+        177.592
+      ],
+      "http": [
+        158.143,
+        174.484,
+        174.484
+      ]
+    },
+    "cancel": {
+      "method_to_notify": [
+        8.136,
+        10.243,
+        10.243
+      ],
+      "notify_to_decode": [
+        126.27,
+        139.047,
+        139.047
+      ],
+      "method_to_frame": [
+        142.154,
+        153.033,
+        153.033
+      ],
+      "http": [
+        9.12,
+        11.156,
+        11.156
+      ]
+    },
+    "all_applied": [
+      167.971,
+      207.531,
+      240.453
+    ],
+    "revisions_per_action": 1,
+    "validated_deliveries": 20000,
+    "seconds": 4.116,
+    "erp_cpu_seconds": 4.5723,
+    "erp_cpu_pct": 111.1,
+    "erp_peak_mib": 720.61,
+    "sql_calls": 42100,
+    "sql_ms": 1088.8008,
+    "journal_reads": 20,
+    "account_checks": 40160,
+    "map_json_calls": 150,
+    "map_json_rows": 25810,
+    "delta_json_bytes": 37580000
+  }
+}
