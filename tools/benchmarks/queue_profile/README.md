@@ -35,3 +35,44 @@ samples of the snapshot builder, 601 of `snapshot_order_action_control`,
 `stage_node_ids_match_for_map`. These are nested frame counts across
 threads. They overlap, include possible waits, and cannot be converted
 directly into milliseconds. This points to route traversal as a candidate for direct timing.
+
+## Running the probes on a disposable copy
+
+The [timing patch](timings.patch) is for this source revision and a private
+benchmark only. Apply to a clean export. No normal ERP target loads it.
+
+```sh
+set -eu
+umask 077
+scratch=$(mktemp -d)
+git archive aeba4f19 Cargo.toml Cargo.lock src crates third_party migrations | tar -x -C "$scratch"
+patch_file="$PWD/tools/benchmarks/queue_profile/timings.patch"
+(cd "$scratch" && git apply --check "$patch_file" && git apply "$patch_file")
+printf '\n[[bin]]\nname = "queue_profile_erp"\npath = "src/main.rs"\n' >> "$scratch/Cargo.toml"
+accord-ssd erp cargo build --release --locked --offline --manifest-path "$scratch/Cargo.toml" \
+    --target-dir "$PWD/target" --bin queue_profile_erp
+```
+
+Run the resulting binary only in the isolated test environment, with stderr
+directed to a private file. Lines beginning with `qp` contain Unix
+microseconds, a stage name and numerical fields. They contain no order,
+apparatus or account identifiers. Use a single writer, a common local clock
+and a barrier between actions. Sort on timestamp. Partition by client request
+start and check the final revision against V2 before calculating durations.
+
+* `invalidate`, `miss`, `discard`, `accept`, `window_ready` and `diff` record
+  the relevant revision. The first two map reads report candidate and peer
+  row counts. SQLx fetch includes transfer and decoding JSON values.
+* Each `sent` timestamp follows one socket send. Its fields are revision,
+  lock request, lock acquired, current window returned and frame prepared,
+  all but revision in Unix microseconds. A send returning does not establish
+  delivery to a device. Match the revision to the client observations.
+* Subtract each pair of `sum_*` counter readings enclosing a station loop.
+  The fields are process-wide call count and inclusive elapsed nanoseconds
+  measured with Rust `Instant`. Other tasks executing these functions in
+  the same interval may contribute. Child costs overlap parents. The probes
+  include synchronous logging and timers, so compare against the plain run.
+
+The `discard` probe marks the point immediately **before** the revision
+test. A build is rejected only when a later miss supersedes it without
+an intervening `accept`. The accepted build passes the same test.

@@ -1,0 +1,531 @@
+--- a/src/core/production_map/chain/mod.rs
++++ b/src/core/production_map/chain/mod.rs
+@@ -29,6 +29,7 @@
+ }
+
+ pub fn linear_work_stages(map: &ProductionMapDefinition) -> Vec<ChainStage> {
++    let _probe = crate::qp::timer(3);
+     let mut stages = Vec::new();
+     let mut seen_stage_ids = BTreeSet::<String>::new();
+     let mut seen_apparatus = false;
+@@ -237,6 +238,7 @@
+     map: &ProductionMapDefinition,
+     stage_node_id: &str,
+ ) -> Option<ChainStage> {
++    let _probe = crate::qp::timer(4);
+     let selected = super::flexo_lak::selected_roll_stage(map);
+     next_work_stages_for_node(map, stage_node_id)
+         .into_iter()
+@@ -251,6 +253,7 @@
+ }
+
+ pub fn is_final_work_stage_node(map: &ProductionMapDefinition, stage_node_id: &str) -> bool {
++    let _probe = crate::qp::timer(2);
+     linear_work_stages(map)
+         .iter()
+         .any(|stage| stage.node_id.trim() == stage_node_id.trim() && stage.apparatus_id.is_some())
+--- a/src/core/production_map/chain/stages_for_node.rs
++++ b/src/core/production_map/chain/stages_for_node.rs
+@@ -146,6 +146,7 @@
+ }
+
+ fn reachable_node_ids(map: &ProductionMapDefinition) -> Vec<String> {
++    let _probe = crate::qp::timer(5);
+     let Some(start_id) = map
+         .nodes
+         .iter()
+@@ -170,6 +171,7 @@
+ }
+
+ fn route_successors<'a>(map: &'a ProductionMapDefinition, node_id: &str) -> Vec<&'a str> {
++    let _probe = crate::qp::timer(6);
+     let Some(node) = map.nodes.iter().find(|node| node.id == node_id) else {
+         return Vec::new();
+     };
+--- a/src/core/production_map/queue/service_parts/queue_action_controls_for_apparatus.rs
++++ b/src/core/production_map/queue/service_parts/queue_action_controls_for_apparatus.rs
+@@ -131,6 +131,7 @@
+         BTreeMap<String, BTreeMap<String, ApparatusQueueOrderActionControl>>,
+         ProductionMapError,
+     > {
++        crate::qp::mark("settings", 0);
+         let stage_controls = self.store.stage_order_control_states().await?;
+         let qolip_start_settings = self.store.qolip_start_settings().await?;
+         let owned_projections = projections.is_none().then(|| {
+@@ -141,6 +142,7 @@
+         let projections = projections.unwrap_or_else(|| {
+             owned_projections.as_deref().expect("standalone projections are initialized")
+         });
++        crate::qp::mark("scope", 0);
+         let mut queue_orders_by_apparatus = queue_order_ids_by_projection(projections);
+         apparatus::filter_unselected_print_orders(
+             maps,
+@@ -192,6 +194,7 @@
+         }
+         let peer_order_ids: Vec<_> = peer_orders.into_iter().collect();
+         let opening_order_ids = detail_order_ids.iter().chain(&peer_order_ids).cloned().collect::<Vec<_>>();
++        crate::qp::mark("details", detail_order_ids.len() as u64);
+         let opening_wip_query = OpeningWipQuery {
+             order_id: String::new(),
+             wip_status: None,
+@@ -235,6 +238,7 @@
+             self.store.apparatus_downtimes(),
+             self.store.apparatus_schedule_reservations(),
+         );
++        crate::qp::mark("details_end", 0);
+         let downtimes = downtimes?;
+         let reservations = reservations?;
+         let material_assignments = material_assignments?;
+@@ -262,6 +266,7 @@
+                 .or_default()
+                 .push(record);
+         }
++        crate::qp::mark("stage_work", 0);
+         let stage_work_by_order = projections
+             .iter()
+             .filter(|projection| {
+@@ -299,6 +304,7 @@
+                 )
+             })
+             .collect::<BTreeMap<_, _>>();
++        crate::qp::mark("indexes", 0);
+         let mut active_sessions_by_order_apparatus =
+             HashMap::<(&str, &str), &OrderRunSession>::new();
+         for sessions in active_sessions_by_order.values() {
+@@ -338,6 +344,8 @@
+                 )
+             })
+             .collect::<HashMap<_, _>>();
++        crate::qp::mark("stations", 0);
++        crate::qp::totals();
+         let known_keys = sequences
+             .keys()
+             .map(String::as_str)
+@@ -408,6 +416,7 @@
+                 let active_session = active_sessions_by_order_apparatus
+                     .get(&(order_id.trim(), storage_key.as_str()))
+                     .copied();
++                let _input = crate::qp::timer(7);
+                 order_inputs.push(queue_control_order_input(
+                     order_id.trim(),
+                     projection,
+@@ -491,6 +500,8 @@
+                 result.insert(storage_key, apparatus_controls);
+             }
+         }
++        crate::qp::mark("stations_end", 0);
++        crate::qp::totals();
+         Ok(result)
+     }
+ }
+--- a/src/core/production_map/queue/service_parts/snapshot_order_action_control.rs
++++ b/src/core/production_map/queue/service_parts/snapshot_order_action_control.rs
+@@ -5,6 +5,7 @@
+         input: &QueueControlOrderInput<'_>,
+         capacity: &ExecutionCapacity<'_>,
+     ) -> Result<Option<ApparatusQueueOrderActionControl>, ProductionMapError> {
++        let _control = crate::qp::timer(0);
+         let order_id = input.order_id;
+         let order_map = input.order_map;
+         let workflow = crate::core::production_map::flexo_lak::for_order(station.canonical, order_map);
+@@ -39,8 +40,10 @@
+             return Ok(None);
+         };
+         let stage_node_id = stage.node_id.clone();
++        let rezka_timer = crate::qp::timer(1);
+         let rezka_total_waste_only = station.is_rezka
+             && !chain::is_final_work_stage_node(order_map, &stage_node_id);
++        drop(rezka_timer);
+         let stage_work = super::super::stage_execution::work_control_projected(
+             projection,
+             station.storage_key,
+--- a/src/core/production_map/service_parts/build_production_snapshot_in_scope.rs
++++ b/src/core/production_map/service_parts/build_production_snapshot_in_scope.rs
+@@ -4,6 +4,7 @@
+         scope: Option<&WorkerSnapshotScope>,
+         previous: Option<&ProductionMapLiveSnapshot>,
+     ) -> Result<ProductionMapLiveSnapshot, ProductionMapError> {
++        crate::qp::mark("build", 0);
+         let (
+             raw_maps,
+             (stored_sequences, sequence_revisions),
+@@ -27,12 +28,14 @@
+             )?;
+             (maps, sequences, states, controls, None)
+         };
++        crate::qp::mark("inputs", raw_maps.len() as u64);
+         let stage_order_controls = self.store.stage_order_control_states().await?;
+         let canonical_apparatuses = self.snapshot_canonical_apparatuses().await;
+
+         // One immutable topology cache serves every phase of this rebuild.
+         // Queue visibility, sequence versions, controls and presentation must
+         // not independently traverse the same dependency maps.
++        crate::qp::mark("project", 0);
+         let projections = raw_maps
+             .iter()
+             .map(|map| self.projection_map(map))
+@@ -59,7 +62,9 @@
+             &stored_sequences,
+             &frozen_order_ids,
+         );
++        crate::qp::mark("holds", 0);
+         let holds = self.store.active_print_preflight_holds().await?;
++        crate::qp::mark("sequences", 0);
+         let sequence_versions = {
+             let mut sequence_versions = BTreeMap::new();
+             for canonical in &canonical_apparatuses {
+@@ -114,6 +119,7 @@
+             .map(|map| map.id.trim().to_string())
+             .filter(|order_id| !order_id.is_empty())
+             .collect::<Vec<_>>();
++        crate::qp::mark("join", order_ids.len() as u64);
+         let (queue_action_controls, queue_logs_by_order, lifecycles) = tokio::try_join!(
+             async {
+                 if let Some((ids, apparatus_ids)) = output_scope.as_ref() {
+@@ -146,6 +152,7 @@
+             self.store.production_order_lifecycles(&order_ids),
+         )?;
+
++        crate::qp::mark("joined", 0);
+         let output_maps = output_scope.as_ref().map(|(ids, _)| {
+             raw_maps
+                 .iter()
+@@ -153,6 +160,7 @@
+                 .cloned()
+                 .collect::<Vec<_>>()
+         });
++        crate::qp::mark("stage_states", 0);
+         let mut stage_states = stage_states_for_snapshot(
+             &projections,
+             output_scope.as_ref().map(|(ids, _)| ids),
+@@ -177,6 +185,7 @@
+                 }
+             }
+         }
++        crate::qp::mark("statuses", 0);
+         let order_statuses =
+             Self::order_status_details_from_lifecycles(&order_ids, &lifecycles, &order_controls)?;
+         for (apparatus, orders) in &mut visible_order_ids {
+@@ -221,6 +230,7 @@
+                     })
+             });
+         }
++        crate::qp::mark("frozen", 0);
+         let mut frozen_orders_by_apparatus =
+             Self::frozen_orders_by_apparatus(&order_controls, &queue_logs_by_order);
+         for stage in &stage_order_controls {
+@@ -236,10 +246,12 @@
+         }
+         drop(projections_by_order);
+         drop(projections);
++        crate::qp::mark("compile", 0);
+         let maps = compile_saved_maps_reusing_programs(
+             output_maps.unwrap_or(raw_maps),
+             previous.map(|snapshot| snapshot.maps.as_slice()),
+         );
++        crate::qp::mark("assemble", 0);
+         let mut snapshot = ProductionMapLiveSnapshot {
+             sequence_versions,
+             sequence_revisions,
+@@ -283,6 +295,7 @@
+             }
+         }
+         snapshot.sort_free_pick_visible_orders();
++        crate::qp::mark("built", 0);
+         Ok(snapshot)
+     }
+
+--- a/src/core/production_map/service_parts/resolve_canonical_apparatus.rs
++++ b/src/core/production_map/service_parts/resolve_canonical_apparatus.rs
+@@ -178,11 +178,13 @@
+
+     pub fn notify_live(&self) {
+         self.snapshot_cache.revision.fetch_add(1, Ordering::AcqRel);
++        crate::qp::mark("invalidate", self.snapshot_revision());
+         let _ = self.live_notify.send(ProductionMapLiveEvent::Invalidate);
+     }
+
+     pub fn notify_live_delta(&self, delta: ProductionMapLiveDelta) {
+         self.snapshot_cache.revision.fetch_add(1, Ordering::AcqRel);
++        crate::qp::mark("broadcast", self.snapshot_revision());
+         let _ = self
+             .live_notify
+             .send(ProductionMapLiveEvent::Delta(std::sync::Arc::new(delta)));
+--- a/src/core/production_map/service_worker_snapshot.rs
++++ b/src/core/production_map/service_worker_snapshot.rs
+@@ -165,10 +165,13 @@
+                 entry
+             }
+         };
++        crate::qp::mark("lock_request", 0);
+         let mut cached = entry.lock().await;
+         loop {
++            crate::qp::mark("locked", self.snapshot_revision());
+             let revision = self.snapshot_revision();
+             if let Some(entry) = cached.as_ref().filter(|entry| entry.revision == revision) {
++                crate::qp::mark("hit", revision);
+                 return Ok((entry.snapshot.clone(), revision));
+             }
+             // An administrator may already have built this exact revision.
+@@ -183,15 +186,18 @@
+             {
+                 return Ok((global.snapshot.clone(), revision));
+             }
++            crate::qp::mark("miss", revision);
+             let snapshot = self
+                 .build_production_snapshot_in_scope(
+                     Some(&scope),
+                     cached.as_ref().map(|entry| entry.snapshot.as_ref()),
+                 )
+                 .await?;
++            crate::qp::mark("discard", revision);
+             if self.snapshot_revision() != revision {
+                 continue;
+             }
++            crate::qp::mark("accept", revision);
+             let snapshot = std::sync::Arc::new(snapshot);
+             *cached = Some(CachedProductionSnapshot {
+                 revision,
+@@ -211,6 +217,7 @@
+             self.store.snapshot_queues(),
+             self.store.order_control_states(),
+         )?;
++        crate::qp::mark("queues_ready", 0);
+         let mut extra = scope.history.iter().cloned().collect::<BTreeSet<_>>();
+         if scope.only_orders
+             && let Some((maps, apparatus_ids)) = self.store.order_snapshot_maps(&scope.history).await?
+@@ -232,10 +239,12 @@
+                     .map(|(id, _)| id.clone()),
+             );
+         }
++        crate::qp::mark("candidate_start", 0);
+         let candidates = self
+             .store
+             .maps_for_snapshot_scope(&scope.apparatus, &extra.iter().cloned().collect::<Vec<_>>())
+             .await?;
++        crate::qp::mark("candidate_end", candidates.len() as u64);
+         let canonical = self.snapshot_canonical_apparatuses().await;
+         let mut queue_orders = apparatus::queue_order_ids_by_apparatus(&candidates);
+         apparatus::filter_unselected_print_orders(&candidates, &canonical, &mut queue_orders);
+@@ -250,6 +259,7 @@
+         // Retain competing queue orders for these stations. Strict queue
+         // priority and roll-detached/re-entry blockers use the existing rules.
+         // Their expensive controls/stage status and programs are not built.
++        crate::qp::mark("peers_start", 0);
+         let maps = self
+             .store
+             .maps_for_snapshot_scope(
+@@ -257,6 +267,7 @@
+                 &order_ids.iter().cloned().collect::<Vec<_>>(),
+             )
+             .await?;
++        crate::qp::mark("peers_end", maps.len() as u64);
+         Ok(WorkerSnapshotInputs {
+             maps,
+             sequences,
+--- a/src/db/postgres_production_map/catalog/catalog.rs
++++ b/src/db/postgres_production_map/catalog/catalog.rs
+@@ -147,6 +147,7 @@
+     apparatus: &[String],
+     extra_order_ids: &[String],
+ ) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
++    crate::qp::mark("map_fetch", 0);
+     if apparatus.is_empty() && extra_order_ids.is_empty() {
+         return Ok(Vec::new());
+     }
+@@ -159,6 +160,7 @@
+          ) ORDER BY updated_at DESC, id ASC",
+     ).bind(apparatus).bind(extra_order_ids).fetch_all(pool).await
+         .map_err(|_| ProductionMapError::StoreFailed)?;
++    crate::qp::mark("map_values", rows.len() as u64);
+     Ok(rows.into_iter().filter_map(|payload| match serde_json::from_value(payload) {
+         Ok(map) => Some(map),
+         Err(error) => {
+--- a/src/http/handlers/admin/production_maps/order_page_parts/read_page.rs
++++ b/src/http/handlers/admin/production_maps/order_page_parts/read_page.rs
+@@ -274,16 +274,19 @@
+             .collect::<Vec<_>>();
+         (ids, customers, None, revision, existing_ids.clone())
+     } else {
++        crate::qp::mark("page_start", 0);
+         let (snapshot, revision) = state
+             .production_maps
+             .worker_snapshot_shared_with_revision(&[apparatus.clone()], &[])
+             .await
+             .map_err(production_map_error)?;
++        crate::qp::mark("page_snapshot", revision);
+         let snapshot = super::super::training::merge_worker_training_snapshot_shared(
+             &state, &principal, snapshot,
+         )
+         .await
+         .map_err(super::super::training::training_workspace_error)?;
++        crate::qp::mark("customers", 0);
+         // An unfiltered lightweight page needs customer fallbacks only for its
+         // selected rows. One old order outside the page must not force an
+         // archive lookup before the first twenty current rows are selected.
+@@ -292,6 +295,7 @@
+         } else {
+             production_map_order_customers(&state, &snapshot.maps).await
+         };
++        crate::qp::mark("filter", 0);
+         let by_id = snapshot
+             .maps
+             .iter()
+@@ -344,6 +348,7 @@
+         let existing_ids = by_id.keys().map(|id| id.to_string()).collect();
+         (ids, customers, Some(snapshot), revision, existing_ids)
+     };
++    crate::qp::mark("paginate", 0);
+     let page_version = version(&scope, &epoch, revision, &pending_version);
+     let start = offset(&query.cursor, &page_version)?;
+     let pending = pending
+@@ -396,7 +401,9 @@
+     if state.production_maps.snapshot_revision() != revision {
+         return Err(conflict("order_page_changed"));
+     }
++    crate::qp::mark("documents", 0);
+     let document_numbers = page_document_numbers(state, &selected).await?;
++    crate::qp::mark("payload", 0);
+     let mut payload = if query.projection == SEQUENCE_LIST_PROJECTION {
+         if !snapshot.sequence_versions.contains_key(apparatus)
+             || !snapshot
+@@ -457,6 +464,7 @@
+         return Err(conflict("order_page_changed"));
+     }
+     payload["ok"] = true.into();
++    crate::qp::mark("payload_end", 0);
+     let (epoch, revision) = wire.unwrap_or((epoch, revision));
+     let validator = response_version(&page_version);
+     payload["epoch"] = epoch.into();
+--- a/src/http/handlers/admin/production_maps/page_live.rs
++++ b/src/http/handlers/admin/production_maps/page_live.rs
+@@ -219,6 +219,7 @@
+         }
+         // Domain projections can retry internally while writes continue. The
+         // outer revision retry bound alone cannot bound that nested wait.
++        crate::qp::mark("window", 0);
+         let next = Arc::new(
+             read_before_deadline(
+                 tokio::time::Instant::now() + READ_TIMEOUT,
+@@ -226,6 +227,7 @@
+             )
+             .await?,
+         );
++        crate::qp::mark("window_ready", next.revision);
+         if let Some(previous) = self.current.replace(next.clone()) {
+             self.history.push_back(previous);
+         }
+@@ -384,6 +386,7 @@
+     if let Some(frame) = cached.get(&key) {
+         return frame.clone();
+     }
++    crate::qp::mark("diff", after.revision);
+     let mut payload = json!({
+         "ok":true, "window":id, "epoch":after.epoch,
+         "base_version":before.version, "version":after.version, "rev":after.revision,
+@@ -416,11 +419,13 @@
+             .collect::<Vec<_>>();
+         payload["changes"] = json!(changes);
+     }
++    crate::qp::mark("json", 0);
+     let mut frame = json_research::value_to_string(&payload);
+     if frame.len() > MAX_DELTA_BYTES {
+         frame = json_research::value_to_string(&json!({"ok":true,"type":"page_window_resync","window":id,
+             "epoch":after.epoch,"rev":after.revision,"version":after.version}));
+     }
++    crate::qp::mark("encoded", frame.len() as u64);
+     let frame: Arc<str> = frame.into();
+     if cached.len() < 8
+         && cached.values().map(|value| value.len()).sum::<usize>() + frame.len() <= MAX_DELTA_BYTES
+--- a/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
++++ b/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
+@@ -6,7 +6,9 @@
+ ) -> UpdateStatus {
+     let mut pending = false;
+     for sub in subscriptions {
++        let entered = crate::qp::now();
+         let mut feed = sub.feed.lock().await;
++        let acquired = crate::qp::now();
+         let current = match feed.current(state, principal, &sub.request).await {
+             Ok(current) => current,
+             Err(error)
+@@ -24,6 +26,7 @@
+                 return UpdateStatus::Closed;
+             }
+         };
++        let read = crate::qp::now();
+         let baseline = sub
+             .baseline
+             .clone()
+@@ -32,7 +35,11 @@
+         let initial = sub.baseline.is_none();
+         if let Some(before) = baseline {
+             if before.version != current.version {
+-                if !send(socket, &prepared(&before, &current, &sub.request.id).await).await {
++                let message = prepared(&before, &current, &sub.request.id).await;
++                let ready = crate::qp::now();
++                let sent = send(socket, &message).await;
++                eprintln!("qp {} sent {} {entered} {acquired} {read} {ready}", crate::qp::now(), current.revision);
++                if !sent {
+                     return UpdateStatus::Closed;
+                 }
+             }
+--- a/src/http/handlers/admin/production_maps/queue_action_response_control.rs
++++ b/src/http/handlers/admin/production_maps/queue_action_response_control.rs
+@@ -15,11 +15,13 @@
+         let scope = super::order_scan_bootstrap::authorization_scope(state, principal, apparatus)
+             .await
+             .ok()?;
++        crate::qp::mark("ack_start", 0);
+         let (snapshot, revision) = state
+             .production_maps
+             .worker_snapshot_shared_with_revision(&[apparatus.to_string()], &[order_id.to_string()])
+             .await
+             .ok()?;
++        crate::qp::mark("ack_ready", revision);
+         let control = snapshot
+             .queue_action_controls
+             .get(apparatus)?
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,4 @@
++mod qp;
+ pub mod ai;
+ pub mod app;
+ #[cfg(test)]
+--- /dev/null
++++ b/src/qp.rs
+@@ -0,0 +1,33 @@
++//! Only for an isolated, single-writer benchmark. No payloads or order IDs.
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::time::{Instant, SystemTime, UNIX_EPOCH};
++
++pub fn now() -> u64 {
++    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as u64
++}
++
++pub fn mark(label: &str, value: u64) {
++    eprintln!("qp {} {label} {value}", now());
++}
++
++// Aggregate nested hot calls instead of doing I/O for every graph visit.
++// Deltas between two reports are process-wide, including overlapping tasks.
++static NAMES: [&str; 8] = ["control", "rezka", "final", "linear", "next", "reachable", "successors", "input"];
++static COUNTS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
++static TIMES: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
++
++pub struct Timer(usize, Instant);
++pub fn timer(i: usize) -> Timer {
++    Timer(i, Instant::now())
++}
++impl Drop for Timer {
++    fn drop(&mut self) {
++        TIMES[self.0].fetch_add(self.1.elapsed().as_nanos() as u64, Relaxed);
++        COUNTS[self.0].fetch_add(1, Relaxed);
++    }
++}
++pub fn totals() {
++    for (i, key) in NAMES.iter().enumerate() {
++        eprintln!("qp {} sum_{key} {} {}", now(), COUNTS[i].load(Relaxed), TIMES[i].load(Relaxed));
++    }
++}
