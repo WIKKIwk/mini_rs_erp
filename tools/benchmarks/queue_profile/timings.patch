@@ -237,7 +237,7 @@
 
 --- a/src/core/production_map/service_parts/resolve_canonical_apparatus.rs
 +++ b/src/core/production_map/service_parts/resolve_canonical_apparatus.rs
-@@ -178,11 +178,13 @@
+@@ -178,6 +178,7 @@
 
      pub fn notify_live(&self) {
          self.snapshot_cache.revision.fetch_add(1, Ordering::AcqRel);
@@ -245,6 +245,7 @@
          let _ = self.live_notify.send(ProductionMapLiveEvent::Invalidate);
      }
 
+@@ -184,5 +185,6 @@
      pub fn notify_live_delta(&self, delta: ProductionMapLiveDelta) {
          self.snapshot_cache.revision.fetch_add(1, Ordering::AcqRel);
 +        crate::qp::mark("broadcast", self.snapshot_revision());
