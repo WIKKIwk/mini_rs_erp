@@ -27,6 +27,7 @@ sonic-json-research = ["sonic-json"]
 verification = ["dep:tower"]
 
 [dependencies]
+deltasync = { git = "https://github.com/WIKKIwk/deltasync.git", rev = "b9d0d27540fe5662453bb72a5b654e1613f7a4f5", default-features = false }
 mini_rs_apparatus_contract = { path = "crates/mini_rs_apparatus_contract" }
 mini_rs_domain_types = { path = "crates/mini_rs_domain_types" }
 mini_rs_gscale_domain = { path = "crates/mini_rs_gscale_domain" }

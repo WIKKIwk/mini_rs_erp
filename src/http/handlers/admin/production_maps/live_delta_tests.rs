@@ -15,6 +15,65 @@ fn replay_view(revision: u64, scope: &str) -> LiveView {
     }
 }
 
+#[test]
+fn admin_and_worker_send_the_same_compact_move_and_state_change() {
+    let station = "apparatus:default:press";
+    let mut before = replay_view(10, "scope");
+    let mut after = replay_view(11, "scope");
+    for view in [&mut before, &mut after] {
+        let snapshot = Arc::make_mut(&mut view.snapshot);
+        let mut ids: Vec<_> = (0..32).map(|i| format!("order-{i:06}")).collect();
+        let mut status = "pending";
+        if view.revision == 11 {
+            ids.rotate_right(1);
+            status = "in_progress";
+        }
+        snapshot.sequences.insert(station.into(), ids);
+        snapshot.queue_states.insert(
+            station.into(),
+            BTreeMap::from([("order-000031".into(), status.into())]),
+        );
+    }
+    let admin = snapshot_patch_for_protocol(&before.snapshot, &after.snapshot, true);
+    let worker = worker_list::patch(&before, &after);
+    for field in ["sequences", "queue_states"] {
+        assert_eq!(worker[field], admin[field]);
+    }
+    assert!(!worker.contains_key("maps"));
+    assert!(!worker.contains_key("queue_action_controls"));
+    let legacy = snapshot_patch_for_protocol(&before.snapshot, &after.snapshot, false);
+    assert_eq!(legacy["sequences"]["upsert"][station][0], "order-000031");
+    assert!(legacy["sequences"].get("edit").is_none());
+
+    // These two wire frames are consumed by V2's deltasync_queue_test.
+    for (projection, patch) in [("admin", admin), ("worker", worker)] {
+        let delta = super::super::live_feed::PreparedDelta::for_protocol(
+            "epoch",
+            "scope",
+            10,
+            11,
+            json!(patch).to_string().into(),
+            true,
+        );
+        let frame: Value = serde_json::from_str(delta.frame(10).as_str()).unwrap();
+        assert_eq!(frame["protocol"], "state_delta_v2");
+        assert_eq!(
+            frame["patch"]["sequences"]["edit"][station],
+            json!({"base_len":32, "len":32, "base_hash":"a5d10d5e2fa29a29",
+                   "hash":"ac4eaf17e1048651", "ops":[[0,31,1],[0,0,31]]})
+        );
+        let change = &frame["patch"]["queue_states"];
+        assert_eq!(
+            change["scopes"][station]["upsert"]["order-000031"],
+            "in_progress"
+        );
+        if projection == "worker" {
+            assert_eq!(&frame["patch"]["worker_display_states"], change);
+        }
+        println!("{projection}={frame}");
+    }
+}
+
 #[tokio::test]
 async fn same_revision_assignment_roundtrip_cannot_reuse_or_replay_other_scope() {
     use crate::config::AppConfig;
