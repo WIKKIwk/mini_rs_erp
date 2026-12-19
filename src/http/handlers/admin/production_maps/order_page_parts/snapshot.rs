@@ -4,9 +4,7 @@ use crate::db::{
     postgres::canonical_apparatus_service,
     postgres_calculate_order::PostgresCalculateOrderStore,
     postgres_mini_order::PostgresMiniOrderSink,
-    postgres_production_map::{
-        PostgresProductionMapStore, pending_orders::PostgresPendingOrderStore,
-    },
+    postgres_production_map::pending_orders::PostgresPendingOrderStore,
 };
 
 pub(super) struct OrderReadSnapshot {
@@ -38,7 +36,7 @@ impl OrderReadSnapshot {
         // notification can never label older data with a newer public revision.
         let wire_epoch = state.production_maps.snapshot_epoch().to_string();
         let wire_revision = state.production_maps.snapshot_revision();
-        let store = std::sync::Arc::new(PostgresProductionMapStore::new(tx.pool().clone()));
+        let store = std::sync::Arc::new(tx.production_maps());
         let stamp = store
             .order_page_stamp()
             .await

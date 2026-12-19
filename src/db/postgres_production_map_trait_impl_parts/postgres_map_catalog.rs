@@ -174,7 +174,7 @@ macro_rules! postgres_map_catalog {
                 Ok(Some((epoch, u64::try_from(rev).map_err(|_| ProductionMapError::StoreFailed)?)))
             }
             async fn order_catalog_maps(&self) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
-                catalog_helpers::load_order_catalog_maps(&self.pool).await
+                catalog_helpers::load_order_catalog_maps(&self.pool, &self.map_snapshot).await
             }
 
             async fn map_by_id(&self, map_id: &str) -> Result<Option<ProductionMapDefinition>, ProductionMapError> {
@@ -188,7 +188,7 @@ macro_rules! postgres_map_catalog {
             async fn maps_for_apparatus(&self, apparatus: &str) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
                 #[cfg(test)]
                 if self.legacy_queue_reads { return self.maps().await; }
-                catalog_helpers::load_maps_for_apparatus(&self.pool, apparatus).await
+                catalog_helpers::load_maps_for_apparatus(&self.pool, &self.map_snapshot, apparatus).await
             }
 
             async fn order_snapshot_maps(
@@ -196,13 +196,13 @@ macro_rules! postgres_map_catalog {
             ) -> Result<Option<(Vec<ProductionMapDefinition>, std::collections::BTreeSet<String>)>, ProductionMapError> {
                 #[cfg(test)]
                 if self.legacy_queue_reads { return Ok(None); }
-                catalog_helpers::load_order_snapshot_maps(&self.pool, order_ids).await.map(Some)
+                catalog_helpers::load_order_snapshot_maps(self, order_ids).await.map(Some)
             }
 
             async fn maps_for_snapshot_scope(&self, apparatus: &[String], extra_order_ids: &[String]) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
                 #[cfg(test)]
                 if self.legacy_queue_reads { return self.maps().await; }
-                catalog_helpers::load_maps_for_snapshot_scope(&self.pool, apparatus, extra_order_ids).await
+                catalog_helpers::load_maps_for_snapshot_scope(&self.pool, &self.map_snapshot, apparatus, extra_order_ids).await
             }
 
             async fn raw_material_assignments_for_orders(&self, order_ids: &[String]) -> Result<Vec<RawMaterialAssignment>, ProductionMapError> {

@@ -1,6 +1,6 @@
 impl PostgresProductionMapStore {
     async fn maps(&self) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
-        load_maps(&self.pool).await
+        load_maps(&self.pool, &self.map_snapshot).await
     }
 
     async fn maps_by_lifecycle_statuses(

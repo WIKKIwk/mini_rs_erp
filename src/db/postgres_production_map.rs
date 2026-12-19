@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 
 mod batch_snapshot;
+mod map_snapshot;
 mod delta_queues;
 mod output_stats;
 
@@ -304,10 +305,32 @@ use self::transfer_helpers::{
 };
 use self::wip_query_helpers::load_wip_progress_batches;
 
+// A pinned page has a fresh store per request. Share only immutable map
+// payloads between those read-only sessions for the same database.
+#[derive(Clone, Default)]
+pub(crate) struct PageMapCaches {
+    lists: std::sync::Arc<map_snapshot::MapCache>,
+    peers: std::sync::Arc<map_snapshot::MapCache>,
+}
+
+impl PageMapCaches {
+    pub(in crate::db) fn reader(&self, pool: PgPool) -> PostgresProductionMapStore {
+        PostgresProductionMapStore {
+            map_snapshot: self.lists.clone(),
+            peer_snapshot: self.peers.clone(),
+            ..PostgresProductionMapStore::new(pool)
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PostgresProductionMapStore {
     pool: PgPool,
     batch_snapshot: std::sync::Arc<batch_snapshot::BatchCache>,
+    map_snapshot: std::sync::Arc<map_snapshot::MapCache>,
+    // Peer queries decode JSONB directly. Keep those entries separate from
+    // list reads, which pass through serde_json::Value.
+    peer_snapshot: std::sync::Arc<map_snapshot::MapCache>,
     snapshot_queues: std::sync::Arc<tokio::sync::Mutex<delta_queues::QueueCache>>,
     // Replays pre-optimization reads for DB parity and A/B benchmarks only.
     #[cfg(test)]
@@ -320,6 +343,8 @@ impl PostgresProductionMapStore {
             pool,
             snapshot_queues: Default::default(),
             batch_snapshot: Default::default(),
+            map_snapshot: Default::default(),
+            peer_snapshot: Default::default(),
             #[cfg(test)]
             legacy_queue_reads: false,
         }

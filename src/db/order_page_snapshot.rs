@@ -10,6 +10,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[derive(Clone)]
 pub(crate) struct OrderPageDatabase {
+    maps: super::postgres_production_map::PageMapCaches,
     options: Arc<PgConnectOptions>,
     slots: Arc<Semaphore>,
     timeout: Duration,
@@ -22,6 +23,7 @@ struct ReadSession {
 }
 
 pub(crate) struct PageTransaction {
+    maps: super::postgres_production_map::PageMapCaches,
     session: ReadSession,
     idle: Arc<Mutex<Vec<ReadSession>>>,
     _slot: OwnedSemaphorePermit,
@@ -50,6 +52,7 @@ impl OrderPageDatabase {
 
     pub(crate) fn new(source: &PgPool) -> Self {
         Self {
+            maps: Default::default(),
             options: source.connect_options(),
             idle: Default::default(),
             slots: Arc::new(Semaphore::new(
@@ -81,6 +84,7 @@ impl OrderPageDatabase {
         session.pinned.store(true, Ordering::Release);
         drop(conn);
         Ok(PageTransaction {
+            maps: self.maps.clone(),
             session,
             idle: self.idle.clone(),
             _slot: slot,
@@ -125,6 +129,10 @@ impl OrderPageDatabase {
 }
 
 impl PageTransaction {
+    pub(crate) fn production_maps(&self) -> super::postgres_production_map::PostgresProductionMapStore {
+        self.maps.reader(self.pool().clone())
+    }
+
     pub(crate) fn pool(&self) -> &PgPool {
         &self.session.pool
     }

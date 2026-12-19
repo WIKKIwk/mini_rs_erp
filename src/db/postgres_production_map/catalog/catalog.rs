@@ -7,53 +7,28 @@ use crate::core::production_map::{
     ProductionMapDefinition, ProductionMapError, ProductionOrderLifecycleStatus,
 };
 
+use super::map_snapshot::MapCache;
 use super::transaction_locks::{lock_apparatus_tx, lock_order_tx};
 
 pub(super) async fn load_maps(
     pool: &PgPool,
+    cache: &MapCache,
 ) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
-    // Stable tie-breaker keeps implicit queue order identical to scoped reads,
-    // even when a batch saves several maps at the same transaction timestamp.
-    let rows = sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT map_json
-         FROM mini_production_maps
+    cache.maps(pool, sqlx::query(
+        "SELECT id, map_payload_version FROM mini_production_maps
          ORDER BY updated_at DESC, id ASC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
-
-    Ok(decode_list_maps(rows))
+    )).await
 }
 
 pub(super) async fn load_order_catalog_maps(
     pool: &PgPool,
+    cache: &MapCache,
 ) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
     // Filter on the same ID the service sees after decoding, including legacy payloads.
-    let rows = sqlx::query_scalar(
-        "SELECT map_json FROM mini_production_maps
+    cache.maps(pool, sqlx::query(
+        "SELECT id, map_payload_version FROM mini_production_maps
          WHERE map_json->>'id' LIKE 'zakaz-%' ORDER BY updated_at DESC, id ASC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
-    Ok(decode_list_maps(rows))
-}
-
-fn decode_list_maps(rows: Vec<serde_json::Value>) -> Vec<ProductionMapDefinition> {
-    rows.into_iter()
-        .filter_map(|payload| {
-            match serde_json::from_value::<ProductionMapDefinition>(payload) {
-                Ok(map) => Some(map),
-                Err(error) => {
-                    // One corrupt stored map must not fail list/snapshot reads
-                    // for every other order.
-                    tracing::warn!(?error, "skipping stored production map with invalid payload");
-                    None
-                }
-            }
-        })
-        .collect()
+    )).await
 }
 
 pub(super) async fn load_map_by_id(
@@ -85,7 +60,7 @@ mod map_read_tests {
         let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1)
             .connect(&url).await.unwrap();
         sqlx::raw_sql(r#"
-            CREATE TEMP TABLE mini_production_maps (id TEXT PRIMARY KEY, map_json JSONB, updated_at INT);
+            CREATE TEMP TABLE mini_production_maps (id TEXT PRIMARY KEY, map_json JSONB, updated_at INT, map_payload_version BIGINT DEFAULT 0);
             INSERT INTO mini_production_maps VALUES
                 ('legacy', '{"id":"zakaz-old","product_code":"p","title":"old"}', 1),
                 ('zakaz-b', '{"id":"zakaz-b","product_code":"p","title":"second"}', 1),
@@ -93,7 +68,7 @@ mod map_read_tests {
                 ('zakaz-template', '{"id":"template","product_code":"p","title":"t"}', 3),
                 ('broken', '{"id":"zakaz-broken"}', 4);
         "#).execute(&pool).await.unwrap();
-        let maps = load_order_catalog_maps(&pool).await.unwrap();
+        let maps = load_order_catalog_maps(&pool, &MapCache::default()).await.unwrap();
         assert_eq!(maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             ["zakaz-new", "zakaz-old", "zakaz-b"]);
     }
@@ -121,62 +96,48 @@ mod map_read_tests {
 
 pub(super) async fn load_maps_for_apparatus(
     pool: &PgPool,
+    cache: &MapCache,
     apparatus: &str,
 ) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
     // Node projections are written atomically with map_json. This is only a
     // candidate filter: Rust still applies chain/alternative/visibility rules.
-    let rows = sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT map_json FROM mini_production_maps
+    cache.maps(pool, sqlx::query(
+        "SELECT id, map_payload_version FROM mini_production_maps
          WHERE id IN (
              SELECT map_id FROM mini_production_map_nodes
              WHERE canonical_apparatus_id = $1 OR canonical_alternative_apparatus_id = $1
          ) ORDER BY updated_at DESC, id ASC",
-    ).bind(apparatus.trim()).fetch_all(pool).await
-        .map_err(|_| ProductionMapError::StoreFailed)?;
-    Ok(rows.into_iter().filter_map(|payload| match serde_json::from_value(payload) {
-        Ok(map) => Some(map),
-        Err(error) => {
-            tracing::warn!(?error, "skipping stored production map with invalid payload");
-            None
-        }
-    }).collect())
+    ).bind(apparatus.trim())).await
 }
 
 pub(super) async fn load_maps_for_snapshot_scope(
     pool: &PgPool,
+    cache: &MapCache,
     apparatus: &[String],
     extra_order_ids: &[String],
 ) -> Result<Vec<ProductionMapDefinition>, ProductionMapError> {
     if apparatus.is_empty() && extra_order_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query_scalar::<_, serde_json::Value>(
-        "SELECT map_json FROM mini_production_maps
+    cache.maps(pool, sqlx::query(
+        "SELECT id, map_payload_version FROM mini_production_maps
          WHERE id = ANY($2::TEXT[]) OR id IN (
              SELECT map_id FROM mini_production_map_nodes
              WHERE canonical_apparatus_id = ANY($1::TEXT[])
                 OR canonical_alternative_apparatus_id = ANY($1::TEXT[])
          ) ORDER BY updated_at DESC, id ASC",
-    ).bind(apparatus).bind(extra_order_ids).fetch_all(pool).await
-        .map_err(|_| ProductionMapError::StoreFailed)?;
-    Ok(rows.into_iter().filter_map(|payload| match serde_json::from_value(payload) {
-        Ok(map) => Some(map),
-        Err(error) => {
-            tracing::warn!(?error, "skipping stored production map with invalid payload");
-            None
-        }
-    }).collect())
+    ).bind(apparatus).bind(extra_order_ids)).await
 }
 
 /// Use the node index to fetch a superset, then apply the same Rust chain rules
 /// as worker_snapshot_inputs. Keeping SQL's membership and sort order preserves
 /// implicit queues, alternative stations and legacy map IDs.
 pub(super) async fn load_order_snapshot_maps(
-    pool: &PgPool,
+    store: &super::PostgresProductionMapStore,
     order_ids: &[String],
 ) -> Result<(Vec<ProductionMapDefinition>, BTreeSet<String>), ProductionMapError> {
-    use sqlx::{Row, types::Json};
-    let rows = sqlx::query(
+    use sqlx::Row;
+    let index = sqlx::query(
         "WITH stations(id) AS MATERIALIZED (
              SELECT canonical_apparatus_id FROM mini_production_map_nodes WHERE map_id = ANY($1)
              UNION
@@ -190,15 +151,16 @@ pub(super) async fn load_order_snapshot_maps(
          ), peers AS (
              SELECT map_id, array_agg(DISTINCT id) AS matched FROM matches GROUP BY map_id
          )
-         SELECT m.id = ANY($1) AS seed, peers.matched, m.map_json
+         SELECT m.id, m.map_payload_version, m.id = ANY($1) AS seed, peers.matched
          FROM mini_production_maps m LEFT JOIN peers ON peers.map_id = m.id
          WHERE m.id = ANY($1) OR peers.map_id IS NOT NULL
          ORDER BY m.updated_at DESC, m.id ASC"
-    ).bind(order_ids).fetch_all(pool).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    ).bind(order_ids);
+    let rows = store.peer_snapshot.read(&store.pool, index, true).await?;
     let requested: BTreeSet<_> = order_ids.iter().map(String::as_str).collect();
     let mut maps = Vec::with_capacity(rows.len());
     let mut indexed = BTreeSet::new();
-    for row in rows {
+    for (row, map) in rows {
         let seed: bool = row
             .try_get("seed")
             .map_err(|_| ProductionMapError::StoreFailed)?;
@@ -209,12 +171,8 @@ pub(super) async fn load_order_snapshot_maps(
         if seed {
             indexed.extend(matched.iter().cloned());
         }
-        match row.try_get::<Json<ProductionMapDefinition>, _>("map_json") {
-            Ok(Json(map)) => maps.push((map, seed, matched)),
-            Err(error) => tracing::warn!(
-                ?error,
-                "skipping stored production map with invalid payload"
-            ),
+        if let Some(map) = map {
+            maps.push((map, seed, matched));
         }
     }
     let apparatus: BTreeSet<_> = crate::core::production_map::chain::work_apparatus_ids(
@@ -227,7 +185,8 @@ pub(super) async fn load_order_snapshot_maps(
         // A legacy seed may lack its node projection. Use its decoded graph to
         // retrieve exactly the peer set that the original second query returned.
         let peers = load_maps_for_snapshot_scope(
-            pool,
+            &store.pool,
+            &store.map_snapshot,
             &apparatus.iter().cloned().collect::<Vec<_>>(),
             order_ids,
         )
