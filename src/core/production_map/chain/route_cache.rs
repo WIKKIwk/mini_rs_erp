@@ -12,6 +12,7 @@ const MAX_EDGES: usize = 128;
 
 #[derive(Default)]
 pub(super) struct Topology {
+    pub(super) queue_stations: OnceLock<Vec<String>>,
     pub(super) stages: OnceLock<Vec<ChainStage>>,
     pub(super) adjacent: Mutex<AdjacentCache>,
 }

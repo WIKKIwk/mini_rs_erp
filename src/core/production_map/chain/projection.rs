@@ -68,6 +68,39 @@ impl<'a> ProjectionMap<'a> {
         self.topology.stages.get_or_init(|| linear_work_stages(self.map))
     }
 
+    // Each unchanged route contributes the same stations across revisions.
+    // Keep order visibility, template checks and print selection outside this index.
+    pub(crate) fn queue_stations(&self) -> std::borrow::Cow<'_, [String]> {
+        fn collect(stages: &[ChainStage]) -> Vec<String> {
+            let mut ids = Vec::new();
+            for id in stages.iter().filter_map(|stage| stage.apparatus_id.as_deref()) {
+                let id = id.trim();
+                if crate::core::apparatus_standard::ApparatusId::is_valid(id)
+                    && !ids.iter().any(|seen| seen == id)
+                {
+                    ids.push(id.to_owned());
+                }
+            }
+            ids
+        }
+        if !self.cached {
+            return std::borrow::Cow::Owned(collect(&self.stages()));
+        }
+        std::borrow::Cow::Borrowed(
+            self.topology.queue_stations.get_or_init(|| collect(self.cached_stages())),
+        )
+    }
+
+    // Sequence versions historically require an exact, untrimmed match.
+    pub(crate) fn has_station(&self, id: &str) -> bool {
+        let matches = |stage: &ChainStage| stage.apparatus_id.as_deref() == Some(id);
+        if self.cached {
+            self.cached_stages().iter().any(matches)
+        } else {
+            self.stages().iter().any(matches)
+        }
+    }
+
     pub(crate) fn is_final_work_stage_node(&self, node: &str) -> bool {
         if !self.cached {
             return is_final_work_stage_node(self.map, node);

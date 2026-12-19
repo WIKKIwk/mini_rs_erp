@@ -61,18 +61,9 @@ fn order_ids_by_projection(
         if order_id.is_empty() || !include(map) {
             continue;
         }
-        let mut seen_apparatus_ids = BTreeSet::<String>::new();
-        for stage in projection.stages() {
-            let Some(apparatus_id) = stage.apparatus_id.as_deref().map(str::trim) else {
-                continue;
-            };
-            if !ApparatusId::is_valid(apparatus_id)
-                || !seen_apparatus_ids.insert(apparatus_id.to_string())
-            {
-                continue;
-            }
+        for apparatus_id in projection.queue_stations().iter() {
             visible
-                .entry(apparatus_id.to_string())
+                .entry(apparatus_id.clone())
                 .or_default()
                 .push(order_id.to_string());
         }
@@ -176,13 +167,7 @@ pub(super) fn selected_order_ids_for_projection(
     let id = apparatus.runtime.apparatus_id.as_str();
     let mut orders = projections
         .iter()
-        .filter(|view| {
-            !is_template_map(view.map())
-                && view
-                    .stages()
-                    .iter()
-                    .any(|stage| stage.apparatus_id.as_deref() == Some(id))
-        })
+        .filter(|view| !is_template_map(view.map()) && view.has_station(id))
         .map(|view| view.map().id.trim().to_string())
         .filter(|id| !id.is_empty())
         .collect::<Vec<_>>();

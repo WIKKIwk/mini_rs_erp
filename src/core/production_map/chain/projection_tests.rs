@@ -347,6 +347,26 @@ fn snapshot_routes_share_only_equal_graphs_and_leave_live_inputs_local() {
 }
 
 #[test]
+fn incremental_membership_keeps_repeated_stations_once_and_tracks_reassignment() {
+    let cache = RouteCache::default();
+    let map = fixture_map(1, 4);
+    let first = ProjectionMap::for_snapshot(&map, &cache);
+    let warm = ProjectionMap::for_snapshot(&map, &cache);
+    let ids = first.queue_stations();
+    assert_eq!(ids.iter().filter(|id| *id == CUT).count(), 1);
+    assert!(first.has_station(LAM));
+    assert_eq!(ids.as_ptr(), warm.queue_stations().as_ptr());
+
+    let mut edited = map.clone();
+    edited.nodes[1].apparatus_id = CUT2.into();
+    let changed = ProjectionMap::for_snapshot(&edited, &cache);
+    assert!(!changed.has_station(LAM));
+    assert!(!changed.queue_stations().iter().any(|id| id == LAM));
+    assert_eq!(changed.queue_stations(), ProjectionMap::reference(&edited).queue_stations());
+    assert!(first.has_station(LAM));
+}
+
+#[test]
 fn snapshot_route_cache_evicts_and_skips_oversized_graphs() {
     let cache = RouteCache::default();
     let mut map = fixture_map(0, 0);
