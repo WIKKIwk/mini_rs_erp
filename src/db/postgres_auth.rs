@@ -12,12 +12,15 @@ use crate::core::auth::ports::{
     AdminAccessState, AdminAccessStateLookup, AuthPortError, BuiltinLoginIdentity,
 };
 
+mod account_checks;
+
 const CUTOVER: &str = "legacy_access_codes_v1";
 const CUTOVER_LOCK: i64 = 6_514_811_918_052_126_001;
 
 #[derive(Clone)]
 pub struct PostgresAuthStore {
     pool: PgPool,
+    checks: std::sync::Arc<account_checks::AccountChecks>,
 }
 
 /// Used only by the offline cutover/bootstrap command. Never serialized or logged.
@@ -30,7 +33,7 @@ pub struct LegacyBuiltinCredential {
 
 impl PostgresAuthStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self { pool, checks: Default::default() }
     }
 
     pub async fn require_ready(&self) -> Result<(), String> {
@@ -246,6 +249,10 @@ async fn encode_state(
 
 #[async_trait]
 impl AdminStatePort for PostgresAuthStore {
+    async fn account_is_active(&self, ref_: &str) -> Result<bool, AdminPortError> {
+        self.checks.active(&self.pool, ref_).await
+    }
+
     async fn state(&self, ref_: &str) -> Result<AdminState, AdminPortError> {
         let row = sqlx::query(
             "SELECT credential_hash, access_state FROM mini_auth_accounts WHERE principal_ref = $1",

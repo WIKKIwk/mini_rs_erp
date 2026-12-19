@@ -397,6 +397,10 @@ pub struct AdminState {
 }
 
 impl AdminState {
+    pub(crate) fn is_active(&self) -> bool {
+        !self.blocked && !self.removed
+    }
+
     pub fn code_locked(&self, _now: OffsetDateTime) -> bool {
         false
     }

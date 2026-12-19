@@ -216,6 +216,10 @@ pub trait AdminStatePort: Send + Sync {
     async fn states(&self) -> Result<BTreeMap<String, AdminState>, AdminPortError>;
     async fn put_state(&self, ref_: &str, state: AdminState) -> Result<(), AdminPortError>;
 
+    async fn account_is_active(&self, ref_: &str) -> Result<bool, AdminPortError> {
+        Ok(self.state(ref_).await?.is_active())
+    }
+
     async fn state(&self, ref_: &str) -> Result<AdminState, AdminPortError> {
         Ok(self.states().await?.remove(ref_.trim()).unwrap_or_default())
     }
