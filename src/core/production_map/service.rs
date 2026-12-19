@@ -46,6 +46,7 @@ type OrderCatalog = (Vec<ProductionMapDefinition>, BTreeSet<String>);
 mod audit_qr;
 
 struct ProductionSnapshotCache {
+    routes: chain::RouteCache,
     audit_qr: Mutex<audit_qr::AuditQrGroups>,
     order_catalog: Option<tokio::sync::OnceCell<std::sync::Arc<OrderCatalog>>>,
     order_reader: Mutex<Option<ProductionMapService>>,
@@ -87,6 +88,7 @@ impl CommittedLiveEvents {
 impl Default for ProductionSnapshotCache {
     fn default() -> Self {
         Self {
+            routes: chain::RouteCache::default(),
             audit_qr: Mutex::default(),
             order_catalog: None,
             order_reader: Mutex::default(),

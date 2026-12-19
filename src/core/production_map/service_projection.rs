@@ -36,6 +36,17 @@ impl ProductionMapService {
         chain::ProjectionMap::new(map)
     }
 
+    pub(crate) fn snapshot_projection<'a>(
+        &self,
+        map: &'a ProductionMapDefinition,
+    ) -> chain::ProjectionMap<'a> {
+        #[cfg(any(test, feature = "projection-research"))]
+        if self.reference_projection {
+            return chain::ProjectionMap::reference(map);
+        }
+        chain::ProjectionMap::for_snapshot(map, &self.snapshot_cache.routes)
+    }
+
     #[cfg(test)]
     pub(crate) fn new_for_test(store: std::sync::Arc<dyn ProductionMapStorePort>) -> Self {
         Self::new(

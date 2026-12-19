@@ -1,9 +1,13 @@
-//! Read projection caches belong to one immutable map, never to a thread or
-//! global revision. The borrow prevents edits until the projection is dropped.
+//! Only topology may outlive a projection. Fingerprints and WIP decisions
+//! always belong to the current immutable map borrow.
 use super::*;
 use crate::core::production_map::{OrderProgressBatch, ProductionMapError, wip_route};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[path = "route_cache.rs"]
+mod route_cache;
+pub(crate) use route_cache::RouteCache;
 
 const MAX_ROUTE_CLASSES: usize = 256;
 const MAX_ROUTE_KEY_BYTES: usize = 4096;
@@ -13,19 +17,25 @@ type AdjacentCache = HashMap<(String, bool), Vec<ChainStage>>;
 pub(crate) struct ProjectionMap<'a> {
     map: &'a ProductionMapDefinition,
     cached: bool,
-    stages: OnceLock<Vec<ChainStage>>,
-    adjacent: Mutex<AdjacentCache>,
+    topology: Arc<route_cache::Topology>,
     fingerprint: OnceLock<String>,
     routes: Mutex<HashMap<Vec<u8>, RouteResult>>,
 }
 
 impl<'a> ProjectionMap<'a> {
     pub(crate) fn new(map: &'a ProductionMapDefinition) -> Self {
+        Self::with_topology(map, Arc::default())
+    }
+
+    pub(crate) fn for_snapshot(map: &'a ProductionMapDefinition, cache: &RouteCache) -> Self {
+        Self::with_topology(map, cache.topology(map))
+    }
+
+    fn with_topology(map: &'a ProductionMapDefinition, topology: Arc<route_cache::Topology>) -> Self {
         Self {
             map,
             cached: true,
-            stages: OnceLock::new(),
-            adjacent: Mutex::new(HashMap::new()),
+            topology,
             fingerprint: OnceLock::new(),
             routes: Mutex::new(HashMap::new()),
         }
@@ -55,7 +65,7 @@ impl<'a> ProjectionMap<'a> {
     }
 
     fn cached_stages(&self) -> &[ChainStage] {
-        self.stages.get_or_init(|| linear_work_stages(self.map))
+        self.topology.stages.get_or_init(|| linear_work_stages(self.map))
     }
 
     pub(crate) fn is_final_work_stage_node(&self, node: &str) -> bool {
@@ -74,7 +84,7 @@ impl<'a> ProjectionMap<'a> {
     fn adjacent_stages(&self, node: &str, previous: bool) -> Vec<ChainStage> {
         let key = (node.trim().to_string(), previous);
         if self.cached {
-            if let Some(value) = self.adjacent.lock().unwrap().get(&key) {
+            if let Some(value) = self.topology.adjacent.lock().unwrap().get(&key) {
                 return value.clone();
             }
         }
@@ -83,7 +93,7 @@ impl<'a> ProjectionMap<'a> {
         // Only graph node identities are memoized; arbitrary/stale input IDs
         // cannot grow this cache beyond two entries per immutable map node.
         if self.cached && self.map.nodes.iter().any(|n| n.id.trim() == node.trim()) {
-            self.adjacent.lock().unwrap().insert(key, value.clone());
+            self.topology.adjacent.lock().unwrap().insert(key, value.clone());
         }
         value
     }

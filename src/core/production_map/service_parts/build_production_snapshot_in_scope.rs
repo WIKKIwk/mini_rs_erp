@@ -35,7 +35,7 @@ impl ProductionMapService {
         // not independently traverse the same dependency maps.
         let projections = raw_maps
             .iter()
-            .map(|map| self.projection_map(map))
+            .map(|map| self.snapshot_projection(map))
             .collect::<Vec<_>>();
         let mut projections_by_order = BTreeMap::new();
         for projection in &projections {

@@ -1,7 +1,7 @@
 mod adjacent;
 use adjacent::adjacent_physical_stages_for_node_with_stages;
 mod projection;
-pub(crate) use projection::ProjectionMap;
+pub(crate) use projection::{ProjectionMap, RouteCache};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

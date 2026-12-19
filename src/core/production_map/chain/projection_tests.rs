@@ -310,6 +310,58 @@ fn snapshot_equality_parallel_readers_and_invalidation() {
 }
 
 #[test]
+fn snapshot_routes_share_only_equal_graphs_and_leave_live_inputs_local() {
+    let service = pm::ProductionMapService::new_for_test(Arc::new(pm::MemoryProductionMapStore::new()));
+    let map = fixture_map(3, 4);
+    let old = service.snapshot_projection(&map);
+    assert!(!old.is_final_work_stage_node("cut1"));
+    let _ = old.route(&fixture_batch(&map.id, 1));
+    assert!(!old.routes.lock().unwrap().is_empty());
+
+    service.notify_live();
+    let mut current = map.clone();
+    current.title = "New order title".into();
+    let warm = service.snapshot_projection(&current);
+    assert!(Arc::ptr_eq(&old.topology, &warm.topology));
+    assert_eq!(warm.map().title, "New order title");
+    assert!(warm.routes.lock().unwrap().is_empty());
+    assert!(warm.fingerprint.get().is_none());
+    assert!(!warm.is_final_work_stage_node("cut1"));
+
+    // Same order, node and edge count, different continuation.
+    current.edges.last_mut().unwrap().to = "end".into();
+    let changed = service.snapshot_projection(&current);
+    assert!(!Arc::ptr_eq(&old.topology, &changed.topology));
+    assert!(changed.is_final_work_stage_node("cut1"));
+    assert!(!old.is_final_work_stage_node("cut1"));
+
+    let mut reassigned = current.clone();
+    reassigned.nodes[2].alternative_assigned_apparatus_id = CUT2.into();
+    reassigned.nodes[2].title = "Changed station".into();
+    let assigned = service.snapshot_projection(&reassigned);
+    assert!(!Arc::ptr_eq(&assigned.topology, &changed.topology));
+    assert_eq!(assigned.stages(), chain::linear_work_stages(&reassigned));
+    // A late reader of an older definition cannot corrupt the new graph.
+    assert!(!service.snapshot_projection(&map).is_final_work_stage_node("cut1"));
+    assert!(service.snapshot_projection(&current).is_final_work_stage_node("cut1"));
+}
+
+#[test]
+fn snapshot_route_cache_evicts_and_skips_oversized_graphs() {
+    let cache = RouteCache::default();
+    let mut map = fixture_map(0, 0);
+    let first = cache.topology(&map);
+    for n in 1..=route_cache::MAX_MAPS {
+        map.id = format!("other-{n}");
+        cache.topology(&map);
+    }
+    map.id = fixture_map(0, 0).id;
+    assert!(!Arc::ptr_eq(&first, &cache.topology(&map)));
+    map.nodes.resize(100, map.nodes[0].clone());
+    assert!(!Arc::ptr_eq(&cache.topology(&map), &cache.topology(&map)));
+}
+
+#[test]
 fn cache_lifetime_thread_handoff_and_capacity() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<ProjectionMap<'_>>();
@@ -334,7 +386,7 @@ fn cache_lifetime_thread_handoff_and_capacity() {
                 for i in 0..400 {
                     view.next_stages(&format!("missing-{i}"));
                 }
-                assert!(view.adjacent.lock().unwrap().is_empty());
+                assert!(view.topology.adjacent.lock().unwrap().is_empty());
                 view
             });
             let view = handle.join().unwrap();

@@ -135,7 +135,7 @@ impl ProductionMapService {
         let qolip_start_settings = self.store.qolip_start_settings().await?;
         let owned_projections = projections.is_none().then(|| {
             maps.iter()
-                .map(|map| self.projection_map(map))
+                .map(|map| self.snapshot_projection(map))
                 .collect::<Vec<_>>()
         });
         let projections = projections.unwrap_or_else(|| {

@@ -237,16 +237,22 @@ impl ProductionMapService {
             .maps_for_snapshot_scope(&scope.apparatus, &extra.iter().cloned().collect::<Vec<_>>())
             .await?;
         let canonical = self.snapshot_canonical_apparatuses().await;
-        let mut queue_orders = apparatus::queue_order_ids_by_apparatus(&candidates);
+        let projections = candidates.iter()
+            .map(|map| self.snapshot_projection(map))
+            .collect::<Vec<_>>();
+        let mut queue_orders = apparatus::queue_order_ids_by_projection(&projections);
         apparatus::filter_unselected_print_orders(&candidates, &canonical, &mut queue_orders);
         let mut order_ids = extra;
         for id in &scope.apparatus {
             order_ids.extend(queue_orders.get(id).into_iter().flatten().cloned());
         }
         let mut apparatus_ids = scope.apparatus.iter().cloned().collect::<BTreeSet<_>>();
-        apparatus_ids.extend(chain::work_apparatus_ids(
-            candidates.iter().filter(|map| order_ids.contains(&map.id)),
-        ));
+        apparatus_ids.extend(projections.iter()
+            .filter(|projection| order_ids.contains(&projection.map().id))
+            .flat_map(|projection| projection.stages())
+            .filter_map(|stage| stage.apparatus_id));
+        drop(projections);
+        drop(candidates);
         // Retain competing queue orders for these stations. Strict queue
         // priority and roll-detached/re-entry blockers use the existing rules.
         // Their expensive controls/stage status and programs are not built.

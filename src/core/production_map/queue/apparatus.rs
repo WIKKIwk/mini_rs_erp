@@ -31,6 +31,7 @@ pub(super) fn visible_order_ids_by_apparatus(
     order_ids_by_apparatus(maps, is_visible_queue_order)
 }
 
+#[cfg(test)]
 pub(super) fn queue_order_ids_by_apparatus(
     maps: &[ProductionMapDefinition],
 ) -> BTreeMap<String, Vec<String>> {
