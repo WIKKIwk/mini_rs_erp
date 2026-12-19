@@ -50,6 +50,56 @@ async fn gaps_and_mixed_changes_always_invalidate_authoritative_revision() {
 }
 
 #[tokio::test]
+async fn queue_commits_deduplicate_only_matching_ids_in_either_order() {
+    use crate::core::production_map::{MemoryProductionMapStore, ProductionMapLiveEvent};
+    let apparatus = CanonicalApparatusService::memory();
+    let id = format!("queue:{:032x}", 1);
+    let other = format!("queue:{:032x}", 2);
+    for local_first in [true, false] {
+        let service = ProductionMapService::new_for_test(std::sync::Arc::new(
+            MemoryProductionMapStore::new(),
+        ));
+        let mut events = service.subscribe_live();
+        let publish = || service.notify_committed_event_once(&id, || service.notify_live());
+        if local_first {
+            assert!(publish());
+        }
+        let mut batch = Pending::default();
+        batch.add(&id);
+        batch.add(&id);
+        batch.publish(&service, &apparatus).await;
+        assert!(!publish());
+        assert_eq!(events.try_recv().unwrap(), ProductionMapLiveEvent::Invalidate);
+        assert!(events.try_recv().is_err());
+
+        let mut batch = Pending::default();
+        batch.add(&id);
+        batch.add(&preflight("fresh"));
+        batch.publish(&service, &apparatus).await;
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            ProductionMapLiveEvent::PrintPreflight { order_id, .. } if order_id == "fresh"
+        ));
+        let mut batch = Pending::default();
+        batch.add(&other);
+        batch.add(&preflight("mixed"));
+        batch.publish(&service, &apparatus).await;
+        assert_eq!(events.try_recv().unwrap(), ProductionMapLiveEvent::Invalidate);
+        assert!(!service.notify_committed_event_once(&other, || service.notify_live()));
+        assert!(events.try_recv().is_err());
+
+        for raw in ["state", "queue:bad", "queue:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"] {
+            let mut batch = Pending::default();
+            batch.add(&id);
+            batch.add(raw);
+            batch.publish(&service, &apparatus).await;
+            assert_eq!(events.try_recv().unwrap(), ProductionMapLiveEvent::Invalidate);
+            assert!(events.try_recv().is_err());
+        }
+    }
+}
+
+#[tokio::test]
 async fn sequence_local_and_remote_arrival_order_preserves_one_identical_delta() {
     use crate::core::production_map::{MemoryProductionMapStore, ProductionMapLiveEvent};
     let apparatus = CanonicalApparatusService::memory();
@@ -192,6 +242,7 @@ async fn postgres_commit_rollback_two_readers_and_reconnect() {
         );
     }
     let mut tx = writer.begin().await.unwrap();
+    tag_queue_notification(&mut tx).await.unwrap();
     sqlx::query("INSERT INTO mini_orders VALUES (1)")
         .execute(&mut *tx)
         .await
@@ -229,6 +280,45 @@ async fn postgres_commit_rollback_two_readers_and_reconnect() {
                 .is_err()
         );
     }
+    // The same committed queue change is also published synchronously by
+    // the writer. Another reader must still receive it exactly once.
+    let mut tx = writer.begin().await.unwrap();
+    let tag = tag_queue_notification(&mut tx).await.unwrap();
+    sqlx::raw_sql("INSERT INTO mini_queue_states VALUES (10); INSERT INTO mini_orders VALUES (10)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    first.notify_committed_event_once(&tag, || first.notify_live());
+    for events in [&mut first_events, &mut second_events] {
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            ProductionMapLiveEvent::Invalidate
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(100), events.recv()).await.is_err());
+    }
+    // A cancelled local publisher cannot prevent the listener from publishing.
+    let mut tx = writer.begin().await.unwrap();
+    let next = tag_queue_notification(&mut tx).await.unwrap();
+    assert_ne!(tag, next);
+    sqlx::query("INSERT INTO mini_queue_states VALUES (11)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for events in [&mut first_events, &mut second_events] {
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            ProductionMapLiveEvent::Invalidate
+        );
+    }
+    assert!(!first.notify_committed_event_once(&next, || first.notify_live()));
     // Page reads/backfills use conditional writes. Neither an empty
     // statement nor an unchanged UPSERT may invalidate its own readers.
     sqlx::raw_sql(

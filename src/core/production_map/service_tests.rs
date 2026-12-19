@@ -72,22 +72,23 @@ fn coalesced_preflight_dedup_precedes_scope_selection() {
         (Some("old"), "old-order", "apparatus"),
         (Some("new"), "new-order", "apparatus"),
     ];
-    service.notify_print_preflight_batch(&changes, false);
+    service.notify_live_batch(&changes, &[], false);
     assert!(matches!(receiver.try_recv().unwrap(),
         ProductionMapLiveEvent::PrintPreflight { order_id, .. }
             if order_id == "new-order"));
-    service.notify_print_preflight_batch(&changes, false);
+    service.notify_live_batch(&changes, &[], false);
     assert!(receiver.try_recv().is_err());
-    service.notify_print_preflight_batch(&changes, true);
+    service.notify_live_batch(&changes, &[], true);
     assert_eq!(
         receiver.try_recv().unwrap(),
         ProductionMapLiveEvent::Invalidate
     );
-    service.notify_print_preflight_batch(
+    service.notify_live_batch(
         &[
             (Some("another-1"), "a", "apparatus"),
             (Some("another-2"), "b", "apparatus"),
         ],
+        &[],
         false,
     );
     assert_eq!(
@@ -95,11 +96,12 @@ fn coalesced_preflight_dedup_precedes_scope_selection() {
         ProductionMapLiveEvent::Invalidate
     );
     // Two new transitions of the same order can share one fresh projection.
-    service.notify_print_preflight_batch(
+    service.notify_live_batch(
         &[
             (Some("same-order-1"), "a", "apparatus"),
             (Some("same-order-2"), "a", "apparatus"),
         ],
+        &[],
         false,
     );
     assert!(matches!(

@@ -12,6 +12,23 @@ const CHANNEL: &str = "mini_production_live";
 const COALESCE: Duration = Duration::from_millis(10);
 const MAX_BATCH: usize = 128;
 
+// The existing row triggers use this transaction-local value as their
+// NOTIFY payload. Keep the namespace distinct from preflight and move IDs.
+// Never use an order, a worker or a reusable receipt as the commit identity.
+const QUEUE_PREFIX: &str = "queue:";
+
+pub(super) async fn tag_queue_notification(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<String, crate::core::production_map::ProductionMapError> {
+    let tag = format!("{QUEUE_PREFIX}{:032x}", rand::random::<u128>());
+    sqlx::query("SELECT set_config('mini.production_live', $1, true)")
+        .bind(&tag)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| crate::core::production_map::ProductionMapError::StoreFailed)?;
+    Ok(tag)
+}
+
 pub(crate) fn start_listener(
     pool: PgPool,
     service: ProductionMapService,
@@ -94,6 +111,7 @@ impl SequenceChange {
 struct Pending {
     generic: bool,
     apparatus: bool,
+    queue_commits: Vec<String>,
     preflight: Vec<PreflightChange>,
     sequence: Vec<SequenceChange>,
 }
@@ -103,6 +121,14 @@ impl Pending {
         if payload == "apparatus" {
             self.apparatus = true;
             self.generic = true;
+            return;
+        }
+        if let Some(id) = payload.strip_prefix(QUEUE_PREFIX) {
+            if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                self.queue_commits.push(payload.to_owned());
+            } else {
+                self.generic = true;
+            }
             return;
         }
         if let Ok(change) = serde_json::from_str::<SequenceChange>(payload) {
@@ -152,7 +178,7 @@ impl Pending {
                 )
             })
             .collect::<Vec<_>>();
-        service.notify_print_preflight_batch(&changes, self.generic);
+        service.notify_live_batch(&changes, &self.queue_commits, self.generic);
     }
 }
 

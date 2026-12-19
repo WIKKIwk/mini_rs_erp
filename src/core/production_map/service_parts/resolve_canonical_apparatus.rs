@@ -245,22 +245,29 @@ impl ProductionMapService {
     /// Deduplicate before deciding whether a coalesced batch is scoped.
     /// Already-published local commits must not turn an unrelated fresh
     /// preflight event into a generic invalidation.
-    pub(crate) fn notify_print_preflight_batch(
+    pub(crate) fn notify_live_batch(
         &self,
         changes: &[(Option<&str>, &str, &str)],
+        queue_commits: &[String],
         generic: bool,
     ) {
-        let ids = changes.iter().map(|change| change.0).collect::<Vec<_>>();
+        let ids = changes.iter().map(|change| change.0)
+            .chain(queue_commits.iter().map(|id| Some(id.as_str())))
+            .collect::<Vec<_>>();
         self.publish_committed_events(&ids, |fresh| {
+            // A fresh queue commit or an untagged write invalidates the
+            // whole view. Only preflight indices remain after this guard.
+            if generic || fresh.iter().any(|&index| index >= changes.len()) {
+                self.notify_live();
+                return;
+            }
             let target = fresh.first().map(|index| changes[*index]);
-            if generic
-                || target.is_some_and(|target| {
-                    fresh.iter().any(|index| {
-                        let change = changes[*index];
-                        change.1 != target.1 || change.2 != target.2
-                    })
+            if target.is_some_and(|target| {
+                fresh.iter().any(|index| {
+                    let change = changes[*index];
+                    change.1 != target.1 || change.2 != target.2
                 })
-            {
+            }) {
                 self.notify_live();
             } else if let Some((_, order, apparatus)) = target {
                 self.notify_print_preflight(order, apparatus);
