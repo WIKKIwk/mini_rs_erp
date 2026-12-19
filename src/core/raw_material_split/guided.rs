@@ -38,9 +38,29 @@ impl RezkaSetup {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(crate) struct RezkaLane {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub order_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub astatka: Option<LaneOverrun>,
     pub code: String,
     pub width_mm: String,
+}
+
+/// The tail of this lane, relative to the start of the physical roll.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct LaneOverrun {
+    pub after_m: String,
+    pub metres: String,
+}
+
+impl LaneOverrun {
+    pub fn segment(after: i64, offset: i64, length: i64) -> Option<Self> {
+        let start = (after - offset).max(0);
+        (start < length).then(|| Self {
+            after_m: decimal_text(start),
+            metres: decimal_text(length - start),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -86,6 +106,23 @@ pub(crate) struct GuidedCut<'a> {
 }
 
 impl GuidedRoll {
+    // All parallel lanes advance by the feed, even when their measured outputs differ.
+    pub fn segment(mut self, offset: i64, length: i64) -> Result<Self, SplitError> {
+        for lane in &mut self.lanes {
+            if let Some(tail) = &lane.astatka {
+                lane.astatka = LaneOverrun::segment(quantity(&tail.after_m, true)?, offset, length);
+            }
+        }
+        Ok(self)
+    }
+
+    /// An intermediate roll only carries instructions. Only the last cut posts an actual quantity.
+    pub fn actual_astatka(&self) -> Option<serde_json::Value> {
+        let [lane] = self.lanes.as_slice() else { return None };
+        let tail = lane.astatka.as_ref()?;
+        Some(serde_json::json!({"order_id":lane.order_id,"code":lane.code,"metres":tail.metres}))
+    }
+
     pub fn cut(&self, raw_width: &str) -> Result<Option<GuidedCut<'_>>, SplitError> {
         self.plan(raw_width, false)
     }
@@ -147,7 +184,7 @@ impl GuidedRoll {
             let edge = edges[end - 1];
             outputs.push(GuidedOutput {
                 width_mm: decimal_text(edge - position),
-                order_id: (lanes.len() == 1).then(|| lanes[0].order_id.as_str()),
+                order_id: (lanes.len() == 1 && !lanes[0].order_id.is_empty()).then(|| lanes[0].order_id.as_str()),
                 lanes,
             });
             start = end;

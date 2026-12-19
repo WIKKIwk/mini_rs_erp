@@ -671,7 +671,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(call("POST", &next_action, token,
         json!({"request_id":"test-start-next","revision":1,"action":"start"})).await.0, StatusCode::CONFLICT);
     let (code, remainder) = call("POST", &action, token,
-        json!({"request_id":"test-remainder-1","revision":3,"action":"remainder","remainder_m":125.0})).await;
+        json!({"request_id":"test-remainder-1","revision":3,"action":"remainder","remainder_m":125.0,"remainder_order_id":first})).await;
     assert_eq!(code, StatusCode::OK, "{remainder}");
     assert_eq!(remainder["job"]["roll_detached"], true);
     let mut again = detach.clone();
@@ -691,6 +691,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(resumed["job"]["detached_rolls"], saved_rolls);
     complete["revision"] = json!(5);
     complete["remainder_m"] = json!(20.5);
+    complete["remainder_order_id"] = json!(second);
     complete["bluetooth_printer"] = bluetooth_printer;
     let (status, finished) = call("POST", &action, token, complete).await;
     assert_eq!(status, StatusCode::OK, "{finished}");
@@ -729,6 +730,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
         let entries = store.daily_cutting_remainders(&workers[winner].1, date).await.unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["quantity"].as_f64(), Some(expected));
+        assert_eq!(entries[0]["order_id"], if day == 8 { first.as_str() } else { second.as_str() });
         assert!(store.daily_cutting_remainders(&workers[1-winner].1, date)
             .await.unwrap().is_empty());
     }

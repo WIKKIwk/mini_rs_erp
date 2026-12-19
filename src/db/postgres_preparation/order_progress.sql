@@ -1,12 +1,15 @@
 -- Continues production_journal.sql. Final rolls already include both rezka stages.
 , pending_stock AS (
-    SELECT c.batch_id, sum(s.length_m * CASE
-        WHEN s.barcode = r.epc THEN (c.allocation->>'lanes')::numeric
-        ELSE (SELECT count(*) FROM jsonb_array_elements(s.payload_json#>'{guided_roll,lanes}') lane
-              WHERE lane->>'order_id'=c.order_id) END) AS wide
+    SELECT c.batch_id, sum(CASE WHEN layout.lanes IS NULL
+        THEN s.length_m * (c.allocation->>'lanes')::numeric
+        ELSE (SELECT COALESCE(sum(LEAST(s.length_m, (lane#>>'{astatka,after_m}')::numeric)),0)
+              FROM jsonb_array_elements(layout.lanes) lane WHERE lane->>'order_id'=c.order_id) END) AS wide
     FROM cutting_plans c
     JOIN rolls r ON r.cutting_job_id=c.job_id::text AND r.order_id=''
     JOIN mini_raw_material_stock s ON s.source_receipt_id=r.receipt_name
+    JOIN mini_gscale_receipts receipt ON receipt.name=r.receipt_name
+    CROSS JOIN LATERAL (SELECT COALESCE(s.payload_json#>'{guided_roll,lanes}',
+        receipt.payload_json#>'{order_assignment,guided_roll,lanes}') AS lanes) layout
     WHERE c.order_id=ANY($2::text[]) AND s.qty>0 AND s.status NOT IN ('consumed','deleted')
       AND (s.barcode=r.epc OR (s.payload_json ? 'guided_roll'
            AND COALESCE(s.payload_json->>'cutting_order_id','')=''))

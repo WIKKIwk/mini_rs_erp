@@ -551,11 +551,12 @@ async fn verify_guided_rezka(
     let order_widths = [("zakaz-600", 600), ("zakaz-700", 700), ("zakaz-400", 400), ("zakaz-800", 800)];
     let order_ids: Vec<_> = order_widths.iter().map(|(id, _)| (*id).to_owned()).collect();
     let orders: Vec<_> = order_widths.iter().map(|(id, width)| {
-        json!({"order_id":id,"code":id,"title":id,"lanes":1,"width_mm":width,"metres":600})
+        json!({"order_id":id,"code":id,"title":id,"lanes":1,"width_mm":width,
+            "metres":if *id == "zakaz-700" {450} else {600}})
     }).collect();
     let plan = json!({"material_id":"CUT-FILM","material_name":"Cut film","warehouse":"Raw W",
         "parent_metres":600,"width_mm":2500,"micron":20,"extra_width_mm":0,"preparation_formula":{},
-        "orders":orders,"variants":[]});
+        "orders":orders,"variants":[{"order_id":"zakaz-700","lanes":1,"width_mm":700,"metres_per_lane":150}]});
     let setup = json!({"worker_required":true,"rezka_apparatus_enabled":true,"rezka_setup":{
         "large":{"apparatus_id":"large","max_width_mm":2500},
         "small":{"apparatus_id":"small","max_width_mm":1600}
@@ -673,6 +674,7 @@ async fn verify_guided_rezka(
     assert!(store.rezka_plan("cut-master", plan_request(Some("direct"), revisions)).await.is_err());
     let large_queue = store.preparation_snapshot(&worker.ref_).await.unwrap();
     assert_eq!(large_queue["queue"][0]["barcode"], barcode);
+    assert_eq!(large_queue["queue"][0]["lanes"][1]["astatka"]["after_m"], "450.000000");
     assert_eq!(store.preparation_snapshot(&small_worker.ref_).await.unwrap()["queue"], json!([]));
     assert!(store.snapshot(&actor.ref_).await.unwrap().get("queue").is_none());
     let (source, _) = store.preparation_source(&worker.ref_, &barcode).await.unwrap();
@@ -736,6 +738,8 @@ async fn verify_guided_rezka(
     prep.set_worker_apparatus("cut-master", &small_worker.ref_, WorkerApparatus::Small).await.unwrap();
     let children = store.split(&worker, cut.clone()).await.unwrap();
     assert_eq!(children["started_at"], started["started_at"]);
+    assert!(children["outputs"][0].get("astatka").is_none());
+    assert_eq!(children["outputs"][0]["lanes"][1]["astatka"]["metres"], "150.000000");
     assert!(children["duration_seconds"].as_i64().unwrap() >= 0);
     assert!(store.start(&worker, &start).await.is_err());
     assert_eq!(store.split(&worker, cut).await.unwrap(), children);
@@ -880,6 +884,8 @@ async fn verify_guided_rezka(
     assert_eq!(paused["paused"], true);
     assert_eq!(paused["kg"], "26");
     assert_eq!(paused["length_m"], "300");
+    assert!(saved["outputs"][1].get("astatka").is_none());
+    assert_eq!(paused["guided_roll"]["lanes"][1]["astatka"]["after_m"], "150.000000");
     assert_eq!(saved["cut_mode"], "small");
     assert_eq!(saved["outputs"][0]["lanes"][0]["order_id"], "zakaz-600");
     let stock = paused["stock_id"].as_str().unwrap();
@@ -919,6 +925,13 @@ async fn verify_guided_rezka(
     assert!(store.rezka_plan("cut-master", request(None, json!({}))).await.is_err());
     let finals = store.split(&small_worker, cut.clone()).await.unwrap();
     assert_eq!(finals["started_at"], started["started_at"]);
+    assert!(finals["outputs"][0].get("astatka").is_none());
+    assert_eq!(finals["outputs"][1]["astatka"], json!({
+        "code":"zakaz-700","order_id":"zakaz-700","metres":"150.000000"
+    }));
+    let stock_tail: Value = sqlx::query_scalar("SELECT payload_json->'astatka' FROM mini_raw_material_stock WHERE id=$1")
+        .bind(finals["outputs"][1]["stock_id"].as_str().unwrap()).fetch_one(pool).await.unwrap();
+    assert_eq!(stock_tail, finals["outputs"][1]["astatka"]);
     assert_eq!(store.split(&small_worker, cut).await.unwrap(), finals);
     let remaining = store.preparation_snapshot(&small_worker.ref_).await.unwrap();
     assert_eq!(remaining["queue"].as_array().unwrap().len(), 1);
@@ -941,6 +954,14 @@ async fn verify_guided_rezka(
         .await
         .unwrap();
         let day = day.parse::<chrono::NaiveDate>().unwrap();
+        let entries = prep.daily_cutting_remainders(owner, day).await.unwrap();
+        if stage == "small" {
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0]["order_id"], "zakaz-700");
+            assert_eq!(entries[0]["quantity"].as_f64(), Some(150.));
+        } else {
+            assert!(entries.is_empty());
+        }
         let daily = prep.cutting_daily(owner, day).await.unwrap();
         assert_eq!(daily.apparatus.as_deref(), Some(stage));
         assert!(daily.jobs.is_empty());

@@ -22,7 +22,8 @@ WITH raw_batches AS (
     ORDER BY lower(printed.entry->>'epc'),
         COALESCE(NULLIF(printed.entry->>'printed_at','')::timestamptz,b.started_at),b.batch_id
 ), confirmed AS MATERIALIZED (
-    SELECT r.barcode AS epc,r.name AS receipt_name,r.payload_json->>'cutting_job_id' AS cutting_job_id,
+    SELECT COALESCE((r.payload_json#>>'{order_assignment,astatka,metres}')::numeric,0) AS astatka_m,
+        r.barcode AS epc,r.name AS receipt_name,r.payload_json->>'cutting_job_id' AS cutting_job_id,
         COALESCE(NULLIF(e.order_id,''),NULLIF(r.payload_json#>>'{order_assignment,order_id}',''),'') AS order_id,
         COALESCE(NULLIF(e.item_code,''),r.item_code) AS item_code,
         COALESCE(NULLIF(e.item_name,''),NULLIF(r.payload_json->>'item_name',''),r.item_code) AS item_name,
@@ -86,12 +87,13 @@ WITH raw_batches AS (
     WHERE j.submitted_by=$1 AND o->>'order_id'<>''
 ), cutting_outputs AS MATERIALIZED (
     -- A worker can record a finished order roll directly on the job.
-    SELECT c.batch_id,r.epc,r.width_mm,r.length_m,r.net_kg,r.printed_at,NULL::text AS parent_epc
+    SELECT c.batch_id,r.epc,r.width_mm,r.length_m-r.astatka_m AS length_m,r.net_kg,r.printed_at,NULL::text AS parent_epc
     FROM cutting_plans c JOIN rolls r ON r.cutting_job_id=c.job_id::text AND r.order_id=c.order_id
     UNION ALL
     -- For a shared wide roll, use the measured outputs of the committed split.
     SELECT c.batch_id,child->>'barcode',(child->>'width_mm')::numeric,
-        (child->>'length_m')::numeric,(child->>'kg')::numeric,s.created_at,r.epc
+        (child->>'length_m')::numeric - COALESCE((child#>>'{astatka,metres}')::numeric,0),
+        (child->>'kg')::numeric,s.created_at,r.epc
     FROM rolls r JOIN mini_raw_material_stock stock ON stock.barcode=r.epc
     JOIN mini_current_raw_material_splits s ON s.parent_stock_id=stock.id
     CROSS JOIN LATERAL jsonb_array_elements(s.response_json->'outputs') child
@@ -100,7 +102,8 @@ WITH raw_batches AS (
     UNION ALL
     -- An intermediate guided roll retains the root receipt and only its own lanes.
     SELECT c.batch_id,child->>'barcode',(child->>'width_mm')::numeric,
-        (child->>'length_m')::numeric,(child->>'kg')::numeric,s.created_at,r.epc
+        (child->>'length_m')::numeric - COALESCE((child#>>'{astatka,metres}')::numeric,0),
+        (child->>'kg')::numeric,s.created_at,r.epc
     FROM rolls r JOIN mini_raw_material_stock root ON root.barcode=r.epc
     JOIN mini_current_raw_material_splits first_split ON first_split.parent_stock_id=root.id
     CROSS JOIN LATERAL jsonb_array_elements(first_split.response_json->'outputs') first_output

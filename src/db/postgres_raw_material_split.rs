@@ -12,7 +12,7 @@ use crate::core::{
 };
 use crate::db::postgres_preparation::paddons::issue_prepared_roll_for_split;
 use crate::db::postgres_preparation::{
-    cutting_work::cutting_team_master,
+    cutting_work::{cutting_team_master, LEGACY_FEED},
     workers::{configured_rezka, lock_worker_membership, locked_apparatus_settings},
 };
 use serde_json::{Value, json};
@@ -138,23 +138,24 @@ impl PreparationRezkaScope {
         }
 
         // Rolls posted before automatic layouts can use their original cutting job.
-        let plan: Option<Json<CuttingPlan>> = sqlx::query_scalar(
-            "SELECT j.plan FROM mini_raw_material_stock s
+        let saved: Option<(Json<CuttingPlan>, Option<String>)> = sqlx::query_as(&format!(
+            "SELECT j.plan, {LEGACY_FEED} FROM mini_raw_material_stock s
              JOIN mini_gscale_receipts r ON r.name=s.source_receipt_id AND r.barcode=s.barcode
              JOIN mini_preparation_cutting_jobs j ON j.id::text=r.payload_json->>'cutting_job_id'
              WHERE s.id=$1 AND r.status='submitted' AND r.payload_json->>'actor_role'='tayyorlov_masteri'
              AND r.payload_json->>'actor_ref'=$2 AND j.submitted_by=$2
-             AND COALESCE(r.payload_json#>>'{order_assignment,order_id}','')=''",
-        )
+             AND COALESCE(r.payload_json#>>'{{order_assignment,order_id}}','')=''",
+        ))
         .bind(source["stock_id"].as_str().ok_or(SplitError::StoreFailed)?)
         .bind(&self.master)
         .fetch_optional(&mut **tx)
         .await?;
-        self.restore_layout(source, plan.map(|Json(plan)| plan))?;
+        let (plan, offset) = saved.unzip();
+        self.restore_layout(source, plan.map(|Json(plan)| plan), offset.flatten().as_deref())?;
         Ok(true)
     }
 
-    fn restore_layout(&self, source: &mut Value, plan: Option<CuttingPlan>) -> Result<(), SplitError> {
+    fn restore_layout(&self, source: &mut Value, plan: Option<CuttingPlan>, offset: Option<&str>) -> Result<(), SplitError> {
         let missing = SplitError::Invalid("Bu rulon uchun avtomatik Rezka sxemasi mavjud emas");
         let Some(plan) = plan else { return Err(missing) };
         let layout = match plan.guided_roll {
@@ -171,7 +172,8 @@ impl PreparationRezkaScope {
                     .ok_or(missing)?
             }
         };
-        source["guided_roll"] = json!(layout);
+        let length = quantity(source["length_m"].as_str().unwrap_or(""), false)?;
+        source["guided_roll"] = json!(layout.segment(quantity(offset.unwrap_or("0"), true)?, length)?);
         Ok(())
     }
 
@@ -244,12 +246,15 @@ impl PreparationRezkaScope {
 
     async fn queue(&self, tx: &mut Transaction<'_, Postgres>, worker: Option<&str>) -> Result<Vec<Value>, SplitError> {
         // Child rolls retain the master's receipt but have their own barcode and lanes.
-        let rows: Vec<(Value, Option<Value>)> = sqlx::query_as(&format!(
+        let rows: Vec<(Value, Option<Value>, Option<String>)> = sqlx::query_as(&format!(
             "SELECT {SOURCE_JSON} || jsonb_build_object('started_at',active.started_at,'paused',active.paused,'can_cancel_start',active.cancel_checkpoint IS NOT NULL,
                         'other_worker',active.worker_id <> $4),
                     CASE WHEN s.payload_json->'guided_roll' IS NULL
                           AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NULL
-                         THEN j.plan END
+                         THEN j.plan END,
+                    CASE WHEN s.payload_json->'guided_roll' IS NULL
+                          AND receipt.payload_json#>'{{order_assignment,guided_roll}}' IS NULL
+                         THEN {LEGACY_FEED} END
              FROM mini_raw_material_stock s
              LEFT JOIN mini_preparation_split_starts active
                ON active.stock_id=s.id AND active.revision=extract(epoch FROM s.updated_at)::text
@@ -277,9 +282,9 @@ impl PreparationRezkaScope {
         .bind(self.strict)
         .fetch_all(&mut **tx)
         .await?;
-        let mut visible: Vec<_> = rows.into_iter().filter_map(|(mut source, plan)| {
+        let mut visible: Vec<_> = rows.into_iter().filter_map(|(mut source, plan, offset)| {
             if source["guided_roll"].is_null() {
-                self.restore_layout(&mut source, serde_json::from_value(plan?).ok()).ok()?;
+                self.restore_layout(&mut source, serde_json::from_value(plan?).ok(), offset.as_deref()).ok()?;
             }
             self.queue_item(source)
         }).collect();
@@ -872,6 +877,10 @@ impl PostgresRawMaterialSplitStore {
             parent_update["guided_roll"] = source["guided_roll"].clone();
         }
         if let Some((kg, length)) = remainder {
+            if let Some(layout) = &layout && layout.lanes.iter().any(|l| l.astatka.is_some()) {
+                let feed = quantity(source["length_m"].as_str().ok_or(SplitError::StoreFailed)?, false)? - length;
+                parent_update["guided_roll"] = json!(layout.clone().segment(feed, length)?);
+            }
             let revision: String = sqlx::query_scalar(
                 "UPDATE mini_raw_material_stock SET qty=$3::text::numeric,length_m=$4::text::numeric,
                  payload_json=payload_json || $2::jsonb || jsonb_build_object('length_m',$4::text,'net_qty',$3::text,
@@ -923,10 +932,7 @@ impl PostgresRawMaterialSplitStore {
             if let Some(mm) = &requested.diameter_mm {
                 output_map.insert("diameter_mm".into(), json!(mm));
             }
-            if let Some(cut) = &guide {
-                output_map.insert("lanes".into(), json!(cut.outputs[index].lanes));
-            }
-            let output = Value::Object(output_map);
+
             let mut payload = json!({"source":"raw_material_split","cutting_order_id":requested.order_id,"parent_stock_id":parent,"split_id":id,"initial_kg":decimal_text(kg),
                 "gross_qty":decimal_text(line.gross_kg),"net_qty":decimal_text(kg),"tare_kg":decimal_text(line.bobina_kg),"tare_enabled":true,"length_m":length_m});
             if let Some(mm) = &requested.diameter_mm {
@@ -934,7 +940,13 @@ impl PostgresRawMaterialSplitStore {
             }
             if let (Some(layout), Some(guide)) = (&layout, &guide) {
                 let lanes = guide.outputs[index].lanes;
-                payload["guided_roll"] = json!(layout.child(lanes));
+                let child = layout.child(lanes).segment(0, line.length_m.ok_or(SplitError::StoreFailed)?)?;
+                output_map.insert("lanes".into(), json!(child.lanes));
+                if let Some(actual) = child.actual_astatka() {
+                    output_map.insert("astatka".into(), actual.clone());
+                    payload["astatka"] = actual;
+                }
+                payload["guided_roll"] = json!(child);
                 payload["source_cut_mode"] = json!(guide.mode);
                 if lanes.len() > 1 {
                     payload["requires_rezka"] = json!(true);
@@ -947,7 +959,7 @@ impl PostgresRawMaterialSplitStore {
                 .bind(decimal_text(kg)).bind(&width).bind(micron).bind(length_m.as_deref()).bind(&receipt)
                 .bind(payload)
                 .execute(&mut *tx).await?;
-            outputs.push(output);
+            outputs.push(Value::Object(output_map));
         }
         if let Some(assignment) = &assignment {
             for output in &outputs {
@@ -1036,7 +1048,7 @@ impl PostgresRawMaterialSplitStore {
                 .bind(owner["name"].as_str().unwrap_or("")).bind(&id)
                 .bind(json!({"split_id":id,"parent_stock_id":parent,"waste_kg":decimal_text(waste),
                     "source_paddon_code":result["source_paddon_code"],"partial":input.detach,
-                    "order_id":order_id,"apparatus":result["apparatus"],
+                    "order_id":order_id,"apparatus":result["apparatus"],"astatka":entry["astatka"],
                     "issue_id":input.issue_id,"difference_kg":split_issue_decimal(difference),
                     "gross_qty":entry["gross_kg"],"net_qty":entry["kg"],"tare_kg":entry["bobina_kg"],
                     "width_mm":entry["width_mm"],"micron":entry["micron"]}))
@@ -1137,6 +1149,55 @@ fn warehouse_scope<'a>(owner: &'a str, scope: Option<&'a PreparationRezkaScope>)
 #[cfg(test)]
 mod preparation_rezka_tests {
     use super::*;
+
+    #[test]
+    fn astatka_follows_the_physical_feed_and_posts_only_on_finished_lanes() {
+        let settings = json!({"rezka_apparatus_enabled":true,"rezka_setup":{
+            "large":{"max_width_mm":2500},"small":{"max_width_mm":1600}
+        }});
+        let setup = configured_rezka(&settings).unwrap();
+        let machines = machines::machines(&settings,&setup);
+        let large = PreparationRezkaScope::for_machine("m",&setup,&machines[0],true);
+        let small = PreparationRezkaScope::for_machine("m",&setup,&machines[1],true);
+        let mut source = json!({"width_mm":"2400","length_m":"10000","stock_id":"s","revision":"1"});
+        let plan = serde_json::from_value(json!({
+            "material_id":"film","material_name":"Film","micron":20,
+            "parent_metres":10000,"width_mm":2400,"extra_width_mm":0,
+            "orders":[{"order_id":"zakaz-a","code":"A","title":"Asal","lanes":2,"width_mm":600,"metres":10000},
+                      {"order_id":"zakaz-b","code":"B","title":"Oymomo","lanes":2,"width_mm":600,"metres":20000}],
+            "variants":[{"order_id":"zakaz-a","lanes":2,"width_mm":600,"metres_per_lane":5000}]
+        })).unwrap();
+        large.restore_layout(&mut source, Some(plan), None).unwrap();
+        let queued = large.queue_item(source.clone()).unwrap();
+        assert_eq!(queued["lanes"][0]["astatka"]["metres"],"5000.000000");
+        assert!(small.queue_item(source.clone()).is_none());
+        let root = large.layout(&source).unwrap().unwrap();
+        let m = 1_000_000;
+        let before = root.clone().segment(0,4000*m).unwrap();
+        assert!(before.lanes[0].astatka.is_none());
+        let rest = root.segment(4000*m,6000*m).unwrap();
+        let halves = rest.cut("2400").unwrap().unwrap();
+        let left = rest.child(halves.outputs[0].lanes).segment(0,3000*m).unwrap();
+        assert!(left.actual_astatka().is_none());
+        let child = json!({"width_mm":"1200","length_m":"3000","guided_roll":left});
+        let row = small.queue_item(child).unwrap();
+        assert_eq!(row["lanes"][0]["astatka"]["after_m"],"1000.000000");
+        let cut = left.cut("1200").unwrap().unwrap();
+        let first = left.child(cut.outputs[0].lanes).segment(0,2500*m).unwrap();
+        assert_eq!(first.actual_astatka().unwrap(),json!({
+            "code":"A","order_id":"zakaz-a","metres":"1500.000000"
+        }));
+        let last = rest.segment(3000*m,3000*m).unwrap();
+        let direct = last.direct("2400").unwrap().unwrap();
+        for (i,o) in direct.outputs.iter().enumerate() {
+            let output = last.child(o.lanes);
+            if i < 2 {
+                assert_eq!(output.actual_astatka().unwrap()["metres"], "3000.000000");
+            } else {
+                assert!(output.actual_astatka().is_none());
+            }
+        }
+    }
 
     #[test]
     fn same_stage_machines_share_matching_rolls_but_respect_width_and_pin() {

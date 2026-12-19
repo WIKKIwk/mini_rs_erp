@@ -88,6 +88,9 @@ async fn upsert_raw_material_stock_tx(
         "micron": row.micron,
         "length_m": row.length_m,
     });
+    if let Some(actual) = row.payload_json["order_assignment"].get("astatka") {
+        payload["astatka"] = actual.clone();
+    }
     if row.payload_json["order_assignment"]["guided_roll"].is_object() {
         payload["requires_rezka"] = serde_json::json!(true);
     }

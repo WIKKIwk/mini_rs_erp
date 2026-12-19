@@ -24,6 +24,18 @@ use std::collections::BTreeMap;
 mod corrections;
 pub(crate) use corrections::correct_main_work;
 
+// Only for legacy receipts without a saved physical layout. Event order is
+// stable even if workers scan the detached rolls in a different order.
+pub(crate) const LEGACY_FEED: &str = "CASE WHEN jsonb_array_length(j.plan->'variants')>0 THEN (
+    SELECT prior_m::text FROM (
+        SELECT roll->>'barcode' AS barcode,
+            sum((roll->>'metres')::numeric) OVER (ORDER BY e.revision, n ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_m
+        FROM mini_preparation_cutting_events e
+        CROSS JOIN LATERAL jsonb_array_elements(e.command->'recorded_rolls') WITH ORDINALITY AS recorded(roll,n)
+        WHERE e.job_id=j.id AND roll->>'order_id' IS NULL
+    ) measured WHERE measured.barcode=s.barcode
+) END";
+
 const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
     j.cancel_checkpoint IS NOT NULL AND j.status='in_progress' AND j.control_state='active'
         AND (j.cancel_checkpoint->>'session_id')=j.id::text || ':' || j.revision::text AS can_cancel_start,
@@ -33,6 +45,12 @@ const JOB_FIELDS: &str = "j.id, j.status, j.worker_id, j.revision, j.plan,
     COALESCE((SELECT sum((e.command->>'remainder_m')::double precision)
         FROM mini_preparation_cutting_events e WHERE e.job_id=j.id AND (e.action='remainder' OR (e.action='complete' AND e.revision<j.revision))), 0)
         AS reported_remainder_m,
+    COALESCE((SELECT jsonb_object_agg(t.order_id,t.metres) FROM (
+        SELECT e.command->>'remainder_order_id' AS order_id,
+            sum((e.command->>'remainder_m')::numeric) AS metres
+        FROM mini_preparation_cutting_events e WHERE e.job_id=j.id AND e.action IN ('remainder','complete')
+          AND e.command->>'remainder_order_id' IS NOT NULL GROUP BY 1
+    ) t), '{}'::jsonb) AS order_remainders,
     outputs.detached_rolls,
     j.roll_detached, j.control_state, j.control_note,
     CASE WHEN j.control_state = 'early_closed' THEN
@@ -73,6 +91,7 @@ pub(crate) struct CuttingJob {
     started_at: Option<i64>,
     completed_at: Option<i64>,
     reported_remainder_m: f64,
+    order_remainders: Json<BTreeMap<String, f64>>,
     detached_rolls: Json<Vec<Value>>,
     roll_detached: bool,
     control_state: String,
@@ -397,6 +416,20 @@ async fn post_cutting_rolls(
     let (item_code, item_name) = cutting_receipt_item(tx, plan).await?;
     let epcs = GscaleEpcGenerator::new();
     let mut recorded = Vec::with_capacity(command.rolls.len());
+    // Earlier detachments (including a reopened completion) have already used
+    // the first metres of every lane. The individual QR starts at this offset.
+    let units = |m| crate::core::quantity::erp_quantity_to_units(m)
+        .ok_or(PreparationError::Invalid("Rulon metraji noto‘g‘ri"));
+    let mut feed = 0_i64;
+    let mut direct = BTreeMap::<String, i64>::new();
+    for saved in &job.detached_rolls.0 {
+        let Some(m) = saved["metres"].as_f64() else { continue };
+        let used = match saved["order_id"].as_str() {
+            Some(id) => direct.entry(id.into()).or_default(),
+            None => &mut feed,
+        };
+        *used = used.saturating_add(units(m)?);
+    }
     for roll in &command.rolls {
         let width = roll
             .width_mm
@@ -404,6 +437,7 @@ async fn post_cutting_rolls(
             .ok_or(PreparationError::Invalid("Keng rulon eni noto‘g‘ri"))?;
         let kg = roll.kg.and_then(positive_erp_quantity).ok_or(PreparationError::Invalid("Sof kg noto‘g‘ri"))?;
         let metres = positive_erp_quantity(roll.metres).ok_or(PreparationError::Invalid("Metraj noto‘g‘ri"))?;
+        let length = units(metres)?;
         let mut assignment = json!({"preparation_formula": plan.preparation_formula});
         if let Some(id) = &roll.order_id {
             let order = plan.orders.iter().find(|order| &order.order_id == id)
@@ -412,10 +446,45 @@ async fn post_cutting_rolls(
                 return Err(PreparationError::Invalid("Rulon eni tanlangan buyurtmaga mos emas"));
             }
             assignment["order_id"] = json!(id);
+            if plan.variants.iter().any(|v| v.order_id.as_ref() == Some(id)) {
+                let issued = direct.entry(id.clone()).or_default();
+                let covered = feed.saturating_mul(i64::from(order.dimensions.lanes)).saturating_add(*issued);
+                if let Some(tail) = crate::core::raw_material_split::guided::LaneOverrun::segment(
+                    units(order.dimensions.metres)?, covered, length,
+                ) {
+                    assignment["astatka"] = json!({"order_id":id,"code":order.code,"metres":tail.metres});
+                }
+                *issued = issued.saturating_add(length);
+            }
         } else if let Some(mut layout) = plan.guided_roll.clone() {
             layout.setup.use_preparation_apparatus();
-            assignment["guided_roll"] = json!(layout);
+            // Direct order rolls use that order's allocation, not the feed of
+            // unrelated parallel lanes. Share the deduction over its frames.
+            let has_overrun = layout.lanes.iter().any(|lane| lane.astatka.is_some());
+            if has_overrun && !direct.is_empty() {
+                for order in &plan.orders {
+                    let Some(issued) = direct.get(&order.order_id) else { continue };
+                    let count = i64::from(order.dimensions.lanes);
+                    let remaining = (units(order.dimensions.metres)? - issued).max(0);
+                    for (i, lane) in layout.lanes.iter_mut().filter(|l| l.order_id == order.order_id).enumerate() {
+                        if let Some(tail) = &mut lane.astatka {
+                            let share = remaining / count + i64::from((i as i64) < remaining % count);
+                            tail.after_m = crate::core::preparation::decimal_text(share);
+                        }
+                    }
+                }
+            }
+            let physical = layout.segment(feed, length)
+                .map_err(|_| PreparationError::Invalid("Rulon astatka metraji noto‘g‘ri"))?;
+            if has_overrun {
+                physical.cut(&crate::core::preparation::decimal_text(units(width)?)).map_err(|_| {
+                    PreparationError::Invalid("Rulon eni Rezka sxemasiga mos emas")
+                })?;
+            }
+            assignment["guided_roll"] = json!(physical);
+            feed = feed.saturating_add(length);
         }
+        let actual_astatka = assignment.get("astatka").cloned();
         let barcode = epcs.next_epc();
         let input = CreateMaterialReceiptDraftInput {
             order_assignment: Some(assignment),
@@ -435,10 +504,14 @@ async fn post_cutting_rolls(
             tracing::error!(%error, job_id=job.id, "could not post preparation cutting receipt");
             PreparationError::StoreFailed
         })?;
-        recorded.push(json!({
+        let mut actual = json!({
             "width_mm": width,
             "metres": metres, "kg": kg, "barcode": barcode, "order_id": roll.order_id,
-        }));
+        });
+        if let Some(tail) = actual_astatka {
+            actual["astatka"] = tail;
+        }
+        recorded.push(actual);
     }
     Ok((master, warehouse, recorded))
 }
@@ -605,7 +678,7 @@ impl PostgresPreparationStore {
         }
         let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan, job.plan.guided_roll.as_ref(), Some(id)).await?;
         if job.plan.guided_roll.is_some() && plan.guided_roll.is_none() {
-            return Err(PreparationError::Invalid("Mavjud Rezka sxemasi kamida ikkita kadr va variantsiz bichim talab qiladi"));
+            return Err(PreparationError::Invalid("Mavjud Rezka sxemasi kamida ikkita mos kadr talab qiladi"));
         }
         plan.preparation_formula = match edit.plan.formula_variant_id.as_deref() {
             Some(variant) => Some(cutting_formula_snapshot(&mut tx, master, &plan.material_id, variant).await?),
@@ -1001,21 +1074,33 @@ impl PostgresPreparationStore {
         day: chrono::NaiveDate,
     ) -> Result<Vec<Value>, PreparationError> {
         Ok(sqlx::query_scalar(
-            "SELECT jsonb_build_object(
-                'reference', 'Rulon #' || e.job_id,
-                'detail', j.plan->>'material_name',
-                'reason', CASE e.action
-                    WHEN 'complete' THEN 'Yakuniy astatka'
-                    ELSE 'Astatka topshirish' END,
-                'quantity', (e.command->>'remainder_m')::numeric,
-                'recorded_at', floor(EXTRACT(EPOCH FROM e.created_at))::bigint)
-             FROM mini_preparation_cutting_events e
-             JOIN mini_preparation_cutting_jobs j ON j.id=e.job_id
-             WHERE e.worker_id=$1 AND e.action IN ('remainder', 'complete')
-               AND (e.command->>'remainder_m')::numeric > 0
-               AND e.created_at >= ($2::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
-               AND e.created_at < (($2::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
-             ORDER BY e.created_at DESC, e.job_id DESC, e.revision DESC",
+            "WITH remainders AS (
+                SELECT e.created_at, 'Rulon #'||e.job_id AS reference,
+                       j.plan->>'material_name' AS detail, e.command->>'remainder_order_id' AS order_id,
+                       CASE e.action WHEN 'complete' THEN 'Yakuniy astatka' ELSE 'Astatka topshirish' END AS reason,
+                       (e.command->>'remainder_m')::numeric AS quantity
+                  FROM mini_preparation_cutting_events e
+                  JOIN mini_preparation_cutting_jobs j ON j.id=e.job_id
+                 WHERE e.worker_id=$1 AND e.action IN ('remainder','complete')
+                UNION ALL
+                SELECT e.created_at, roll->>'barcode', roll#>>'{astatka,code}', roll#>>'{astatka,order_id}',
+                       'Tayyorlov astatkasi', (roll#>>'{astatka,metres}')::numeric
+                  FROM mini_preparation_cutting_events e
+                  CROSS JOIN LATERAL jsonb_array_elements(e.command->'recorded_rolls') roll
+                 WHERE e.worker_id=$1 AND roll ? 'astatka'
+                UNION ALL
+                SELECT s.created_at, roll->>'barcode', roll#>>'{astatka,code}', roll#>>'{astatka,order_id}',
+                       'Rezka astatkasi', (roll#>>'{astatka,metres}')::numeric
+                  FROM mini_current_raw_material_splits s
+                  CROSS JOIN LATERAL jsonb_array_elements(s.response_json->'outputs') roll
+                 WHERE s.owner_role='tayyorlov_ishchisi' AND s.owner_ref=$1 AND roll ? 'astatka'
+             )
+             SELECT jsonb_build_object('reference',reference,'detail',detail,'order_id',order_id,
+                      'reason',reason,'quantity',quantity,'recorded_at',floor(extract(epoch FROM created_at))::bigint)
+               FROM remainders WHERE quantity>0
+                AND created_at >= ($2::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
+                AND created_at < (($2::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
+              ORDER BY created_at DESC, reference DESC",
         )
         .bind(worker)
         .bind(day.to_string())

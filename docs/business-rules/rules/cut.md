@@ -68,7 +68,7 @@
 
 - **Ishtirokchilar** [`tayyorlov_ishchisi`](../roles/tayyorlov_ishchisi.md)
 - **Kirish** [`POST /v1/mobile/preparation/cutting/queue/{id}/action`](../http/part-11.md#api-261)
-- **Shart va natija** Ega in_progress → Pause → paused. Remainder in_progress yoki paused da musbat va chekli metr bilan holatni saqlaydi.
+- **Shart va natija** Ega in_progress → Pause → paused. Remainder in_progress yoki paused da musbat va chekli metr bilan holatni saqlaydi. Musbat astatka topshirilganda, jumladan ishni tugatishda, `remainder_order_id` shu bichimdagi buyurtmani ko‘rsatadi.
 - **Rad va istisno** Oddiy Pause ga note, rolls yoki remainder berish, Remainder ga nol yoki rolls berish rad. Control active bo‘lishi kerak.
 - **Ta’sir va saqlanadigan holat** Event va revision qo‘shiladi. paused va roll_detached false mashinani band qiladi. Boshqa ishning navbatdagi holati o‘zi yetarli emas.
 - **ERP** [`src/core/preparation_parts/cutting_work.rs:420`](../../../src/core/preparation_parts/cutting_work.rs#L420) `next` · [`src/core/preparation_parts/cutting_work.rs:471`](../../../src/core/preparation_parts/cutting_work.rs#L471) `validate`
@@ -172,7 +172,7 @@
 - **Ishtirokchilar** [`tayyorlov_masteri`](../roles/tayyorlov_masteri.md)
 - **Kirish** [`POST /v1/mobile/preparation/cutting/submit`](../http/part-11.md#api-263) · [`PUT /v1/mobile/preparation/cutting/work-map/{id}/edit`](../http/part-12.md#api-268)
 - **Shart va natija** V2 avtomatik va qo‘lda kadr teradi, mikron qo‘shimchasi va limitni hisobga oladi. ERP talab, kadr, metr, variant budjeti va apparat oralig‘ini qayta tekshiradi.
-- **Rad va istisno** Enlar oralig‘i tashqarisi, orderga bog‘langan takror variant yoki budjet ortishi rad. Rezka yoqilgan, variantsiz va kamida ikki kadrda avtomatik sxema, 100 dan ko‘p emas.
+- **Rad va istisno** Enlar oralig‘i tashqarisi, orderga bog‘langan takror variant yoki budjet ortishi rad. Rezka yoqilganda 2–100 kadrli oddiy va buyurtmaga bog‘langan astatkali bichim uchun avtomatik sxema tuziladi. Astatka mavjud kadrning oxirgi qismi hisoblanadi. Keng va oraliq rulonlar uni keyingi kesimga uzatadi. Yakuniy chiqish metrajidan hisoblangan astatka buyurtma va QR bo‘yicha alohida qayd qilinadi. Buyurtma metrajiga faqat uning asosiy qismi kiradi.
 - **Ta’sir va saqlanadigan holat** Mobil taklif stock yozmaydi. ERP qabul qilgan reja guided_roll va buyurtma o‘lchamlarini saqlaydi. Avvalgi joylashuv mos qismi qayta ishlatiladi.
 - **ERP** [`src/core/preparation_parts/cutting_work.rs:145`](../../../src/core/preparation_parts/cutting_work.rs#L145) `resolve` · [`src/core/preparation_parts/cutting_work.rs:233`](../../../src/core/preparation_parts/cutting_work.rs#L233) `guided_roll` · [`src/core/preparation_parts/cutting_work.rs:257`](../../../src/core/preparation_parts/cutting_work.rs#L257) `automatic_guided_roll`
 - **V2** [`lib/src/features/preparation/logic/preparation_cutting.dart:234`](../../../../accord_mobile_v2/lib/src/features/preparation/logic/preparation_cutting.dart#L234) `planCuttingRuns` · [`lib/src/features/preparation/logic/preparation_cutting.dart:442`](../../../../accord_mobile_v2/lib/src/features/preparation/logic/preparation_cutting.dart#L442) `_planCuttingVariants`

@@ -1,7 +1,7 @@
-use super::PostgresPreparationStore;
+use super::{PostgresPreparationStore, cutting_work::LEGACY_FEED};
 use crate::core::preparation::{
     PreparationError,
-    cutting_work::{CuttingPlan, build_guided_roll},
+    cutting_work::{CuttingPlan, build_guided_roll, needs_rezka},
 };
 use serde_json::{Value, json};
 use sqlx::types::Json;
@@ -19,8 +19,8 @@ impl PostgresPreparationStore {
         } else {
             ""
         };
-        let row: Option<(String, String, f64, Json<CuttingPlan>)> = sqlx::query_as(&format!(
-            "SELECT s.id,extract(epoch FROM s.updated_at)::text,s.width_mm::float8,j.plan
+        let row: Option<(String, String, f64, Json<CuttingPlan>, Option<String>, String)> = sqlx::query_as(&format!(
+            "SELECT s.id,extract(epoch FROM s.updated_at)::text,s.width_mm::float8,j.plan,{LEGACY_FEED},s.length_m::text
              FROM mini_raw_material_stock s
              JOIN mini_gscale_receipts r ON r.name=s.source_receipt_id AND r.barcode=s.barcode
              JOIN mini_preparation_cutting_jobs j ON j.id::text=r.payload_json->>'cutting_job_id'
@@ -42,7 +42,7 @@ impl PostgresPreparationStore {
         .bind(barcode.trim())
         .fetch_optional(&mut *tx)
         .await?;
-        let (id, revision, width, Json(plan)) = row.ok_or(PreparationError::Conflict(
+        let (id, revision, width, Json(plan), offset, length) = row.ok_or(PreparationError::Conflict(
             "Tasdiqlash uchun bo‘sh, sxemasiz Tayyorlov ruloni topilmadi",
         ))?;
         let lane_count: u64 = plan
@@ -50,9 +50,9 @@ impl PostgresPreparationStore {
             .iter()
             .map(|order| u64::from(order.dimensions.lanes))
             .sum();
-        if !plan.variants.is_empty() || !(2..=100).contains(&lane_count) {
+        if !needs_rezka(&plan.orders, &plan.variants) || lane_count > 100 {
             return Err(PreparationError::Invalid(
-                "Eski rulon uchun 2–100 ta kadrli variantsiz bichim kerak",
+                "Eski rulon uchun 2–100 ta kadrli bichim kerak",
             ));
         }
         if let Some((expected_revision, order)) = confirmation {
@@ -72,6 +72,10 @@ impl PostgresPreparationStore {
                 plan.extra_width_mm,
                 width,
             )?;
+            let layout = layout.segment(
+                offset.as_deref().map(crate::core::preparation::decimal).transpose()?.unwrap_or(0),
+                crate::core::preparation::decimal(&length)?,
+            ).map_err(|_| PreparationError::Invalid("Rulon metraji noto‘g‘ri"))?;
             sqlx::query("UPDATE mini_raw_material_stock SET
                 payload_json=payload_json || jsonb_build_object('guided_roll',$2::jsonb,'requires_rezka',true),
                 updated_at=clock_timestamp()
