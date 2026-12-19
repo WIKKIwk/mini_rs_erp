@@ -7,6 +7,52 @@ const OTHER: &str = "apparatus:default:bosma_9";
 const DOWNSTREAM: &str = "apparatus:default:asset-007";
 
 #[tokio::test]
+async fn incremental_snapshot_rechecks_competitors_outside_the_page() {
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let service = ProductionMapService::new_for_test(store.clone());
+    for id in ["zakaz-own", "zakaz-peer"] {
+        service.upsert_map(map(id, &[OWN])).await.unwrap();
+    }
+    service
+        .set_apparatus_sequence(OWN, vec!["zakaz-own".into(), "zakaz-peer".into()])
+        .await
+        .unwrap();
+    let page = ["zakaz-own".to_string()];
+    let mut versions = Vec::new();
+    for peer in ["pending", "in_progress", "pending"] {
+        store
+            .put_apparatus_queue_states(OWN, BTreeMap::from([("zakaz-peer".into(), peer.into())]))
+            .await
+            .unwrap();
+        service.notify_live();
+        let (actual, _) = service
+            .order_snapshot_shared_with_revision(&page)
+            .await
+            .unwrap();
+        let (expected, _) = ProductionMapService::new_for_test(store.clone())
+            .with_reference_projection()
+            .order_snapshot_shared_with_revision(&page)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&*actual).unwrap(),
+            serde_json::to_value(&*expected).unwrap()
+        );
+        assert!(!actual.queue_action_controls[OWN].contains_key("zakaz-peer"));
+        let own = &actual.queue_action_controls[OWN]["zakaz-own"];
+        if peer == "in_progress" {
+            assert!(
+                !own.allowed_actions
+                    .contains(&queue_state::ApparatusQueueAction::Start)
+            );
+        }
+        versions.push(actual.sequence_versions[OWN].clone());
+    }
+    assert_ne!(versions[0], versions[1]);
+    assert_eq!(versions[0], versions[2]);
+}
+
+#[tokio::test]
 async fn admin_order_page_snapshot_preserves_controls_without_building_global_details() {
     let store = Arc::new(MemoryProductionMapStore::new());
     let service = ProductionMapService::new_for_test(store.clone());

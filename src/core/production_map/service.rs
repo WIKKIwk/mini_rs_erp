@@ -36,6 +36,8 @@ pub(crate) enum QueueProgressMutationGuard {
     },
 }
 
+#[path = "service_stage_snapshot.rs"]
+mod stage_snapshot;
 #[path = "service_worker_snapshot.rs"]
 mod worker_snapshot;
 use worker_snapshot::WorkerSnapshotScope;
@@ -47,6 +49,7 @@ mod audit_qr;
 
 struct ProductionSnapshotCache {
     routes: chain::RouteCache,
+    stage_work: stage_snapshot::StageSnapshotCache,
     audit_qr: Mutex<audit_qr::AuditQrGroups>,
     order_catalog: Option<tokio::sync::OnceCell<std::sync::Arc<OrderCatalog>>>,
     order_reader: Mutex<Option<ProductionMapService>>,
@@ -89,6 +92,7 @@ impl Default for ProductionSnapshotCache {
     fn default() -> Self {
         Self {
             routes: chain::RouteCache::default(),
+            stage_work: stage_snapshot::StageSnapshotCache::default(),
             audit_qr: Mutex::default(),
             order_catalog: None,
             order_reader: Mutex::default(),

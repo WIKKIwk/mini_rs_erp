@@ -66,6 +66,62 @@ fn alternatives_remain_visible_even_with_old_assignment_and_representative_edges
 }
 
 #[test]
+fn incremental_snapshot_tracks_reports_states_and_opening_wip() {
+    use std::sync::Arc;
+    let service = ProductionMapService::new_for_test(Arc::new(MemoryProductionMapStore::new()));
+    let m = map();
+    let view = service.snapshot_projection(&m);
+    let mut states = BTreeMap::new();
+    let sessions = [session("b", OrderRunStatus::Completed, Some(2))];
+    let read =
+        |sessions: &[OrderRunSession], opening: &[OpeningWipRecord], states: &BTreeMap<_, _>| {
+            let result = service.snapshot_stage_work(&view, sessions, None, opening, states);
+            let expected =
+                stage_work_statuses(&m, sessions, &work_inputs(&m, &[], opening), states, &[]);
+            assert_eq!(
+                serde_json::to_value(&*result).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+            result
+        };
+    let before = read(&sessions, &[], &states);
+    assert!(!shared(&before).completed);
+    states.insert(
+        "apparatus:test:source".into(),
+        BTreeMap::from([("peer".into(), "completed".into())]),
+    );
+    assert!(Arc::ptr_eq(&before, &read(&sessions, &[], &states)));
+    states
+        .get_mut("apparatus:test:source")
+        .unwrap()
+        .insert("order".into(), "completed".into());
+    let closed = read(&sessions, &[], &states);
+    assert!(shared(&closed).completed);
+    let mut opening: OpeningWipRecord = serde_json::from_value(serde_json::json!({
+        "intake":{"intake_id":"i","idempotency_key":"k","order_id":"order",
+            "entry_apparatus":"apparatus:test:b","source_operation":"","current_location":"",
+            "resume_apparatus":"apparatus:test:b","resume_stage_node_id":"b",
+            "history_status":"","status":"confirmed","actor":{"role":"admin"},
+            "created_at_unix":1,"updated_at_unix":1},
+        "batches":[{"batch_id":"batch","intake_id":"i","order_id":"order","sequence_no":1,
+            "qr_payload":"qr","quantity_basis":"unknown","wip_status":"waiting",
+            "label_item_code":"","label_item_name":"","created_at_unix":1,"updated_at_unix":1}]
+    }))
+    .unwrap();
+    let waiting = read(&sessions, std::slice::from_ref(&opening), &states);
+    assert!(shared(&waiting).has_available_input);
+    assert!(!shared(&waiting).completed);
+    opening.batches[0].wip_status = OpeningWipBatchStatus::Processed;
+    assert!(shared(&read(&sessions, &[opening], &states)).completed);
+    assert!(shared(&read(&sessions, &[], &states)).completed);
+    let no_report = [session("b", OrderRunStatus::Completed, None)];
+    assert!(!shared(&read(&no_report, &[], &states)).completed);
+    states.clear();
+    read(&no_report, &[], &states);
+    assert!(shared(&closed).completed);
+}
+
+#[test]
 fn unused_candidates_are_not_required() {
     let s = vec![
         session("source", OrderRunStatus::Completed, Some(1)),

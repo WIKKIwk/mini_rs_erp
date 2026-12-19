@@ -277,25 +277,14 @@ impl ProductionMapService {
                     .get(&map.id)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let batches = progress_batches_by_order
-                    .get(&map.id)
-                    .map(|rows| rows.as_slice())
-                    .unwrap_or_default();
+                let batches = progress_batches_by_order.get(&map.id);
                 let opening = opening_wip_by_order
                     .get(&map.id)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
                 (
                     map.id.clone(),
-                    super::super::stage_execution::stage_work_statuses_projected(
-                        projection,
-                        sessions,
-                        &super::super::stage_execution::work_inputs_projected(
-                            projection, batches, opening,
-                        ),
-                        all_states,
-                        &[],
-                    ),
+                    self.snapshot_stage_work(projection, sessions, batches, opening, all_states),
                 )
             })
             .collect::<BTreeMap<_, _>>();

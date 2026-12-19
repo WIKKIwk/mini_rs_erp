@@ -367,6 +367,46 @@ fn incremental_membership_keeps_repeated_stations_once_and_tracks_reassignment()
 }
 
 #[test]
+fn incremental_snapshot_checks_batch_contents_and_same_id_route_edits() {
+    let service =
+        pm::ProductionMapService::new_for_test(Arc::new(pm::MemoryProductionMapStore::new()));
+    let mut map = fixture_map(0, 4);
+    let mut batches = Arc::new(vec![fixture_batch(&map.id, 1)]);
+    let read = |map: &ProductionMapDefinition, batches: &Arc<Vec<OrderProgressBatch>>| {
+        let result = service.snapshot_stage_work(
+            &service.snapshot_projection(map),
+            &[],
+            Some(batches),
+            &[],
+            &BTreeMap::new(),
+        );
+        let expected = stage_execution::stage_work_statuses(
+            map,
+            &[],
+            &stage_execution::work_inputs(map, batches, &[]),
+            &BTreeMap::new(),
+            &[],
+        );
+        assert_eq!(
+            serde_json::to_value(&*result).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        result
+    };
+    let first = read(&map, &batches);
+    assert!(first.iter().any(|s| s.has_available_input));
+    assert!(Arc::ptr_eq(
+        &first,
+        &read(&map, &Arc::new((*batches).clone()))
+    ));
+    Arc::make_mut(&mut batches)[0].wip_status = pm::OrderProgressBatchWipStatus::Processed;
+    let processed = read(&map, &batches);
+    assert!(!processed.iter().any(|s| s.has_available_input));
+    map.edges.last_mut().unwrap().to = "end".into();
+    assert!(!Arc::ptr_eq(&processed, &read(&map, &batches)));
+}
+
+#[test]
 fn snapshot_route_cache_evicts_and_skips_oversized_graphs() {
     let cache = RouteCache::default();
     let mut map = fixture_map(0, 0);

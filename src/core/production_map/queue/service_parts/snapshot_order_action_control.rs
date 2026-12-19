@@ -47,7 +47,7 @@ impl ProductionMapService {
             &stage_node_id,
             station.stage_work_by_order
                 .get(order_id)
-                .map(Vec::as_slice)
+                .map(|work| work.as_slice())
                 .unwrap_or_default(),
             station.active_sessions_by_order
                 .get(order_id)
