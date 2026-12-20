@@ -398,6 +398,7 @@ fn finished_goods_stock_payload(
     })
 }
 
+include!("support_parts/batch_index.rs");
 include!("support_parts/control_projection.rs");
 
 pub(super) fn mark_finished_goods_batch_received(

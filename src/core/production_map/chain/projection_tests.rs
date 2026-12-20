@@ -379,7 +379,7 @@ fn incremental_snapshot_checks_batch_contents_and_same_id_route_edits() {
             Some(batches),
             &[],
             &BTreeMap::new(),
-        );
+        ).work;
         let expected = stage_execution::stage_work_statuses(
             map,
             &[],

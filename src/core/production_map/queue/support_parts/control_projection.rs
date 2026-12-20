@@ -3,6 +3,7 @@ pub(super) struct QueueControlOrderInput<'a> {
     pub(super) order_map: &'a ProductionMapDefinition,
     pub(super) projection: &'a chain::ProjectionMap<'a>,
     pub(super) batches: &'a [OrderProgressBatch],
+    batch_index: Option<&'a QueueBatchIndex>,
     pub(super) opening_wip_records: &'a [OpeningWipRecord],
     pub(super) active_session: Option<&'a OrderRunSession>,
     pub(super) waiting_reentry_stage_node_id: Option<String>,
@@ -22,6 +23,7 @@ pub(super) fn queue_control_order_input<'a>(
     projection: &'a chain::ProjectionMap<'a>,
     apparatus: &str,
     batches: &'a [OrderProgressBatch],
+    batch_index: Option<&'a QueueBatchIndex>,
     opening_wip_records: &'a [OpeningWipRecord],
     active_session: Option<&'a OrderRunSession>,
 ) -> QueueControlOrderInput<'a> {
@@ -50,11 +52,13 @@ pub(super) fn queue_control_order_input<'a>(
         order_map,
         projection,
         batches,
+        batch_index,
         opening_wip_records,
         active_session,
-        waiting_reentry_stage_node_id: waiting_reentry_stage_node_id(
-            projection, batches, order_id, apparatus,
-        ),
+        waiting_reentry_stage_node_id: match batch_index {
+            Some(index) => index.reentry(apparatus),
+            None => waiting_reentry_stage_node_id(projection, batches, order_id, apparatus),
+        },
         opening_wip_stage_node_id,
         waiting_opening_wip_stage_node_ids,
     }
@@ -97,28 +101,25 @@ pub(super) struct QueueControlStageProjection {
 }
 
 pub(super) fn queue_control_stage_projection(
-    projection: &chain::ProjectionMap<'_>,
-    batches: &[OrderProgressBatch],
-    order_id: &str,
+    input: &QueueControlOrderInput<'_>,
     previous_stage: Option<&str>,
     apparatus: &str,
     stage_node_id: &str,
 ) -> QueueControlStageProjection {
+    let projection = input.projection;
     let map = projection.map();
     let previous_stage = previous_stage
         .map(str::trim)
         .filter(|value| !value.is_empty());
+    if let Some(index) = input.batch_index {
+        return index.stage(map, previous_stage.is_some(), apparatus, stage_node_id);
+    }
     let mut has_waiting_previous_stage_wip = false;
     let mut input_contained_kadr_count = None;
-    for batch in batches {
+    for batch in input.batches {
         let next_stage_node_id = progress_batch_next_stage_node_id(batch);
         if input_contained_kadr_count.is_none() && next_stage_node_id == stage_node_id {
-            input_contained_kadr_count = batch
-                .payload_json
-                .get("contained_kadr_count")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|value| usize::try_from(value).ok())
-                .filter(|value| *value > 0);
+            input_contained_kadr_count = positive_kadr_count(batch);
         }
         if has_waiting_previous_stage_wip {
             continue;
@@ -126,7 +127,7 @@ pub(super) fn queue_control_stage_projection(
         let Some(_) = previous_stage else {
             continue;
         };
-        if batch.order_id.trim() == order_id.trim()
+        if batch.order_id.trim() == input.order_id.trim()
             && super::wip_route::actionable_wip(batch)
             && projection.route(batch).is_ok_and(|route| {
                 route

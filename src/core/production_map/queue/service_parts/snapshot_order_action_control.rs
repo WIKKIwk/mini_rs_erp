@@ -49,7 +49,7 @@ impl ProductionMapService {
             &stage_node_id,
             station.stage_work_by_order
                 .get(order_id)
-                .map(|work| work.as_slice())
+                .map(|snapshot| snapshot.work.as_slice())
                 .unwrap_or_default(),
             station.active_sessions_by_order
                 .get(order_id)
@@ -85,9 +85,7 @@ impl ProductionMapService {
         let previous_stage_ready =
             projection.ready_for_stage(order_id.trim(), &stage_node_id, station.all_states);
         let stage_projection = queue_control_stage_projection(
-            projection,
-            batches,
-            order_id,
+            input,
             previous_stage.as_deref(),
             station.storage_key,
             &stage_node_id,

@@ -397,6 +397,7 @@ impl ProductionMapService {
                     projection,
                     &storage_key,
                     progress_batches_by_order.get(id).map(|v| v.as_slice()).unwrap_or_default(),
+                    stage_work_by_order.get(id).filter(|_| cacheable).and_then(|s| s.index.as_deref()),
                     opening_wip_by_order.get(id).map(Vec::as_slice).unwrap_or_default(),
                     active_sessions_by_order_apparatus.get(&(id, storage_key.as_str())).copied(),
                 ))

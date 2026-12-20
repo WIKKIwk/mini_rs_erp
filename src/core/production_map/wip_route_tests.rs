@@ -336,3 +336,6 @@ fn unpinned_active_input_protects_its_actual_consumer_in_the_exact_group() {
         "the unused peer may be removed when producer and destination remain proven"
     );
 }
+
+#[path = "queue/batch_index_tests.rs"]
+mod batch_index_tests;

@@ -37,7 +37,7 @@ struct StationQueueSnapshot<'a> {
     order_controls: &'a OrderControlMap,
     effective_states: &'a BTreeMap<String, queue_state::ApparatusQueueOrderState>,
     all_states: &'a ApparatusQueueStateMap,
-    stage_work_by_order: &'a BTreeMap<String, std::sync::Arc<Vec<StageWorkStatus>>>,
+    stage_work_by_order: &'a BTreeMap<String, super::super::service::SnapshotStageWork>,
     active_sessions_by_order: &'a BTreeMap<String, Vec<OrderRunSession>>,
     material_assignments_by_order: &'a HashMap<String, Vec<RawMaterialAssignment>>,
     active_order_id: Option<&'a str>,

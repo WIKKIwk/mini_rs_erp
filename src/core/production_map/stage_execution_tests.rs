@@ -75,7 +75,7 @@ fn incremental_snapshot_tracks_reports_states_and_opening_wip() {
     let sessions = [session("b", OrderRunStatus::Completed, Some(2))];
     let read =
         |sessions: &[OrderRunSession], opening: &[OpeningWipRecord], states: &BTreeMap<_, _>| {
-            let result = service.snapshot_stage_work(&view, sessions, None, opening, states);
+            let result = service.snapshot_stage_work(&view, sessions, None, opening, states).work;
             let expected =
                 stage_work_statuses(&m, sessions, &work_inputs(&m, &[], opening), states, &[]);
             assert_eq!(

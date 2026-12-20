@@ -38,6 +38,7 @@ pub(crate) enum QueueProgressMutationGuard {
 
 #[path = "service_stage_snapshot.rs"]
 mod stage_snapshot;
+pub(super) use stage_snapshot::SnapshotStageWork;
 #[path = "service_worker_snapshot.rs"]
 mod worker_snapshot;
 use worker_snapshot::WorkerSnapshotScope;

@@ -20,12 +20,12 @@ impl StationQueueSnapshot<'_> {
         let mut controls = BTreeMap::new();
         let mut pending = Vec::new();
         for id in orders {
-            let Some(work) = self.stage_work_by_order.get(id).filter(|_| reusable(id)) else {
+            let Some(snapshot) = self.stage_work_by_order.get(id).filter(|_| reusable(id)) else {
                 pending.push(id);
                 continue;
             };
             let row = Row {
-                work: Work(work.clone()),
+                work: Work(snapshot.work.clone()),
                 control: self.order_controls.get(id).cloned(),
                 stages: self
                     .stage_controls

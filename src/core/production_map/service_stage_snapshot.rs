@@ -1,6 +1,7 @@
 //! Incremental order-local work for the snapshot builder only.
 //! The queue control cache uses the returned Arc as an input identity. Allocate
 //! fresh work on every miss, even when its contents happen to be identical.
+use super::service_queue_support::QueueBatchIndex;
 use super::*;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -8,13 +9,19 @@ use std::sync::{Arc, Mutex};
 const MAX_ORDERS: usize = 1024;
 const MAX_HISTORY_ROWS: usize = 2048;
 
+#[derive(Clone)]
+pub(in crate::core::production_map) struct SnapshotStageWork {
+    pub(in crate::core::production_map) work: Arc<Vec<StageWorkStatus>>,
+    pub(in crate::core::production_map) index: Option<Arc<QueueBatchIndex>>,
+}
+
 struct Entry {
     map: ProductionMapDefinition,
     sessions: Vec<OrderRunSession>,
     batches: Option<Arc<Vec<OrderProgressBatch>>>,
     opening: Vec<OpeningWipRecord>,
     states: Vec<(String, String)>,
-    work: Arc<Vec<StageWorkStatus>>,
+    snapshot: SnapshotStageWork,
 }
 
 #[derive(Default)]
@@ -34,7 +41,7 @@ impl ProductionMapService {
         batches: Option<&Arc<Vec<OrderProgressBatch>>>,
         opening: &[OpeningWipRecord],
         all_states: &ApparatusQueueStateMap,
-    ) -> Arc<Vec<StageWorkStatus>> {
+    ) -> SnapshotStageWork {
         let map = projection.map();
         let rows = batches.map(|v| v.as_slice()).unwrap_or_default();
         let compute = || {
@@ -57,7 +64,10 @@ impl ProductionMapService {
                 + opening.iter().map(|r| r.batches.len()).sum::<usize>()
                 > MAX_HISTORY_ROWS
         {
-            return compute();
+            return SnapshotStageWork {
+                work: compute(),
+                index: None,
+            };
         }
 
         // This reducer only reads states[station][map.id], including Flexo.
@@ -69,26 +79,42 @@ impl ProductionMapService {
         };
         let cache = &self.snapshot_cache.stage_work.0;
         let previous = cache.lock().unwrap().orders.get(&map.id).cloned();
-        if let Some(old) = previous.as_ref()
-            && old.map == *map
+        // PostgreSQL shares immutable histories across revisions. Other stores
+        // may return equivalent rows in a new allocation. Compare those in full.
+        let same_history = previous.as_ref().filter(|old| {
+            old.map == *map
+                && match (old.batches.as_ref(), batches) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                    (None, None) => true,
+                    _ => false,
+                }
+        });
+        if let Some(old) = same_history
             && old.sessions == sessions
             && old.opening == opening
-            && old.batches.as_ref() == batches
             && states().eq(old.states.iter().map(|(station, state)| (station, state)))
         {
-            return old.work.clone();
+            return old.snapshot.clone();
         }
 
         // Compute without holding the index lock. Late readers may replace
         // the candidate, but every lookup checks its own complete inputs.
         let work = compute();
+        // Sessions, opening stock and queue states affect stage work, but
+        // never the routes of these historical batches.
+        let index = match same_history {
+            Some(old) => old.snapshot.index.clone(),
+            None if rows.is_empty() => None,
+            None => QueueBatchIndex::build(projection, rows).map(Arc::new),
+        };
+        let snapshot = SnapshotStageWork { work, index };
         let entry = Arc::new(Entry {
             map: map.clone(),
             sessions: sessions.to_vec(),
             batches: batches.cloned(),
             opening: opening.to_vec(),
             states: states().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            work: work.clone(),
+            snapshot: snapshot.clone(),
         });
         let mut entries = cache.lock().unwrap();
         if !entries.orders.contains_key(&map.id) {
@@ -99,7 +125,7 @@ impl ProductionMapService {
             entries.fifo.push_back(map.id.clone());
         }
         entries.orders.insert(map.id.clone(), entry);
-        work
+        snapshot
     }
 }
 
@@ -115,7 +141,9 @@ mod tests {
         }))
         .unwrap();
         let read = |view: &chain::ProjectionMap<'_>| {
-            service.snapshot_stage_work(view, &[], None, &[], &BTreeMap::new())
+            service
+                .snapshot_stage_work(view, &[], None, &[], &BTreeMap::new())
+                .work
         };
         let first = read(&service.snapshot_projection(&map));
         assert!(!Arc::ptr_eq(
