@@ -2,6 +2,7 @@
 import unittest
 
 from roll_profile import intervals, unique
+from roll_tail import coverage, samples, stream_spans
 
 
 class TestIntervals(unittest.TestCase):
@@ -25,6 +26,26 @@ class TestIntervals(unittest.TestCase):
     def test_uncompressed_message(self):
         self.send[13:15] = [0, 0]
         self.assertEqual(self.sample()['deflate'], 0)
+
+    def test_other_subscribers_cannot_double_count_the_same_time(self):
+        self.assertEqual(coverage(10, 30, [(26, 50), (8, 14), (12, 20), (4, 6)]), 0.014)
+        self.assertEqual(coverage(10, 30, []), 0)
+        with self.assertRaises(ValueError):
+            coverage(10, 30, [(17, 16)])
+
+    def test_vm_window_uses_offset(self):
+        cpu = dict(offset=10, endOffset=9, functions=['TypeTestingStubGenerator'],
+                   samples=[[9, 'DRT_TypeCheck', [0]], [11, 'Dart', []], [12, 'DRT_TypeCheck', [0]]])
+        self.assertEqual(samples(cpu, 20, 22), dict(samples=2, type_check=1,
+                                                  stub_generator=1, offset_difference_us=1))
+
+    def test_next_pull_ends_before_delivery(self):
+        rows = [[i, i, 9, 0, 10, 0, 1, 2, 1300, 1500] for i in range(10)]
+        reads = [[i, 9, 0, 3, 7, 10, 1210] for i in range(10)]
+        self.assertEqual(stream_spans(rows, reads)[10]['next_call']['sum_ms'], 12)
+        reads[-1][-1] = 1400
+        with self.assertRaises(ValueError):
+            stream_spans(rows, reads)
 
     def test_invalid_paths(self):
         for key, value in [(1, 58), (3, 1), (4, 8), (5, 29), (8, 39)]:
