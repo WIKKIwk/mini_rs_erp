@@ -28,21 +28,12 @@ async fn save_order_tx_inner(
     initial_snapshot.order_number = map.order_number.clone();
     initial_snapshot.code = map.code.clone();
     let template = snapshot.as_ref().unwrap_or(&initial_snapshot);
-    let order_code = first_non_empty([&template.code, &map.code, &map.order_number, &map.id]);
-    let product_name = first_non_empty([&template.product, &template.name, &map.title]);
-    let kg = positive_erp_quantity(template.kg).unwrap_or(0.0);
-    let width_mm = positive_erp_quantity(template.width_mm)
-        .or_else(|| map.width_mm.and_then(positive_erp_quantity));
-    let roll_count = template
-        .roll_count
-        .or(map.roll_count)
-        .filter(|value| *value > 0);
-    let layers = template.effective_layers();
-    let layer = |index: usize| layers.get(index).cloned().unwrap_or_default();
-    let first_layer = layer(0);
-    let second_layer = layer(1);
-    let third_layer = layer(2);
-    let layers_json = serde_json::to_value(&layers).map_err(|_| MiniOrderError::StoreFailed)?;
+    let OrderProjection {
+        header: [order_code, order_number, customer_ref, customer, product_code, product_name, form],
+        kg, width_mm, roll_count,
+        layers: [first_layer, second_layer, third_layer],
+        layers_json, products,
+    } = order_projection(&order_id, map, template)?;
 
     sqlx::query(
         "INSERT INTO mini_orders
@@ -78,12 +69,12 @@ async fn save_order_tx_inner(
     )
     .bind(&order_id)
     .bind(order_code)
-    .bind(first_non_empty([&template.order_number, &map.order_number]))
-    .bind(template.customer_ref.trim())
-    .bind(template.customer.trim())
-    .bind(first_non_empty([&template.item_code, &map.product_code]))
+    .bind(order_number)
+    .bind(customer_ref)
+    .bind(customer)
+    .bind(product_code)
     .bind(product_name)
-    .bind(template.status.trim())
+    .bind(form)
     .bind(kg)
     .bind(width_mm)
     .bind(roll_count)
@@ -103,13 +94,6 @@ async fn save_order_tx_inner(
         }
     }
 
-    let products: Vec<(String, String, String)> = if template.products.is_empty() {
-        vec![(format!("{order_id}:product"), template.item_code.clone(), product_name.to_string())]
-    } else {
-        template.products.iter().map(|p| (
-            format!("{order_id}:product:{}", p.id), p.item_code.clone(), p.product.clone()
-        )).collect()
-    };
     let product_ids = products.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
     sqlx::query("DELETE FROM mini_order_products WHERE order_id = $1 AND NOT (id = ANY($2))")
         .bind(&order_id)
@@ -193,6 +177,62 @@ async fn save_order_tx_inner(
     .map_err(|_| MiniOrderError::StoreFailed)?;
 
     Ok(())
+}
+
+// Keep the read-only comparison and the transaction on identical fallback,
+// quantity, product identity and layer rules.
+struct OrderProjection<'a> {
+    header: [&'a str; 7],
+    kg: f64,
+    width_mm: Option<f64>,
+    roll_count: Option<i64>,
+    layers: [crate::core::formula::LayerInput; 3],
+    layers_json: serde_json::Value,
+    products: Vec<(String, String, String)>,
+}
+
+fn order_projection<'a>(
+    order_id: &str,
+    map: &'a ProductionMapDefinition,
+    template: &'a CalculateOrderTemplate,
+) -> Result<OrderProjection<'a>, MiniOrderError> {
+    let order_code = first_non_empty([&template.code, &map.code, &map.order_number, &map.id]);
+    let product_name = first_non_empty([&template.product, &template.name, &map.title]);
+    let kg = positive_erp_quantity(template.kg).unwrap_or(0.0);
+    let width_mm = positive_erp_quantity(template.width_mm)
+        .or_else(|| map.width_mm.and_then(positive_erp_quantity));
+    let roll_count = template
+        .roll_count
+        .or(map.roll_count)
+        .filter(|value| *value > 0);
+    let layers = template.effective_layers();
+    let layer = |index: usize| layers.get(index).cloned().unwrap_or_default();
+    let first_layer = layer(0);
+    let second_layer = layer(1);
+    let third_layer = layer(2);
+    let layers_json = serde_json::to_value(&layers).map_err(|_| MiniOrderError::StoreFailed)?;
+
+    let products: Vec<(String, String, String)> = if template.products.is_empty() {
+        vec![(format!("{order_id}:product"), template.item_code.clone(), product_name.to_string())]
+    } else {
+        template.products.iter().map(|p| (
+            format!("{order_id}:product:{}", p.id), p.item_code.clone(), p.product.clone()
+        )).collect()
+    };
+    Ok(OrderProjection {
+        header: [
+            order_code,
+            first_non_empty([&template.order_number, &map.order_number]),
+            template.customer_ref.trim(),
+            template.customer.trim(),
+            first_non_empty([&template.item_code, &map.product_code]),
+            product_name,
+            template.status.trim(),
+        ],
+        kg, width_mm, roll_count,
+        layers: [first_layer, second_layer, third_layer],
+        layers_json, products,
+    })
 }
 
 fn order_id(map: &ProductionMapDefinition) -> String {

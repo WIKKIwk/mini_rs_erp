@@ -15,6 +15,7 @@ use crate::core::werka::models::SupplierItem;
 
 pub(crate) mod document_number;
 mod order_edit;
+mod reconciliation;
 
 #[derive(Clone)]
 pub struct PostgresMiniOrderSink {
@@ -429,16 +430,33 @@ impl MiniOrderSink for PostgresMiniOrderSink {
         maps: &[ProductionMapDefinition],
         templates: &[CalculateOrderTemplate],
     ) -> Result<usize, MiniOrderError> {
+        const CHECK_BATCH: usize = 64;
         let mut synced = 0;
-        for map in maps
-            .iter()
-            .filter(|map| map.id.starts_with("zakaz-") && !map.order_number.is_empty())
-        {
-            if let Some(template) = templates.iter().find(|template| {
-                template.source_map_id == map.id
-                    || template.order_number == map.order_number
-                    || template.code == map.code
-            }) {
+        for batch in maps.chunks(CHECK_BATCH) {
+            let candidates: Vec<_> = batch.iter()
+                .filter(|map| map.id.starts_with("zakaz-") && !map.order_number.is_empty())
+                .filter_map(|map| {
+                    let template = templates.iter().find(|template| {
+                        template.source_map_id == map.id
+                            || template.order_number == map.order_number
+                            || template.code == map.code
+                    })?;
+                    Some((order_id(map), map, template))
+                })
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            let ids: Vec<_> = candidates.iter().map(|(id, _, _)| id.clone()).collect();
+            let mut current = reconciliation::read(&self.pool, &ids).await
+                .map_err(|_| MiniOrderError::StoreFailed)?;
+            for (id, map, template) in candidates {
+                // Consume a proof only once, even if the input repeats an ID.
+                // On drift, re-read the private calculation under the edit lock.
+                if current.remove(&id).is_some_and(|row| row.matches(map)) {
+                    synced += 1;
+                    continue;
+                }
                 let mut tx = self
                     .pool
                     .begin()

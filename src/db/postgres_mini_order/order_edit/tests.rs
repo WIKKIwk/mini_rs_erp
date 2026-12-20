@@ -177,6 +177,48 @@ use crate::db::{
     postgres_production_map::PostgresProductionMapStore,
 };
 
+async fn verify_periodic_reconciliation(
+    owner: &PgPool,
+    runtime: &PgPool,
+    map: &ProductionMapDefinition,
+    original: &CalculateOrderTemplate,
+) {
+    use crate::db::postgres_mini_order::reconciliation;
+    let sink = PostgresMiniOrderSink::new(runtime.clone());
+    let maps = std::slice::from_ref(map);
+    let templates = std::slice::from_ref(original);
+    let matches = async || {
+        reconciliation::read(runtime, std::slice::from_ref(&map.id))
+            .await.unwrap().remove(&map.id).is_some_and(|row| row.matches(map))
+    };
+    assert!(matches().await);
+    // An unchanged projection must finish without attempting SELECT FOR UPDATE.
+    let mut held = owner.begin().await.unwrap();
+    sqlx::query("SELECT id FROM mini_orders WHERE id=$1 FOR UPDATE")
+        .bind(&map.id).execute(&mut *held).await.unwrap();
+    let synced = tokio::time::timeout(
+        std::time::Duration::from_secs(3), sink.sync_orders(maps, templates)
+    ).await;
+    held.rollback().await.unwrap();
+    assert_eq!(synced.expect("unchanged order waited on writer").unwrap(), 1);
+    assert_eq!(sink.sync_orders(maps, &[]).await.unwrap(), 0);
+
+    // Each independently stale projection must still take the repair path.
+    for statement in [
+        "UPDATE mini_orders SET kg=kg+0.000001 WHERE id=$1",
+        "UPDATE mini_order_products SET note='drift' WHERE order_id=$1",
+        "UPDATE mini_order_products SET layers_json='[]' WHERE order_id=$1",
+        "INSERT INTO mini_order_products(id,order_id,product_name) VALUES ('extra',$1,'extra')",
+        "DELETE FROM mini_order_products WHERE order_id=$1",
+        "UPDATE mini_production_maps SET order_id=NULL WHERE id=$1",
+    ] {
+        assert_eq!(sqlx::query(statement).bind(&map.id).execute(owner).await.unwrap().rows_affected(), 1);
+        assert!(!matches().await, "{statement}");
+        assert_eq!(sink.sync_orders(maps, templates).await.unwrap(), 1);
+        assert!(matches().await, "{statement}");
+    }
+}
+
 async fn verify_legacy_order_creators(pool: &PgPool, runtime_pool: &PgPool) {
     sqlx::raw_sql(
         "INSERT INTO mini_auth_accounts(principal_ref) VALUES ('admin') ON CONFLICT DO NOTHING;
@@ -433,6 +475,7 @@ async fn order_edit_postgres_atomic_save_history_and_races() {
             .await,
         Err(Error::Conflict)
     ));
+    verify_periodic_reconciliation(&pool, &runtime_pool, &edited_map, &source.template).await;
     // Reconciliation with an old/shared template must retain the edit.
     sink.sync_orders(&[edited_map.clone()], &[source.template.clone()])
         .await
