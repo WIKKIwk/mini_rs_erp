@@ -1,0 +1,339 @@
+{
+  "subscribers": 1000,
+  "waves": [
+    {
+      "slowest": {
+        "write": 33,
+        "action": "resume_roll",
+        "commit_us": 29962,
+        "http_us": 61092,
+        "admin_apply_us": 61800,
+        "apply_us": 466185,
+        "both_us": 632724
+      },
+      "sockets": [
+        1038,
+        1038
+      ],
+      "frames": 82000,
+      "deltas": 36000,
+      "double_steps": 5,
+      "checkpoints": 46000,
+      "sql_calls": 8102,
+      "sql_ms": 730.936,
+      "cpu_seconds": 5.808,
+      "rss_mib": [
+        517.39,
+        558.61,
+        558.61
+      ]
+    },
+    {
+      "slowest": {
+        "write": 33,
+        "action": "resume_roll",
+        "commit_us": 27302,
+        "http_us": 54200,
+        "admin_apply_us": 59012,
+        "apply_us": 459177,
+        "both_us": 674736
+      },
+      "sockets": [
+        1038,
+        1038
+      ],
+      "frames": 82000,
+      "deltas": 36000,
+      "double_steps": 5,
+      "checkpoints": 46000,
+      "sql_calls": 8134,
+      "sql_ms": 735.74,
+      "cpu_seconds": 5.502,
+      "rss_mib": [
+        510.77,
+        549.05,
+        549.05
+      ]
+    }
+  ],
+  "actions": {
+    "temporary_pause": {
+      "writes": 12,
+      "delta_writes": 12,
+      "sql_per_write": 196.58,
+      "sql_ms_per_write": 17.58,
+      "http": {
+        "median": 9.351,
+        "p95": 18.408,
+        "maximum": 18.408
+      },
+      "commit": {
+        "median": 8.445,
+        "p95": 17.151,
+        "maximum": 17.151
+      },
+      "apply": {
+        "median": 83.612,
+        "p95": 140.191,
+        "maximum": 182.873
+      },
+      "both": {
+        "median": 119.459,
+        "p95": 176.683,
+        "maximum": 197.051
+      },
+      "widget": {
+        "median": 101.82,
+        "p95": 136.395,
+        "maximum": 136.395
+      }
+    },
+    "resume_pause": {
+      "writes": 12,
+      "delta_writes": 12,
+      "sql_per_write": 203.92,
+      "sql_ms_per_write": 21.246,
+      "http": {
+        "median": 62.626,
+        "p95": 88.681,
+        "maximum": 88.681
+      },
+      "commit": {
+        "median": 30.858,
+        "p95": 54.657,
+        "maximum": 54.657
+      },
+      "apply": {
+        "median": 85.236,
+        "p95": 134.53,
+        "maximum": 185.408
+      },
+      "both": {
+        "median": 118.859,
+        "p95": 196.132,
+        "maximum": 212.579
+      },
+      "widget": {
+        "median": 103.963,
+        "p95": 130.343,
+        "maximum": 130.343
+      }
+    },
+    "roll": {
+      "writes": 12,
+      "delta_writes": 12,
+      "sql_per_write": 170.42,
+      "sql_ms_per_write": 13.629,
+      "http": {
+        "median": 48.331,
+        "p95": 64.333,
+        "maximum": 64.333
+      },
+      "commit": {
+        "median": 18.822,
+        "p95": 29.099,
+        "maximum": 29.099
+      },
+      "apply": {
+        "median": 71.171,
+        "p95": 98.434,
+        "maximum": 121.559
+      },
+      "both": {
+        "median": 106.839,
+        "p95": 129.9,
+        "maximum": 143.798
+      },
+      "widget": {
+        "median": 92.325,
+        "p95": 106.467,
+        "maximum": 106.467
+      }
+    },
+    "qr_start": {
+      "writes": 2,
+      "delta_writes": 2,
+      "sql_per_write": 235,
+      "sql_ms_per_write": 21.229,
+      "http": {
+        "median": 106.424,
+        "p95": 113.4,
+        "maximum": 113.4
+      },
+      "commit": {
+        "median": 51.647,
+        "p95": 53.488,
+        "maximum": 53.488
+      },
+      "apply": {
+        "median": 137.101,
+        "p95": 168.163,
+        "maximum": 174.149
+      },
+      "both": {
+        "median": 137.101,
+        "p95": 168.163,
+        "maximum": 174.149
+      },
+      "widget": {
+        "median": 104.531,
+        "p95": 110.039,
+        "maximum": 110.039
+      },
+      "lookup": {
+        "median": 25.465,
+        "p95": 26.459,
+        "maximum": 26.459
+      }
+    },
+    "resume_roll": {
+      "writes": 12,
+      "delta_writes": 12,
+      "sql_per_write": 203.17,
+      "sql_ms_per_write": 20.912,
+      "http": {
+        "median": 60.906,
+        "p95": 72.281,
+        "maximum": 72.281
+      },
+      "commit": {
+        "median": 31.575,
+        "p95": 42.779,
+        "maximum": 42.779
+      },
+      "apply": {
+        "median": 83.915,
+        "p95": 291.489,
+        "maximum": 466.185
+      },
+      "both": {
+        "median": 120.328,
+        "p95": 486.315,
+        "maximum": 674.736
+      },
+      "widget": {
+        "median": 101.932,
+        "p95": 115.544,
+        "maximum": 115.544
+      }
+    },
+    "finish": {
+      "writes": 12,
+      "delta_writes": 12,
+      "sql_per_write": 174.83,
+      "sql_ms_per_write": 15.75,
+      "http": {
+        "median": 55.218,
+        "p95": 72.727,
+        "maximum": 72.727
+      },
+      "commit": {
+        "median": 26.899,
+        "p95": 32.278,
+        "maximum": 32.278
+      },
+      "apply": {
+        "median": 81.478,
+        "p95": 120.363,
+        "maximum": 168.717
+      },
+      "both": {
+        "median": 117.656,
+        "p95": 168.481,
+        "maximum": 187.105
+      },
+      "widget": {
+        "median": 99.115,
+        "p95": 150.658,
+        "maximum": 150.658
+      }
+    },
+    "input_start": {
+      "writes": 10,
+      "delta_writes": 10,
+      "sql_per_write": 243.9,
+      "sql_ms_per_write": 22.838,
+      "http": {
+        "median": 63.594,
+        "p95": 83.841,
+        "maximum": 83.841
+      },
+      "commit": {
+        "median": 34.498,
+        "p95": 50.536,
+        "maximum": 50.536
+      },
+      "apply": {
+        "median": 88.842,
+        "p95": 116.672,
+        "maximum": 136.569
+      },
+      "both": {
+        "median": 124.877,
+        "p95": 146.982,
+        "maximum": 158.029
+      },
+      "widget": {
+        "median": 106.407,
+        "p95": 125.664,
+        "maximum": 125.664
+      },
+      "lookup": {
+        "median": 3.742,
+        "p95": 6.659,
+        "maximum": 6.659
+      }
+    },
+    "qr_merge": {
+      "writes": 10,
+      "delta_writes": 0,
+      "sql_per_write": 194,
+      "sql_ms_per_write": 12.643,
+      "http": {
+        "median": 61.724,
+        "p95": 67.021,
+        "maximum": 67.021
+      },
+      "commit": {
+        "median": 24.157,
+        "p95": 27.613,
+        "maximum": 27.613
+      },
+      "apply": {
+        "median": 84.478,
+        "p95": 107.67,
+        "maximum": 117.746
+      },
+      "both": {
+        "median": 84.478,
+        "p95": 107.67,
+        "maximum": 117.746
+      },
+      "widget": {
+        "median": 67.743,
+        "p95": 71.98,
+        "maximum": 71.98
+      },
+      "lookup": {
+        "median": 3.802,
+        "p95": 5.185,
+        "maximum": 5.185
+      }
+    }
+  },
+  "apply": {
+    "median": 83.116,
+    "p95": 132.998,
+    "maximum": 466.185
+  },
+  "both": {
+    "median": 115.66,
+    "p95": 173.778,
+    "maximum": 674.736
+  },
+  "lookup": {
+    "median": 3.802,
+    "p95": 24.472,
+    "maximum": 26.459
+  }
+}

@@ -33,6 +33,7 @@ def collect(path, fan):
     metrics = {}
     deltas = 0
     double_steps = 0
+    tail = None
     samples = results['samples']
     check(len(samples) == len(steps)+1, 'resources')
     for i, step in enumerate(steps):
@@ -74,9 +75,14 @@ def collect(path, fan):
         group['sql'].append(samples[i+1][0]-samples[i][0])
         group['sql_ms'].append(samples[i+1][1]-samples[i][1])
         group['delta'] += ui[4+station]
+        slowest = max(r[2+station] for r in clients)-start
+        if tail is None or slowest > tail['apply_us']:
+            tail = dict(write=i+1, action=step['name'], commit_us=commit-start,
+                        http_us=ack-start, admin_apply_us=ui[2+station]-start,
+                        apply_us=slowest, both_us=max(max(r[2:4]) for r in clients)-start)
         prev = prev_end
     frames = len(steps)*(fan*3+1)*2
-    return metrics, dict(sockets=results['sockets'], frames=frames, deltas=deltas, double_steps=double_steps,
+    return metrics, dict(slowest=tail, sockets=results['sockets'], frames=frames, deltas=deltas, double_steps=double_steps,
                          checkpoints=frames-deltas, sql_calls=samples[-1][0]-samples[0][0],
                          sql_ms=round(samples[-1][1]-samples[0][1], 3),
                          cpu_seconds=round(samples[-1][2]-samples[0][2], 3),
