@@ -73,6 +73,7 @@ pub async fn production_map_live(
     )?
     .with_positions(query.queue_positions)
     .with_projection(&query.projection, worker_scope && compact_state_delta)?;
+    let ws = if page_delta_enabled { ws.for_page_deltas() } else { ws };
     Ok(ws
         .on_upgrade(move |socket| {
             if let Some(windows) = page_windows {

@@ -204,6 +204,7 @@ impl WebSocket {
 
 pub struct WebSocketUpgrade {
     inner: sockudo_ws::axum_integration::WebSocketUpgrade,
+    page_delta_config: &'static Config,
     authorization: Option<AuthorizationCheck>,
     denial_notices: DenialNotices,
 }
@@ -231,10 +232,11 @@ impl<S: Send + Sync> FromRequestParts<S> for WebSocketUpgrade {
     type Rejection = WebSocketUpgradeRejection;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        static CONFIG: OnceLock<Result<Config, AppError>> = OnceLock::new();
-        let config = CONFIG
+        static CONFIG: OnceLock<Result<(Config, Config), AppError>> = OnceLock::new();
+        let (config, page_delta_config) = CONFIG
             .get_or_init(|| {
-                TransportSettings::from_lookup(read_env).map(|settings| settings.config())
+                TransportSettings::from_lookup(read_env)
+                    .map(|settings| (settings.config(), settings.page_delta_config()))
             })
             .as_ref()
             .map_err(|_| WebSocketUpgradeRejection::Configuration)?;
@@ -244,6 +246,7 @@ impl<S: Send + Sync> FromRequestParts<S> for WebSocketUpgrade {
                 .map_err(WebSocketUpgradeRejection::Protocol)?;
         Ok(Self {
             inner: upgrade.config(config.clone()),
+            page_delta_config,
             authorization: None,
             denial_notices: DenialNotices::default(),
         })
@@ -255,6 +258,11 @@ impl WebSocketUpgrade {
     pub fn config(mut self, config: Config) -> Self {
         self.inner = self.inner.config(config);
         self
+    }
+
+    pub(crate) fn for_page_deltas(self) -> Self {
+        let config = self.page_delta_config.clone();
+        self.config(config)
     }
 
     pub(crate) fn with_authorization<F, Fut>(mut self, check: F) -> Self
@@ -322,7 +330,7 @@ struct TransportSettings {
     compression: Compression,
     level: u32,
     threshold: usize,
-    window_bits: u8,
+    window_bits: Option<u8>,
     context_takeover: bool,
     max_message: usize,
     max_frame: usize,
@@ -338,7 +346,7 @@ impl Default for TransportSettings {
             compression: Compression::Dedicated,
             level: 3,
             threshold: 128,
-            window_bits: 15,
+            window_bits: None,
             context_takeover: true,
             max_message: 64 * 1024 * 1024,
             max_frame: 16 * 1024 * 1024,
@@ -393,7 +401,14 @@ impl TransportSettings {
             1024 * 1024
         );
         // flate2 supports encoder windows of 9..=15 bits, not the advertised 8.
-        number!(window_bits, "MINI_ERP_WS_WINDOW_BITS", 9, 15);
+        const WINDOW: &str = "MINI_ERP_WS_WINDOW_BITS";
+        if let Some(raw) = lookup(WINDOW)? {
+            let bits = raw.parse().map_err(|_| invalid(WINDOW, "must be an unsigned integer"))?;
+            if !(9..=15).contains(&bits) {
+                return Err(invalid(WINDOW, "value is out of range"));
+            }
+            settings.window_bits = Some(bits);
+        }
         number!(
             max_message,
             "MINI_ERP_WS_MAX_MESSAGE_BYTES",
@@ -430,7 +445,17 @@ impl TransportSettings {
         Ok(settings)
     }
 
+    // Page deltas reuse a short history. Keep dedicated dictionaries and
+    // client limits, but reserve only 8 KiB of server history by default.
+    fn page_delta_config(&self) -> Config {
+        self.config_with_window(13)
+    }
+
     fn config(&self) -> Config {
+        self.config_with_window(15)
+    }
+
+    fn config_with_window(&self, default_bits: u8) -> Config {
         let mut config = Config::builder()
             .compression(self.compression)
             .max_message_size(self.max_message)
@@ -444,7 +469,7 @@ impl TransportSettings {
             .build();
         if self.compression != Compression::Disabled {
             config.deflate = Some(DeflateConfig {
-                server_max_window_bits: self.window_bits,
+                server_max_window_bits: self.window_bits.unwrap_or(default_bits),
                 client_max_window_bits: 15,
                 server_no_context_takeover: !self.context_takeover
                     || self.compression == Compression::Shared,

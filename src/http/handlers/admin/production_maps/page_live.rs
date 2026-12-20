@@ -222,7 +222,9 @@ impl Feed {
         let next = Arc::new(
             read_before_deadline(
                 tokio::time::Instant::now() + READ_TIMEOUT,
-                read_window(state, principal, request),
+                // Only the feed owner rebuilding a stale window needs this
+                // large future. Cache hits and waiting sockets keep no copy.
+                Box::pin(read_window(state, principal, request)),
             )
             .await?,
         );

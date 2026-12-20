@@ -30,6 +30,26 @@ fn defaults_enable_negotiated_compression_and_native_heartbeat() {
 }
 
 #[test]
+fn page_delta_window_preserves_transport_overrides_and_client_limits() {
+    let defaults = settings(&[]).unwrap();
+    let page = defaults.page_delta_config();
+    assert_eq!(page.compression, Compression::Dedicated);
+    let deflate = page.deflate.unwrap();
+    assert_eq!(deflate.server_max_window_bits, 13);
+    assert_eq!(deflate.client_max_window_bits, 15);
+    assert!(!deflate.server_no_context_takeover);
+    assert_eq!(defaults.config().deflate.unwrap().server_max_window_bits, 15);
+    for bits in [9, 12, 15] {
+        let custom = settings(&[("MINI_ERP_WS_WINDOW_BITS", &bits.to_string())]).unwrap();
+        assert_eq!(custom.page_delta_config().deflate.unwrap().server_max_window_bits, bits);
+    }
+    let off = settings(&[("MINI_ERP_WS_COMPRESSION", "disabled")]).unwrap();
+    assert!(off.page_delta_config().deflate.is_none());
+    let shared = settings(&[("MINI_ERP_WS_COMPRESSION", "shared")]).unwrap();
+    assert!(shared.page_delta_config().deflate.unwrap().server_no_context_takeover);
+}
+
+#[test]
 fn invalid_settings_fail_without_silently_disabling_compression() {
     for values in [
         vec![("MINI_ERP_WS_COMPRESSION", "auto")],
@@ -236,9 +256,21 @@ async fn legacy_client_receives_the_identical_uncompressed_text_contract() {
 
 #[tokio::test]
 async fn dart_style_negotiation_compresses_json_and_preserves_native_ping_pong() {
-    let server = server().await;
+    check_compressed_echo(low_traffic_config(), 15).await;
+}
+
+#[tokio::test]
+async fn page_deltas_keep_compressed_echo_and_control_frames() {
+    check_compressed_echo(settings(&[]).unwrap().page_delta_config(), 13).await;
+}
+
+async fn check_compressed_echo(config: Config, bits: u8) {
+    let server = server_with_config(config).await;
     let (mut stream, response) =
         connect(&server, Some("permessage-deflate; client_max_window_bits")).await;
+    if bits < 15 {
+        assert!(response.contains(&format!("server_max_window_bits={bits}")));
+    }
     assert!(
         response
             .to_ascii_lowercase()
@@ -250,7 +282,7 @@ async fn dart_style_negotiation_compresses_json_and_preserves_native_ping_pong()
     assert_eq!(pong, b"heartbeat-nonce");
 
     let mut encoder = sockudo_ws::deflate::DeflateEncoder::new(15, false, 3, 0);
-    let mut decoder = sockudo_ws::deflate::DeflateDecoder::new(15, false);
+    let mut decoder = sockudo_ws::deflate::DeflateDecoder::new(bits, false);
     for revision in 1..=3 {
         let payload = serde_json::json!({"type":"state_delta","revision":revision,
             "patch":{"sequences":{"upsert":{"apparatus":vec!["order-123456789"; 100]}}}})
