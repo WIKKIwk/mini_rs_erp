@@ -1,0 +1,103 @@
+--- a/src/qp.rs
++++ b/src/qp.rs
+@@ -1,4 +1,4 @@
+-use std::sync::{Mutex,atomic::{AtomicU64, Ordering}};
++use std::sync::{atomic::{AtomicU64, Ordering}};
+ use std::fmt::Write;
+
+ pub fn id() -> u64 {
+@@ -14,16 +14,15 @@
+     eprintln!("qp {} {stage} {rev}", now());
+ }
+
+-pub fn log(row: [u64; 17]) {
+-    static ROWS: Mutex<Vec<[u64; 17]>> = Mutex::new(Vec::new());
+-    let mut rows = ROWS.lock().unwrap();
+-    rows.push(row);
+-    if rows.len() == 1000 {
+-        let batch = std::mem::take(&mut *rows);
+-        drop(rows);
+-        let mut out = String::with_capacity(320000);
+-        for item in batch {
+-            writeln!(&mut out, "qps {item:?}").unwrap();
++// Keep logging off the measured path. Subscribers disconnect after the final barrier.
++#[derive(Default)]
++pub struct Sends(pub Vec<[u64; 19]>);
++
++impl Drop for Sends {
++    fn drop(&mut self) {
++        let mut out = String::with_capacity(24000);
++        for row in &self.0 {
++            writeln!(&mut out, "qps {row:?}").unwrap();
+         }
+         eprint!("{out}");
+     }
+--- a/src/http/ws.rs
++++ b/src/http/ws.rs
+@@ -129,6 +129,7 @@
+ }
+
+ pub struct WebSocket {
++    pub(crate) sends: crate::qp::Sends,
+     pub(crate) probe_id: u64,
+     pub(crate) probe_auth: u64,
+     pub(crate) details: [u64; 5],
+@@ -304,6 +305,7 @@
+         Fut: Future<Output = ()> + Send + 'static,
+     {
+         self.inner.on_upgrade(move |inner| handler(WebSocket {
++            sends: crate::qp::Sends(Vec::with_capacity(82)),
+             probe_id: crate::qp::id(),
+             probe_auth: 0,
+             details: [0; 5],
+--- a/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
++++ b/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
+@@ -37,6 +37,7 @@
+         if let Some(before) = baseline {
+             if before.version != current.version {
+                 let body = prepared(&before, &current, &sub.request.id).await;
++                let bytes = body.len() as u64;
+                 let ready = crate::qp::now();
+                 if !send_text(socket, body).await {
+                     return UpdateStatus::Closed;
+@@ -44,9 +45,9 @@
+                 let flushed = crate::qp::now();
+                 let [start, a, b, end] = socket.probe_frame;
+                 let [record, actor, checks, account1, account2] = socket.details;
+-                crate::qp::log([current.revision, id, entry, locked, read, ready,
++                socket.sends.0.push([current.revision, id, entry, locked, read, ready,
+                     record, actor, checks, account1, account2, socket.probe_auth,
+-                    start, a, b, end, flushed]);
++                    start, a, b, end, flushed, u64::from(sub.request.id == "1"), bytes]);
+             }
+             if initial
+                 && !send(
+--- a/src/http/handlers/admin/production_maps/page_live.rs
++++ b/src/http/handlers/admin/production_maps/page_live.rs
+@@ -219,7 +219,7 @@
+         }
+         // Domain projections can retry internally while writes continue. The
+         // outer revision retry bound alone cannot bound that nested wait.
+-        crate::qp::mark("building", revision);
++        crate::qp::mark(if request.id == "1" { "building1" } else { "building0" }, revision);
+         let next = Arc::new(
+             read_before_deadline(
+                 tokio::time::Instant::now() + READ_TIMEOUT,
+@@ -229,7 +229,7 @@
+             )
+             .await?,
+         );
+-        crate::qp::mark("built", next.revision);
++        crate::qp::mark(if request.id == "1" { "built1" } else { "built0" }, next.revision);
+         if let Some(previous) = self.current.replace(next.clone()) {
+             self.history.push_back(previous);
+         }
+@@ -428,7 +428,7 @@
+     // Keep a single right-sized UTF-8 buffer through WebSocket::send. Each
+     // recipient still goes through its own session check and compression.
+     let frame = Utf8Bytes::from(frame.as_str());
+-    crate::qp::mark("encoded", after.revision);
++    crate::qp::mark(if id == "1" { "encoded1" } else { "encoded0" }, after.revision);
+     if cached.len() < 8
+         && cached.values().map(|value| value.len()).sum::<usize>() + frame.len() <= MAX_DELTA_BYTES
+     {
