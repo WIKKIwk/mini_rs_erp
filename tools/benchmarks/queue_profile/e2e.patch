@@ -7,7 +7,7 @@
  #[cfg(test)]
 --- /dev/null
 +++ b/src/qp.rs
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,36 @@
 +use std::sync::{Mutex,atomic::{AtomicU64, Ordering}};
 +use std::fmt::Write;
 +
@@ -37,6 +37,12 @@
 +        }
 +        eprint!("{out}");
 +    }
++}
++
++pub async fn timed<F: std::future::Future>(label: &str, task: F) -> F::Output {
++    let output = task.await;
++    mark(label, 0);
++    output
 +}
 --- a/third_party/sockudo-ws/src/deflate.rs
 +++ b/third_party/sockudo-ws/src/deflate.rs
@@ -240,6 +246,26 @@
      let principal = authorize_any_capability(
          &state,
          &headers,
+@@ -168,7 +169,8 @@
+             &state, &principal, &apparatus, &input.order_id, confirmation,
+         ).await?;
+     }
+-    let _queue_action_guard = state.production_maps.queue_progress_action_guard(
++    crate::qp::mark("guard", 0);
++        let _queue_action_guard = state.production_maps.queue_progress_action_guard(
+         &input.apparatus, input.action, &input.progress,
+         &input.materials.scan_barcodes, &input.materials.qolip_codes,
+     ).await.map_err(production_map_error)?;
+@@ -245,7 +247,8 @@
+             Ok(json_response(response))
+         }
+         QueueActionDecision::Execute => {
+-            execute_queue_action(
++            crate::qp::mark("execute", 0);
++        execute_queue_action(
+                 &state,
+                 &principal,
+                 &headers,
 --- a/src/http/handlers/admin/production_maps/cancel_start.rs
 +++ b/src/http/handlers/admin/production_maps/cancel_start.rs
 @@ -14,12 +14,14 @@
@@ -303,8 +329,14 @@
          let (queue_action_controls, queue_logs_by_order, lifecycles) = tokio::try_join!(
              async {
                  if let Some((ids, apparatus_ids)) = output_scope.as_ref() {
-@@ -146,6 +149,7 @@
-             self.store.production_order_lifecycles(&order_ids),
+@@ -142,10 +145,11 @@
+                     .await
+                 }
+             },
+-            self.store.queue_snapshot_logs_for_orders(&order_ids),
+-            self.store.production_order_lifecycles(&order_ids),
++            crate::qp::timed("logs", self.store.queue_snapshot_logs_for_orders(&order_ids)),
++            crate::qp::timed("lifecycles", self.store.production_order_lifecycles(&order_ids)),
          )?;
 
 +        crate::qp::mark("output", 0);
@@ -318,6 +350,140 @@
 +        crate::qp::mark("complete", 0);
          Ok(snapshot)
      }
+
+--- a/src/core/production_map/queue/service_parts/queue_action_controls_for_apparatus.rs
++++ b/src/core/production_map/queue/service_parts/queue_action_controls_for_apparatus.rs
+@@ -131,8 +131,10 @@
+         BTreeMap<String, BTreeMap<String, ApparatusQueueOrderActionControl>>,
+         ProductionMapError,
+     > {
++        crate::qp::mark("rules", 0);
+         let stage_controls = self.store.stage_order_control_states().await?;
+         let qolip_start_settings = self.store.qolip_start_settings().await?;
++        crate::qp::mark("rules_loaded", 0);
+         let owned_projections = projections.is_none().then(|| {
+             maps.iter()
+                 .map(|map| self.snapshot_projection(map))
+@@ -197,6 +199,7 @@
+             wip_status: None,
+             limit: 100_000,
+         };
++        crate::qp::mark("parallel", 0);
+         let (
+             material_assignments,
+             active_sessions_by_order,
+@@ -206,7 +209,7 @@
+             downtimes,
+             reservations,
+         ) = tokio::join!(
+-            async {
++            crate::qp::timed("materials", async {
+                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
+                     self.store
+                         .raw_material_assignments_for_orders(&detail_order_ids)
+@@ -214,16 +217,16 @@
+                 } else {
+                     self.store.raw_material_assignments().await
+                 }
+-            },
+-            self.store.order_run_sessions_for_orders(&detail_order_ids),
+-            self.store.queue_batch_snapshot(&detail_order_ids, &peer_order_ids),
+-            async {
++            }),
++            crate::qp::timed("sessions", self.store.order_run_sessions_for_orders(&detail_order_ids)),
++            crate::qp::timed("batches", self.store.queue_batch_snapshot(&detail_order_ids, &peer_order_ids)),
++            crate::qp::timed("opening", async {
+                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
+                     self.store.opening_wip_records_for_orders(&opening_order_ids).await
+                 } else {
+                     self.store.opening_wip_records(opening_wip_query).await
+                 }
+-            },
++            }),
+             async {
+                 // Reuse only the holds loaded by this canonical snapshot rebuild.
+                 // Standalone/scoped controls retain a fresh, concurrent store read.
+@@ -232,9 +235,10 @@
+                     None => self.store.active_print_preflight_holds().await,
+                 }
+             },
+-            self.store.apparatus_downtimes(),
+-            self.store.apparatus_schedule_reservations(),
++            crate::qp::timed("downtimes", self.store.apparatus_downtimes()),
++            crate::qp::timed("reservations", self.store.apparatus_schedule_reservations()),
+         );
++        crate::qp::mark("joined", 0);
+         let downtimes = downtimes?;
+         let reservations = reservations?;
+         let material_assignments = material_assignments?;
+@@ -262,6 +266,7 @@
+                 .or_default()
+                 .push(record);
+         }
++        crate::qp::mark("stage_work", 0);
+         let stage_work_by_order = projections
+             .iter()
+             .filter(|projection| {
+@@ -288,6 +293,7 @@
+                 )
+             })
+             .collect::<BTreeMap<_, _>>();
++        crate::qp::mark("stage_done", 0);
+         let mut active_sessions_by_order_apparatus =
+             HashMap::<(&str, &str), &OrderRunSession>::new();
+         for sessions in active_sessions_by_order.values() {
+@@ -344,6 +350,7 @@
+             .collect::<Vec<_>>();
+         let mut result = BTreeMap::new();
+
++        crate::qp::mark("stations", 0);
+         for apparatus in &known_keys {
+             let storage_key = apparatus.trim().to_string();
+             if only_apparatus.is_some_and(|expected| expected != storage_key) {
+@@ -480,6 +487,7 @@
+                 result.insert(storage_key, apparatus_controls);
+             }
+         }
++        crate::qp::mark("rules_done", 0);
+         Ok(result)
+     }
+ }
+--- a/src/db/postgres_production_map_parts/create_opening_wip.rs
++++ b/src/db/postgres_production_map_parts/create_opening_wip.rs
+@@ -146,12 +146,14 @@
+         tag_notification: bool,
+     ) -> Result<(QueueActionProgressWriteResult, Option<String>), ProductionMapError> {
+         let mut tx = self.pool.begin().await.map_err(|_| ProductionMapError::StoreFailed)?;
++        crate::qp::mark("transaction", 0);
+         let tag = if tag_notification {
+             Some(realtime::tag_queue_notification(&mut tx).await?)
+         } else {
+             None
+         };
+         let result = apply_queue_progress_tx(&mut tx, write).await?;
++        crate::qp::mark("committing", 0);
+         tx.commit().await.map_err(|_| ProductionMapError::StoreFailed)?;
+         Ok((result, tag))
+     }
+--- a/src/db/postgres_production_map/cancel_start.rs
++++ b/src/db/postgres_production_map/cancel_start.rs
+@@ -186,6 +186,7 @@
+         return Err(ProductionMapError::QueueActionNotAllowed);
+     }
+     let mut tx = store.pool.begin().await.map_err(failed)?;
++    crate::qp::mark("transaction", 0);
+     transaction_locks::lock_order_and_apparatuses_tx(&mut tx, order, &[apparatus]).await?;
+     let event_id = format!("cancel-start:{token}");
+     let receipt: Option<(String,String,String,String,Value)> = sqlx::query_as(
+@@ -337,7 +338,8 @@
+         "cancel_start",
+     )
+     .await?;
+-    tx.commit().await.map_err(failed)?;
++    crate::qp::mark("committing", 0);
++        tx.commit().await.map_err(failed)?;
+     Ok(Some(tag))
+ }
 
 --- a/Cargo.toml
 +++ b/Cargo.toml
