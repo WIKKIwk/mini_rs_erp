@@ -1,0 +1,1022 @@
+[
+  {
+    "groups": [
+      1,
+      333,
+      333,
+      333
+    ],
+    "observations": 20000,
+    "applied_ms": [
+      94.0975,
+      133.035,
+      158.134
+    ]
+  },
+  {
+    "groups": [
+      1,
+      333,
+      333,
+      333
+    ],
+    "observations": 20000,
+    "applied_ms": [
+      89.9725,
+      125.281,
+      143.79
+    ],
+    "mean_near_p95_ms": {
+      "action_to_commit": 41.15213,
+      "commit_to_window": 39.18272,
+      "delta_build": 0.07203,
+      "fanout": 3.00831,
+      "session_lookup": 0.00128,
+      "session_active": 2.01425,
+      "route_check": 1.89084,
+      "sink_ready": 0.00017,
+      "deflate": 0.02085,
+      "framing_other": 0.00046,
+      "frame_to_string": 37.89893,
+      "client": 0.12623
+    },
+    "starts_near_p95": 400,
+    "action_at_p95": "start",
+    "path_at_p95_ms": {
+      "action_to_commit": 36.5,
+      "commit_to_window": 38.67,
+      "delta_build": 0.083,
+      "fanout": 3.477,
+      "session_lookup": 0.001,
+      "session_active": 4.32,
+      "route_check": 1.19,
+      "sink_ready": 0.0,
+      "deflate": 0.013,
+      "framing_other": 0.001,
+      "frame_to_string": 40.928,
+      "client": 0.098
+    },
+    "account_calls_per_send": {
+      "2": 20000
+    },
+    "received_before_flush_return": 0,
+    "spans_ms": {
+      "action_to_commit": [
+        22.658,
+        44.678,
+        45.961
+      ],
+      "commit_to_window": [
+        38.9475,
+        40.133,
+        40.642
+      ],
+      "delta_build": [
+        0.0765,
+        0.085,
+        0.096
+      ],
+      "fanout": [
+        1.733,
+        4.09,
+        5.573
+      ],
+      "session_lookup": [
+        0.001,
+        0.002,
+        0.092
+      ],
+      "session_active": [
+        1.0165,
+        2.446,
+        4.426
+      ],
+      "route_check": [
+        1.411,
+        2.878,
+        5.099
+      ],
+      "sink_ready": [
+        0.0,
+        0.001,
+        0.064
+      ],
+      "deflate": [
+        0.024,
+        0.035,
+        0.824
+      ],
+      "framing_other": [
+        0.0,
+        0.001,
+        0.043
+      ],
+      "frame_to_string": [
+        22.8595,
+        41.559,
+        55.667
+      ],
+      "client": [
+        0.104,
+        0.184,
+        3.883
+      ],
+      "auth": [
+        2.5895,
+        4.75,
+        6.659
+      ],
+      "account_wait": [
+        2.585,
+        4.746,
+        6.556
+      ],
+      "session_account": [
+        1.016,
+        2.44,
+        4.424
+      ],
+      "route_account": [
+        1.409,
+        2.876,
+        4.979
+      ],
+      "flush": [
+        0.005,
+        0.01,
+        1.249
+      ],
+      "delta_to_flush": [
+        4.6645,
+        8.036,
+        9.675
+      ],
+      "feed_lock": [
+        40.196,
+        42.682,
+        44.917
+      ],
+      "flush_to_string": [
+        22.847,
+        41.555,
+        55.662
+      ],
+      "delta_to_first_flush": [
+        0.3795,
+        0.765,
+        0.968
+      ],
+      "delta_to_last_flush": [
+        7.857,
+        9.194,
+        9.675
+      ],
+      "flush_spread": [
+        7.454,
+        8.834,
+        9.347
+      ]
+    },
+    "by_process_size_ms": {
+      "1": {
+        "applied": [
+          68.845,
+          91.093,
+          91.625
+        ],
+        "frame_to_string": [
+          0.7085,
+          1.457,
+          1.572
+        ],
+        "delta_to_flush": [
+          6.096,
+          8.617,
+          9.06
+        ],
+        "auth": [
+          3.103,
+          4.321,
+          5.338
+        ],
+        "callback_to_apply": [
+          0.6785,
+          2.191,
+          2.657
+        ]
+      },
+      "333": {
+        "applied": [
+          90.006,
+          125.284,
+          143.79
+        ],
+        "frame_to_string": [
+          22.879,
+          41.563,
+          55.667
+        ],
+        "delta_to_flush": [
+          4.6635,
+          8.035,
+          9.675
+        ],
+        "auth": [
+          2.589,
+          4.75,
+          6.659
+        ],
+        "callback_to_apply": [
+          0.104,
+          0.181,
+          3.883
+        ]
+      }
+    }
+  },
+  {
+    "groups": [
+      1,
+      333,
+      333,
+      333
+    ],
+    "observations": 20000,
+    "applied_ms": [
+      86.0815,
+      116.98,
+      135.077
+    ],
+    "mean_near_p95_ms": {
+      "action_to_commit": 30.76353,
+      "commit_to_window": 38.62191,
+      "delta_build": 0.07787,
+      "fanout": 3.41432,
+      "session_lookup": 0.00126,
+      "session_active": 2.05277,
+      "route_check": 2.64699,
+      "sink_ready": 0.00024,
+      "deflate": 0.02738,
+      "framing_other": 0.00074,
+      "frame_to_string": 39.26343,
+      "client": 0.12967
+    },
+    "starts_near_p95": 400,
+    "action_at_p95": "start",
+    "path_at_p95_ms": {
+      "action_to_commit": 29.719,
+      "commit_to_window": 38.247,
+      "delta_build": 0.078,
+      "fanout": 2.407,
+      "session_lookup": 0.001,
+      "session_active": 2.48,
+      "route_check": 5.874,
+      "sink_ready": 0.0,
+      "deflate": 0.033,
+      "framing_other": 0.0,
+      "frame_to_string": 38.007,
+      "client": 0.134
+    },
+    "account_calls_per_send": {
+      "2": 20000
+    },
+    "received_before_flush_return": 0,
+    "spans_ms": {
+      "action_to_commit": [
+        22.059,
+        31.244,
+        35.699
+      ],
+      "commit_to_window": [
+        38.609,
+        39.759,
+        40.431
+      ],
+      "delta_build": [
+        0.0785,
+        0.086,
+        0.087
+      ],
+      "fanout": [
+        1.7315,
+        4.14,
+        5.887
+      ],
+      "session_lookup": [
+        0.001,
+        0.002,
+        0.047
+      ],
+      "session_active": [
+        1.068,
+        2.482,
+        3.95
+      ],
+      "route_check": [
+        1.471,
+        3.2,
+        5.897
+      ],
+      "sink_ready": [
+        0.0,
+        0.001,
+        0.016
+      ],
+      "deflate": [
+        0.025,
+        0.036,
+        0.433
+      ],
+      "framing_other": [
+        0.0,
+        0.002,
+        0.073
+      ],
+      "frame_to_string": [
+        23.2565,
+        41.964,
+        57.599
+      ],
+      "client": [
+        0.105,
+        0.191,
+        3.285
+      ],
+      "auth": [
+        2.633,
+        5.16,
+        8.355
+      ],
+      "account_wait": [
+        2.628,
+        5.156,
+        8.351
+      ],
+      "session_account": [
+        1.067,
+        2.481,
+        3.95
+      ],
+      "route_account": [
+        1.469,
+        3.198,
+        5.896
+      ],
+      "flush": [
+        0.005,
+        0.011,
+        1.192
+      ],
+      "delta_to_flush": [
+        4.782,
+        8.146,
+        10.94
+      ],
+      "feed_lock": [
+        39.831,
+        42.442,
+        44.606
+      ],
+      "flush_to_string": [
+        23.2505,
+        41.959,
+        57.59
+      ],
+      "delta_to_first_flush": [
+        0.43,
+        0.643,
+        0.718
+      ],
+      "delta_to_last_flush": [
+        8.157,
+        9.847,
+        10.94
+      ],
+      "flush_spread": [
+        7.7305,
+        9.407,
+        10.612
+      ]
+    },
+    "by_process_size_ms": {
+      "1": {
+        "applied": [
+          63.2805,
+          78.113,
+          79.577
+        ],
+        "frame_to_string": [
+          0.578,
+          0.956,
+          1.226
+        ],
+        "delta_to_flush": [
+          2.6245,
+          7.042,
+          7.464
+        ],
+        "auth": [
+          1.7805,
+          3.153,
+          3.805
+        ],
+        "callback_to_apply": [
+          0.9765,
+          1.953,
+          2.162
+        ]
+      },
+      "333": {
+        "applied": [
+          86.11,
+          117.006,
+          135.077
+        ],
+        "frame_to_string": [
+          23.2805,
+          41.969,
+          57.599
+        ],
+        "delta_to_flush": [
+          4.784,
+          8.146,
+          10.94
+        ],
+        "auth": [
+          2.634,
+          5.16,
+          8.355
+        ],
+        "callback_to_apply": [
+          0.105,
+          0.188,
+          3.285
+        ]
+      }
+    }
+  },
+  {
+    "groups": [
+      1,
+      111,
+      333,
+      555
+    ],
+    "observations": 20000,
+    "applied_ms": [
+      89.3295,
+      132.887,
+      152.983
+    ],
+    "mean_near_p95_ms": {
+      "action_to_commit": 29.0824,
+      "commit_to_window": 38.56409,
+      "delta_build": 0.07881,
+      "fanout": 3.59598,
+      "session_lookup": 0.00114,
+      "session_active": 1.68408,
+      "route_check": 1.81681,
+      "sink_ready": 0.00018,
+      "deflate": 0.02233,
+      "framing_other": 0.00051,
+      "frame_to_string": 57.9647,
+      "client": 0.11077
+    },
+    "starts_near_p95": 400,
+    "action_at_p95": "start",
+    "path_at_p95_ms": {
+      "action_to_commit": 24.589,
+      "commit_to_window": 38.344,
+      "delta_build": 0.081,
+      "fanout": 2.998,
+      "session_lookup": 0.001,
+      "session_active": 1.417,
+      "route_check": 1.751,
+      "sink_ready": 0.0,
+      "deflate": 0.011,
+      "framing_other": 0.0,
+      "frame_to_string": 63.599,
+      "client": 0.096
+    },
+    "account_calls_per_send": {
+      "2": 20000
+    },
+    "received_before_flush_return": 0,
+    "spans_ms": {
+      "action_to_commit": [
+        17.335,
+        31.335,
+        31.637
+      ],
+      "commit_to_window": [
+        38.607,
+        39.622,
+        39.691
+      ],
+      "delta_build": [
+        0.0785,
+        0.087,
+        0.097
+      ],
+      "fanout": [
+        1.707,
+        4.473,
+        5.942
+      ],
+      "session_lookup": [
+        0.001,
+        0.002,
+        0.06
+      ],
+      "session_active": [
+        0.943,
+        2.345,
+        3.483
+      ],
+      "route_check": [
+        1.409,
+        2.577,
+        3.488
+      ],
+      "sink_ready": [
+        0.0,
+        0.001,
+        0.072
+      ],
+      "deflate": [
+        0.024,
+        0.035,
+        0.712
+      ],
+      "framing_other": [
+        0.0,
+        0.001,
+        0.073
+      ],
+      "frame_to_string": [
+        26.7945,
+        62.759,
+        75.7
+      ],
+      "client": [
+        0.103,
+        0.171,
+        3.565
+      ],
+      "auth": [
+        2.533,
+        4.276,
+        5.929
+      ],
+      "account_wait": [
+        2.528,
+        4.268,
+        5.925
+      ],
+      "session_account": [
+        0.9425,
+        2.344,
+        3.483
+      ],
+      "route_account": [
+        1.407,
+        2.573,
+        3.487
+      ],
+      "flush": [
+        0.005,
+        0.011,
+        0.984
+      ],
+      "delta_to_flush": [
+        4.547,
+        7.803,
+        9.553
+      ],
+      "feed_lock": [
+        39.887,
+        42.441,
+        43.804
+      ],
+      "flush_to_string": [
+        26.7855,
+        62.752,
+        75.694
+      ],
+      "delta_to_first_flush": [
+        0.427,
+        0.622,
+        0.641
+      ],
+      "delta_to_last_flush": [
+        7.957,
+        9.41,
+        9.553
+      ],
+      "flush_spread": [
+        7.5435,
+        9.057,
+        9.174
+      ]
+    },
+    "by_process_size_ms": {
+      "1": {
+        "applied": [
+          63.3425,
+          76.02,
+          76.036
+        ],
+        "frame_to_string": [
+          0.4405,
+          1.023,
+          1.141
+        ],
+        "delta_to_flush": [
+          3.6645,
+          7.87,
+          8.054
+        ],
+        "auth": [
+          2.663,
+          3.711,
+          3.822
+        ],
+        "callback_to_apply": [
+          0.75,
+          1.84,
+          2.272
+        ]
+      },
+      "111": {
+        "applied": [
+          69.66,
+          90.453,
+          98.408
+        ],
+        "frame_to_string": [
+          9.28,
+          14.892,
+          19.553
+        ],
+        "delta_to_flush": [
+          4.431,
+          7.795,
+          9.54
+        ],
+        "auth": [
+          2.4965,
+          4.234,
+          5.818
+        ],
+        "callback_to_apply": [
+          0.12,
+          0.375,
+          3.445
+        ]
+      },
+      "333": {
+        "applied": [
+          85.4805,
+          115.45,
+          124.203
+        ],
+        "frame_to_string": [
+          23.546,
+          40.76,
+          53.637
+        ],
+        "delta_to_flush": [
+          4.6045,
+          7.803,
+          9.549
+        ],
+        "auth": [
+          2.5575,
+          4.269,
+          5.863
+        ],
+        "callback_to_apply": [
+          0.105,
+          0.169,
+          3.565
+        ]
+      },
+      "555": {
+        "applied": [
+          99.154,
+          138.437,
+          152.983
+        ],
+        "frame_to_string": [
+          36.85,
+          65.562,
+          75.7
+        ],
+        "delta_to_flush": [
+          4.535,
+          7.803,
+          9.553
+        ],
+        "auth": [
+          2.527,
+          4.285,
+          5.929
+        ],
+        "callback_to_apply": [
+          0.1,
+          0.142,
+          3.554
+        ]
+      }
+    }
+  },
+  {
+    "groups": [
+      1,
+      555,
+      333,
+      111
+    ],
+    "observations": 20000,
+    "applied_ms": [
+      89.0065,
+      132.536,
+      152.844
+    ],
+    "mean_near_p95_ms": {
+      "action_to_commit": 28.8433,
+      "commit_to_window": 38.67145,
+      "delta_build": 0.07941,
+      "fanout": 3.26363,
+      "session_lookup": 0.00112,
+      "session_active": 1.71979,
+      "route_check": 1.95046,
+      "sink_ready": 0.00019,
+      "deflate": 0.0232,
+      "framing_other": 0.00056,
+      "frame_to_string": 57.90163,
+      "client": 0.10594
+    },
+    "starts_near_p95": 400,
+    "action_at_p95": "start",
+    "path_at_p95_ms": {
+      "action_to_commit": 26.294,
+      "commit_to_window": 38.98,
+      "delta_build": 0.085,
+      "fanout": 3.645,
+      "session_lookup": 0.0,
+      "session_active": 0.191,
+      "route_check": 3.387,
+      "sink_ready": 0.0,
+      "deflate": 0.026,
+      "framing_other": 0.002,
+      "frame_to_string": 59.816,
+      "client": 0.11
+    },
+    "account_calls_per_send": {
+      "2": 20000
+    },
+    "received_before_flush_return": 0,
+    "spans_ms": {
+      "action_to_commit": [
+        17.608,
+        31.502,
+        32.243
+      ],
+      "commit_to_window": [
+        38.655,
+        39.392,
+        39.7
+      ],
+      "delta_build": [
+        0.0805,
+        0.085,
+        0.087
+      ],
+      "fanout": [
+        1.7235,
+        4.02,
+        4.96
+      ],
+      "session_lookup": [
+        0.001,
+        0.002,
+        0.045
+      ],
+      "session_active": [
+        0.962,
+        2.34,
+        3.967
+      ],
+      "route_check": [
+        1.387,
+        2.88,
+        3.967
+      ],
+      "sink_ready": [
+        0.0,
+        0.001,
+        0.026
+      ],
+      "deflate": [
+        0.024,
+        0.036,
+        0.444
+      ],
+      "framing_other": [
+        0.0,
+        0.001,
+        0.041
+      ],
+      "frame_to_string": [
+        26.553,
+        62.82,
+        81.159
+      ],
+      "client": [
+        0.103,
+        0.174,
+        4.256
+      ],
+      "auth": [
+        2.4955,
+        4.549,
+        6.074
+      ],
+      "account_wait": [
+        2.491,
+        4.544,
+        6.033
+      ],
+      "session_account": [
+        0.961,
+        2.339,
+        3.967
+      ],
+      "route_account": [
+        1.385,
+        2.877,
+        3.965
+      ],
+      "flush": [
+        0.005,
+        0.01,
+        0.998
+      ],
+      "delta_to_flush": [
+        4.536,
+        7.799,
+        8.935
+      ],
+      "feed_lock": [
+        39.9695,
+        41.979,
+        43.232
+      ],
+      "flush_to_string": [
+        26.5485,
+        62.814,
+        81.149
+      ],
+      "delta_to_first_flush": [
+        0.3825,
+        0.634,
+        0.712
+      ],
+      "delta_to_last_flush": [
+        7.931,
+        8.762,
+        8.935
+      ],
+      "flush_spread": [
+        7.404,
+        8.458,
+        8.566
+      ]
+    },
+    "by_process_size_ms": {
+      "1": {
+        "applied": [
+          62.6065,
+          77.574,
+          79.466
+        ],
+        "frame_to_string": [
+          0.5815,
+          1.146,
+          1.414
+        ],
+        "delta_to_flush": [
+          4.579,
+          7.447,
+          7.952
+        ],
+        "auth": [
+          2.88,
+          4.42,
+          4.925
+        ],
+        "callback_to_apply": [
+          0.792,
+          1.573,
+          1.624
+        ]
+      },
+      "555": {
+        "applied": [
+          99.1205,
+          137.995,
+          152.844
+        ],
+        "frame_to_string": [
+          36.7535,
+          65.765,
+          81.159
+        ],
+        "delta_to_flush": [
+          4.484,
+          7.788,
+          8.935
+        ],
+        "auth": [
+          2.468,
+          4.544,
+          6.074
+        ],
+        "callback_to_apply": [
+          0.1,
+          0.142,
+          4.256
+        ]
+      },
+      "333": {
+        "applied": [
+          85.213,
+          114.891,
+          125.459
+        ],
+        "frame_to_string": [
+          22.9655,
+          40.881,
+          52.57
+        ],
+        "delta_to_flush": [
+          4.609,
+          7.825,
+          8.889
+        ],
+        "auth": [
+          2.5275,
+          4.565,
+          6.033
+        ],
+        "callback_to_apply": [
+          0.105,
+          0.168,
+          2.36
+        ]
+      },
+      "111": {
+        "applied": [
+          69.6265,
+          89.846,
+          97.303
+        ],
+        "frame_to_string": [
+          9.433,
+          14.498,
+          17.962
+        ],
+        "delta_to_flush": [
+          4.5575,
+          7.78,
+          8.883
+        ],
+        "auth": [
+          2.5005,
+          4.534,
+          5.945
+        ],
+        "callback_to_apply": [
+          0.119,
+          0.368,
+          4.117
+        ]
+      }
+    }
+  },
+  {
+    "groups": [
+      1,
+      333,
+      333,
+      333
+    ],
+    "observations": 20000,
+    "applied_ms": [
+      90.1265,
+      123.08,
+      148.792
+    ]
+  }
+]
