@@ -2,7 +2,7 @@
 //! Domain ordering, visibility and action permissions stay in `order_page`.
 use super::*;
 use crate::http::json_research;
-use crate::http::ws::{Message, WebSocket};
+use crate::http::ws::{Message, Utf8Bytes, WebSocket};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -120,7 +120,7 @@ struct Window {
     created: Instant,
     // A broadcast prepares one wire frame per baseline/client window ID.
     // Cache capacity is bounded even when clients choose arbitrary IDs.
-    prepared: Mutex<BTreeMap<(String, String), Arc<str>>>,
+    prepared: Mutex<BTreeMap<(String, String), Utf8Bytes>>,
     prepared_bytes: AtomicUsize,
 }
 
@@ -380,7 +380,7 @@ fn diff(before: &Value, after: &Value, path: &mut Vec<Value>, ops: &mut Vec<Valu
     }
 }
 
-async fn prepared(before: &Window, after: &Window, id: &str) -> Arc<str> {
+async fn prepared(before: &Window, after: &Window, id: &str) -> Utf8Bytes {
     let key = (before.version.clone(), id.to_string());
     let mut cached = after.prepared.lock().await;
     if let Some(frame) = cached.get(&key) {
@@ -423,7 +423,9 @@ async fn prepared(before: &Window, after: &Window, id: &str) -> Arc<str> {
         frame = json_research::value_to_string(&json!({"ok":true,"type":"page_window_resync","window":id,
             "epoch":after.epoch,"rev":after.revision,"version":after.version}));
     }
-    let frame: Arc<str> = frame.into();
+    // Keep a single right-sized UTF-8 buffer through WebSocket::send. Each
+    // recipient still goes through its own session check and compression.
+    let frame = Utf8Bytes::from(frame.as_str());
     if cached.len() < 8
         && cached.values().map(|value| value.len()).sum::<usize>() + frame.len() <= MAX_DELTA_BYTES
     {
@@ -436,9 +438,13 @@ async fn prepared(before: &Window, after: &Window, id: &str) -> Arc<str> {
 }
 
 async fn send(socket: &mut WebSocket, frame: &str) -> bool {
+    send_text(socket, frame.into()).await
+}
+
+async fn send_text(socket: &mut WebSocket, frame: Utf8Bytes) -> bool {
     tokio::time::timeout(
         Duration::from_secs(15),
-        socket.send(Message::Text(frame.to_owned().into())),
+        socket.send(Message::Text(frame)),
     )
     .await
     .is_ok_and(|result| result.is_ok())

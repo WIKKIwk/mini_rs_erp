@@ -44,7 +44,10 @@ async fn checkpoint_advances_cursors_without_repeating_content() {
     );
     let first = prepared(&a, &b, "1").await;
     let second = prepared(&a, &b, "1").await;
-    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(first.as_bytes().as_ptr(), second.as_bytes().as_ptr());
+    let wire: sockudo_ws::Message = Message::Text(second).into();
+    let sockudo_ws::Message::Text(bytes) = wire else { panic!("expected text") };
+    assert_eq!(first.as_bytes().as_ptr(), bytes.as_ptr());
     let value: Value = serde_json::from_str(&first).unwrap();
     assert_eq!(value["type"], "page_window_checkpoint");
     assert_eq!(value["next_cursors"], json!(["b"]));

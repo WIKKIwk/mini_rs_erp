@@ -32,7 +32,7 @@ async fn update(
         let initial = sub.baseline.is_none();
         if let Some(before) = baseline {
             if before.version != current.version {
-                if !send(socket, &prepared(&before, &current, &sub.request.id).await).await {
+                if !send_text(socket, prepared(&before, &current, &sub.request.id).await).await {
                     return UpdateStatus::Closed;
                 }
             }
