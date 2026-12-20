@@ -232,6 +232,7 @@ impl StationQueueSnapshot<'_> {
 
 include!("service_parts/apparatus_sequences.rs");
 
+include!("service_parts/control_plan.rs");
 include!("service_parts/queue_action_controls_for_apparatus.rs");
 
 include!("service_parts/snapshot_order_action_control.rs");

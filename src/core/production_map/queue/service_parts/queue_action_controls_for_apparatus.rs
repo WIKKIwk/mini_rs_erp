@@ -288,6 +288,7 @@ impl ProductionMapService {
                 )
             })
             .collect::<BTreeMap<_, _>>();
+        let cacheable = normalized_control_inputs(projections, projections_by_order_id.len(), &active_sessions_by_order);
         let mut active_sessions_by_order_apparatus =
             HashMap::<(&str, &str), &OrderRunSession>::new();
         for sessions in active_sessions_by_order.values() {
@@ -323,7 +324,7 @@ impl ProductionMapService {
             .map(|configuration| {
                 (
                     configuration.runtime.apparatus_id.as_str(),
-                    configuration.as_ref(),
+                    configuration,
                 )
             })
             .collect::<HashMap<_, _>>();
@@ -381,49 +382,36 @@ impl ProductionMapService {
             // detail rows still need an authoritative, actionless contract.
             let control_order_ids =
                 queue_state::effective_apparatus_sequence(stored_sequence, visible_order_ids);
-            let mut order_inputs = Vec::with_capacity(control_order_ids.len());
-            for order_id in &control_order_ids {
-                let Some(projection) = projections_by_order_id.get(order_id.trim()).copied() else {
-                    continue;
-                };
-                let batches = progress_batches_by_order
-                    .get(order_id.trim())
-                    .map(|rows| rows.as_slice())
-                    .unwrap_or_default();
-                let opening_wip_records = opening_wip_by_order
-                    .get(order_id.trim())
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                let active_session = active_sessions_by_order_apparatus
-                    .get(&(order_id.trim(), storage_key.as_str()))
-                    .copied();
-                order_inputs.push(queue_control_order_input(
-                    order_id.trim(),
-                    projection,
-                    &storage_key,
-                    batches,
-                    opening_wip_records,
-                    active_session,
-                ));
-            }
             let mut effective_states = all_states
                 .get(&storage_key)
                 .or_else(|| all_states.get(apparatus))
                 .map(parsed_queue_states)
                 .unwrap_or_default();
-            for input in &order_inputs {
-                if effective_states.get(input.order_id)
-                    != Some(&queue_state::ApparatusQueueOrderState::Completed)
+            // A completed peer can re-enter ahead of this page. Resolve that
+            // before testing the gates, even if the peer is outside the output.
+            let input_for = |order_id: &str| {
+                let projection = projections_by_order_id.get(order_id).copied()?;
+                let id = projection.map().id.trim();
+                Some(queue_control_order_input(
+                    id,
+                    projection,
+                    &storage_key,
+                    progress_batches_by_order.get(id).map(|v| v.as_slice()).unwrap_or_default(),
+                    opening_wip_by_order.get(id).map(Vec::as_slice).unwrap_or_default(),
+                    active_sessions_by_order_apparatus.get(&(id, storage_key.as_str())).copied(),
+                ))
+            };
+            let mut completed = HashMap::new();
+            for id in &control_order_ids {
+                if effective_states.get(id) == Some(&queue_state::ApparatusQueueOrderState::Completed)
+                    && let Some(input) = input_for(id)
                 {
-                    continue;
-                }
-                if input.waiting_reentry_stage_node_id.is_some()
-                    || input.opening_wip_stage_node_id.is_some()
-                {
-                    effective_states.insert(
-                        input.order_id.to_string(),
-                        queue_state::ApparatusQueueOrderState::Pending,
-                    );
+                    if input.waiting_reentry_stage_node_id.is_some()
+                        || input.opening_wip_stage_node_id.is_some()
+                    {
+                        effective_states.insert(id.clone(), queue_state::ApparatusQueueOrderState::Pending);
+                    }
+                    completed.insert(id.as_str(), input);
                 }
             }
             let policy = effective_apparatus_queue_policy(canonical);
@@ -436,8 +424,6 @@ impl ProductionMapService {
             let actionable_order_id = queue_state::first_actionable_order_id(
                 strict_sequence.as_deref().unwrap_or(&sequence), &effective_states,
             );
-            let mut apparatus_controls = BTreeMap::new();
-
             let mut capacity =
                 ExecutionCapacity::new(&canonical.capacity, now, &downtimes, &reservations);
             for session in active_sessions_by_order.values().flatten() {
@@ -465,16 +451,41 @@ impl ProductionMapService {
                 apparatus_preflight,
                 qolip_start_settings: &qolip_start_settings,
             };
-            for input in &order_inputs {
-                if output_order_ids.is_some_and(|orders| !orders.contains(input.order_id)) {
+            let common = Common {
+                config: canonical.clone(),
+                preflight: apparatus_preflight.cloned(),
+                qolip: qolip_start_settings.clone(),
+                cancel_start: self.store.supports_cancel_start(),
+                temporary_pause: self.store.supports_temporary_pause(),
+            };
+            let previous = self.control_cache().previous(&storage_key)
+                .filter(|entry| entry.common == common);
+            let selected = control_order_ids.iter().filter(|id| {
+                output_order_ids.is_none_or(|orders| orders.contains(*id))
+                    && projections_by_order_id.contains_key(id.as_str())
+            });
+            let ControlPlan { rows, controls: mut apparatus_controls, pending } =
+                station.control_plan(previous.as_deref(), &capacity, selected, |id| {
+                    // Transferred materials must still query the store.
+                    cacheable && !active_sessions_by_order_apparatus
+                        .get(&(id, storage_key.as_str()))
+                        .is_some_and(|s| s.needs_print_transfer_material_check())
+                });
+            let changed = !pending.is_empty()
+                || previous.as_ref().is_none_or(|old| old.rows.len() != rows.len());
+            for id in pending {
+                let Some(input) = completed.remove(id.as_str()).or_else(|| input_for(id)) else {
                     continue;
-                }
+                };
                 if let Some(control) = self
-                    .snapshot_order_action_control(&station, input, &capacity)
+                    .snapshot_order_action_control(&station, &input, &capacity)
                     .await?
                 {
-                    apparatus_controls.insert(input.order_id.to_string(), control);
+                    apparatus_controls.insert(id.clone(), control);
                 }
+            }
+            if changed {
+                self.control_cache().save_controls(&storage_key, common, rows, &apparatus_controls);
             }
             if !apparatus_controls.is_empty() {
                 result.insert(storage_key, apparatus_controls);

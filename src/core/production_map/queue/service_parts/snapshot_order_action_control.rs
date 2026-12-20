@@ -5,6 +5,8 @@ impl ProductionMapService {
         input: &QueueControlOrderInput<'_>,
         capacity: &ExecutionCapacity<'_>,
     ) -> Result<Option<ApparatusQueueOrderActionControl>, ProductionMapError> {
+        #[cfg(test)]
+        self.count_control_build();
         let order_id = input.order_id;
         let order_map = input.order_map;
         let workflow = crate::core::production_map::flexo_lak::for_order(station.canonical, order_map);

@@ -108,7 +108,12 @@ impl ProductionMapService {
         reader.apparatus_resolver = Arc::new(CanonicalServiceApparatusResolver::new(
             apparatus.independent_reader(),
         ));
+        // Only input-validated reductions can cross committed revisions.
+        // Catalogs, resolved sources and published snapshots stay generation-local.
+        let prior = slot.as_ref().filter(|old| old.snapshot_epoch() == epoch);
         reader.snapshot_cache = Arc::new(ProductionSnapshotCache {
+            stage_work: prior.map(|old| old.snapshot_cache.stage_work.clone()).unwrap_or_default(),
+            controls: prior.map(|old| old.snapshot_cache.controls.clone()).unwrap_or_default(),
             epoch: epoch.to_owned(),
             revision: AtomicU64::new(revision),
             order_catalog: Some(Default::default()),

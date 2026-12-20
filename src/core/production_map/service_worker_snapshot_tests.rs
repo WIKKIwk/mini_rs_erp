@@ -7,6 +7,54 @@ const OTHER: &str = "apparatus:default:bosma_9";
 const DOWNSTREAM: &str = "apparatus:default:asset-007";
 
 #[tokio::test]
+async fn incremental_controls_skip_unaffected_stations_and_orders() {
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let service = ProductionMapService::new_for_test(store.clone());
+    for (id, route) in [
+        ("zakaz-a", vec![OWN, DOWNSTREAM]),
+        ("zakaz-b", vec![OWN]),
+        ("zakaz-c", vec![OTHER]),
+    ] {
+        service.upsert_map(map(id, &route)).await.unwrap();
+    }
+    service
+        .set_apparatus_sequence(OWN, vec!["zakaz-a".into(), "zakaz-b".into()])
+        .await
+        .unwrap();
+
+    // A change downstream of A cannot change B's queue gate or C's station.
+    // Starting A on OWN, however, must block B even on a previously warm page.
+    let mut counts = Vec::new();
+    for (apparatus, state) in [
+        (DOWNSTREAM, "pending"),
+        (DOWNSTREAM, "pending"),
+        (DOWNSTREAM, "paused"),
+        (OWN, "in_progress"),
+        (OWN, "pending"),
+    ] {
+        store
+            .put_apparatus_queue_states(apparatus, BTreeMap::from([("zakaz-a".into(), state.into())]))
+            .await
+            .unwrap();
+        service.notify_live();
+        let before = service.snapshot_cache.control_builds.load(Ordering::Relaxed);
+        let (actual, _) = service.live_snapshot_shared_with_revision().await.unwrap();
+        counts.push(service.snapshot_cache.control_builds.load(Ordering::Relaxed) - before);
+        let (expected, _) = ProductionMapService::new_for_test(store.clone())
+            .with_reference_projection()
+            .live_snapshot_shared_with_revision()
+            .await
+            .unwrap();
+        assert_eq!(actual.queue_action_controls, expected.queue_action_controls);
+        if state == "in_progress" {
+            assert!(!actual.queue_action_controls[OWN]["zakaz-b"]
+                .allowed_actions.contains(&queue_state::ApparatusQueueAction::Start));
+        }
+    }
+    assert_eq!(counts, [4, 0, 2, 3, 3]);
+}
+
+#[tokio::test]
 async fn incremental_snapshot_rechecks_competitors_outside_the_page() {
     let store = Arc::new(MemoryProductionMapStore::new());
     let service = ProductionMapService::new_for_test(store.clone());

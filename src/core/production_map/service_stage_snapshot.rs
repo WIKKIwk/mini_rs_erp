@@ -1,5 +1,6 @@
 //! Incremental order-local work for the snapshot builder only.
-//! Station policy, competing orders, capacity and action permissions stay live.
+//! The queue control cache uses the returned Arc as an input identity. Allocate
+//! fresh work on every miss, even when its contents happen to be identical.
 use super::*;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};

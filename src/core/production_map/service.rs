@@ -48,8 +48,11 @@ type OrderCatalog = (Vec<ProductionMapDefinition>, BTreeSet<String>);
 mod audit_qr;
 
 struct ProductionSnapshotCache {
+    #[cfg(test)]
+    control_builds: AtomicU64,
     routes: chain::RouteCache,
-    stage_work: stage_snapshot::StageSnapshotCache,
+    stage_work: std::sync::Arc<stage_snapshot::StageSnapshotCache>,
+    controls: std::sync::Arc<queue::control_cache::ControlCache>,
     audit_qr: Mutex<audit_qr::AuditQrGroups>,
     order_catalog: Option<tokio::sync::OnceCell<std::sync::Arc<OrderCatalog>>>,
     order_reader: Mutex<Option<ProductionMapService>>,
@@ -91,8 +94,11 @@ impl CommittedLiveEvents {
 impl Default for ProductionSnapshotCache {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            control_builds: AtomicU64::new(0),
             routes: chain::RouteCache::default(),
-            stage_work: stage_snapshot::StageSnapshotCache::default(),
+            stage_work: Default::default(),
+            controls: Default::default(),
             audit_qr: Mutex::default(),
             order_catalog: None,
             order_reader: Mutex::default(),
@@ -284,6 +290,17 @@ pub struct ProductionMapService {
     snapshot_cache: std::sync::Arc<ProductionSnapshotCache>,
     #[cfg(any(test, feature = "projection-research"))]
     reference_projection: bool,
+}
+
+impl ProductionMapService {
+    pub(super) fn control_cache(&self) -> &queue::control_cache::ControlCache {
+        &self.snapshot_cache.controls
+    }
+
+    #[cfg(test)]
+    pub(super) fn count_control_build(&self) {
+        self.snapshot_cache.control_builds.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 include!("service_parts/resolve_canonical_apparatus.rs");

@@ -594,6 +594,8 @@ async fn queue_start_rejects_an_apparatus_during_active_downtime() {
     set_test_capacity_profile(&apparatus_service, profile())
         .await
         .expect("profile");
+    let warm = service.queue_action_controls_for_apparatus(FLEXO_ID).await.unwrap();
+    assert!(warm[FLEXO_ID][order_id].allowed_actions.contains(&queue_state::ApparatusQueueAction::Start));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
@@ -612,8 +614,14 @@ async fn queue_start_rejects_an_apparatus_during_active_downtime() {
         })
         .await
         .expect("downtime");
+    let blocked = service.queue_action_controls_for_apparatus(FLEXO_ID).await.unwrap();
+    let row = &blocked[FLEXO_ID][order_id];
+    assert!(!row.allowed_actions.contains(&queue_state::ApparatusQueueAction::Start));
+    assert_eq!(row.interaction.blocking_reason_code, "capacity_unavailable");
     let result = start_with_qolip(&service, order_id, actor()).await;
     assert_eq!(result, Err(ProductionMapError::CapacityUnavailable));
+    let unchanged = service.queue_action_controls_for_apparatus(FLEXO_ID).await.unwrap();
+    assert_eq!(unchanged, blocked);
 }
 
 #[tokio::test]
