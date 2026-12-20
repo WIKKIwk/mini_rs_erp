@@ -1,0 +1,888 @@
+{
+  "idle_before": [
+    {
+      "calls": {
+        "product_upserts": 210,
+        "commit": 209,
+        "order_upserts": 208,
+        "snapshot_locks": 208,
+        "map_links": 208,
+        "product_deletes": 208,
+        "advisory": 208,
+        "begin": 208,
+        "other": 16,
+        "templates": 1
+      },
+      "total": 1684,
+      "write_rows": 0
+    },
+    {
+      "calls": {
+        "product_upserts": 210,
+        "commit": 209,
+        "order_upserts": 208,
+        "snapshot_locks": 208,
+        "map_links": 208,
+        "product_deletes": 208,
+        "advisory": 208,
+        "begin": 208,
+        "other": 16,
+        "templates": 1
+      },
+      "total": 1684,
+      "write_rows": 0
+    },
+    {
+      "calls": {
+        "product_upserts": 210,
+        "commit": 209,
+        "order_upserts": 208,
+        "snapshot_locks": 208,
+        "map_links": 208,
+        "product_deletes": 208,
+        "advisory": 208,
+        "begin": 208,
+        "other": 14,
+        "templates": 1
+      },
+      "total": 1682,
+      "write_rows": 0
+    },
+    {
+      "calls": {
+        "product_upserts": 210,
+        "commit": 209,
+        "order_upserts": 208,
+        "snapshot_locks": 208,
+        "map_links": 208,
+        "product_deletes": 208,
+        "advisory": 208,
+        "begin": 208,
+        "other": 16,
+        "templates": 1
+      },
+      "total": 1684,
+      "write_rows": 0
+    }
+  ],
+  "idle_after": [
+    {
+      "calls": {
+        "checks": 9,
+        "other": 16,
+        "templates": 1,
+        "commit": 1
+      },
+      "total": 27,
+      "write_rows": 0
+    },
+    {
+      "calls": {
+        "checks": 9,
+        "other": 13,
+        "templates": 1,
+        "commit": 1
+      },
+      "total": 24,
+      "write_rows": 0
+    },
+    {
+      "calls": {
+        "checks": 9,
+        "other": 16,
+        "templates": 1,
+        "commit": 1
+      },
+      "total": 27,
+      "write_rows": 0
+    },
+    {
+      "calls": {
+        "checks": 9,
+        "other": 14,
+        "templates": 1,
+        "commit": 1
+      },
+      "total": 25,
+      "write_rows": 0
+    }
+  ],
+  "runs": {
+    "before1": {
+      "start": {
+        "method_to_notify": [
+          32.679,
+          41.258,
+          41.258
+        ],
+        "notify_to_decode": [
+          95.108,
+          107.212,
+          107.212
+        ],
+        "method_to_frame": [
+          131.934,
+          154.2,
+          154.2
+        ],
+        "http": [
+          135.05,
+          150.72,
+          150.72
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          8.898,
+          16.343,
+          16.343
+        ],
+        "notify_to_decode": [
+          97.186,
+          111.853,
+          111.853
+        ],
+        "method_to_frame": [
+          114.035,
+          131.183,
+          131.183
+        ],
+        "http": [
+          9.942,
+          17.542,
+          17.542
+        ]
+      },
+      "all_applied": [
+        127.087,
+        162.009,
+        185.446
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.278,
+      "erp_cpu_seconds": 2.598,
+      "erp_cpu_pct": 79.3,
+      "erp_peak_mib": 477.23,
+      "sql_calls": 2668,
+      "sql_ms": 468.0349,
+      "journal_reads": 20,
+      "account_checks": 638,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37570000,
+      "account_sampling_gap": 0,
+      "account_sql_ms": 13.0655,
+      "nettop_bytes_out_delta": 3527024,
+      "memory": {
+        "open": {
+          "live_mib": 497.77,
+          "footprint_mib": 422.7,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 477.23,
+          "tcp_established": 1037
+        },
+        "closed": {
+          "live_mib": 125.85,
+          "footprint_mib": 435.6,
+          "malloc_frag_mib": 328.0,
+          "rss_mib": 490.14,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1074,
+            "mib": 8.39
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      "sql_groups": {
+        "calls": {
+          "accounts": 638,
+          "advisory": 170,
+          "other": 1773,
+          "commit": 70,
+          "begin": 20
+        },
+        "total": 2671,
+        "write_rows": 0
+      },
+      "order_checks_and_writes_ms": 0,
+      "event_and_session_reads_ms": 275.314
+    },
+    "before2": {
+      "start": {
+        "method_to_notify": [
+          30.655,
+          36.378,
+          36.378
+        ],
+        "notify_to_decode": [
+          84.137,
+          94.144,
+          94.144
+        ],
+        "method_to_frame": [
+          119.846,
+          131.889,
+          131.889
+        ],
+        "http": [
+          132.932,
+          139.416,
+          139.416
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          8.453,
+          15.237,
+          15.237
+        ],
+        "notify_to_decode": [
+          85.435,
+          125.349,
+          125.349
+        ],
+        "method_to_frame": [
+          101.382,
+          138.318,
+          138.318
+        ],
+        "http": [
+          9.326,
+          16.065,
+          16.065
+        ]
+      },
+      "all_applied": [
+        125.898,
+        159.745,
+        181.403
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.248,
+      "erp_cpu_seconds": 2.6127,
+      "erp_cpu_pct": 80.4,
+      "erp_peak_mib": 550.28,
+      "sql_calls": 2684,
+      "sql_ms": 463.2019,
+      "journal_reads": 20,
+      "account_checks": 653,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sampling_gap": 0,
+      "account_sql_ms": 13.497,
+      "nettop_bytes_out_delta": 3450365,
+      "memory": {
+        "open": {
+          "live_mib": 496.64,
+          "footprint_mib": 308.8,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 550.28,
+          "tcp_established": 1038
+        },
+        "closed": {
+          "live_mib": 124.76,
+          "footprint_mib": 310.1,
+          "malloc_frag_mib": 351.9,
+          "rss_mib": 551.52,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1070,
+            "mib": 8.36
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      "sql_groups": {
+        "calls": {
+          "accounts": 653,
+          "advisory": 170,
+          "other": 1771,
+          "commit": 70,
+          "begin": 20
+        },
+        "total": 2684,
+        "write_rows": 0
+      },
+      "order_checks_and_writes_ms": 0,
+      "event_and_session_reads_ms": 280.986
+    },
+    "before3": {
+      "start": {
+        "method_to_notify": [
+          25.717,
+          38.688,
+          38.688
+        ],
+        "notify_to_decode": [
+          85.981,
+          100.436,
+          100.436
+        ],
+        "method_to_frame": [
+          118.948,
+          129.177,
+          129.177
+        ],
+        "http": [
+          128.2,
+          141.606,
+          141.606
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          8.232,
+          9.068,
+          9.068
+        ],
+        "notify_to_decode": [
+          90.019,
+          102.278,
+          102.278
+        ],
+        "method_to_frame": [
+          103.588,
+          117.965,
+          117.965
+        ],
+        "http": [
+          9.309,
+          9.875,
+          9.875
+        ]
+      },
+      "all_applied": [
+        123.168,
+        154.547,
+        174.378
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.188,
+      "erp_cpu_seconds": 2.6226,
+      "erp_cpu_pct": 82.3,
+      "erp_peak_mib": 572.44,
+      "sql_calls": 4335,
+      "sql_ms": 467.7614,
+      "journal_reads": 20,
+      "account_checks": 639,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sampling_gap": 0,
+      "account_sql_ms": 13.0283,
+      "nettop_bytes_out_delta": 3466031,
+      "memory": {
+        "open": {
+          "live_mib": 496.71,
+          "footprint_mib": 225.8,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 572.44,
+          "tcp_established": 1037
+        },
+        "closed": {
+          "live_mib": 124.8,
+          "footprint_mib": 226.2,
+          "malloc_frag_mib": 359.5,
+          "rss_mib": 572.77,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1074,
+            "mib": 8.39
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      "sql_groups": {
+        "calls": {
+          "accounts": 639,
+          "advisory": 378,
+          "commit": 279,
+          "begin": 228,
+          "product_upserts": 210,
+          "order_upserts": 208,
+          "snapshot_locks": 208,
+          "map_links": 208,
+          "product_deletes": 208,
+          "other": 1768,
+          "templates": 1
+        },
+        "total": 4335,
+        "write_rows": 0
+      },
+      "order_checks_and_writes_ms": 12.065,
+      "event_and_session_reads_ms": 273.965
+    },
+    "after1": {
+      "start": {
+        "method_to_notify": [
+          37.737,
+          49.602,
+          49.602
+        ],
+        "notify_to_decode": [
+          82.236,
+          103.476,
+          103.476
+        ],
+        "method_to_frame": [
+          128.862,
+          136.386,
+          136.386
+        ],
+        "http": [
+          142.601,
+          159.352,
+          159.352
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          9.772,
+          17.393,
+          17.393
+        ],
+        "notify_to_decode": [
+          84.923,
+          106.574,
+          106.574
+        ],
+        "method_to_frame": [
+          104.124,
+          118.748,
+          118.748
+        ],
+        "http": [
+          10.815,
+          18.23,
+          18.23
+        ]
+      },
+      "all_applied": [
+        135.17,
+        173.754,
+        195.764
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.453,
+      "erp_cpu_seconds": 2.7009,
+      "erp_cpu_pct": 78.2,
+      "erp_peak_mib": 476.02,
+      "sql_calls": 2637,
+      "sql_ms": 518.8607,
+      "journal_reads": 20,
+      "account_checks": 606,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37568000,
+      "account_sampling_gap": 0,
+      "account_sql_ms": 13.035,
+      "nettop_bytes_out_delta": 3442996,
+      "memory": {
+        "open": {
+          "live_mib": 497.86,
+          "footprint_mib": 442.6,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 476.02,
+          "tcp_established": 1037
+        },
+        "closed": {
+          "live_mib": 125.94,
+          "footprint_mib": 354.3,
+          "malloc_frag_mib": 224.9,
+          "rss_mib": 488.95,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1074,
+            "mib": 8.39
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      "sql_groups": {
+        "calls": {
+          "accounts": 606,
+          "advisory": 170,
+          "other": 1771,
+          "commit": 70,
+          "begin": 20
+        },
+        "total": 2637,
+        "write_rows": 0
+      },
+      "order_checks_and_writes_ms": 0,
+      "event_and_session_reads_ms": 301.849
+    },
+    "after2": {
+      "start": {
+        "method_to_notify": [
+          32.366,
+          40.121,
+          40.121
+        ],
+        "notify_to_decode": [
+          82.376,
+          118.567,
+          118.567
+        ],
+        "method_to_frame": [
+          118.303,
+          164.302,
+          164.302
+        ],
+        "http": [
+          136.538,
+          170.559,
+          170.559
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          9.555,
+          11.391,
+          11.391
+        ],
+        "notify_to_decode": [
+          83.225,
+          99.758,
+          99.758
+        ],
+        "method_to_frame": [
+          99.008,
+          115.194,
+          115.194
+        ],
+        "http": [
+          10.478,
+          12.383,
+          12.383
+        ]
+      },
+      "all_applied": [
+        125.753,
+        162.068,
+        197.018
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.239,
+      "erp_cpu_seconds": 2.6191,
+      "erp_cpu_pct": 80.9,
+      "erp_peak_mib": 566.41,
+      "sql_calls": 2647,
+      "sql_ms": 493.0494,
+      "journal_reads": 20,
+      "account_checks": 616,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sampling_gap": 0,
+      "account_sql_ms": 12.1659,
+      "nettop_bytes_out_delta": 3500014,
+      "memory": {
+        "open": {
+          "live_mib": 496.6,
+          "footprint_mib": 298.1,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 566.41,
+          "tcp_established": 1037
+        },
+        "closed": {
+          "live_mib": 124.7,
+          "footprint_mib": 300.0,
+          "malloc_frag_mib": 348.9,
+          "rss_mib": 568.27,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1072,
+            "mib": 8.38
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      "sql_groups": {
+        "calls": {
+          "accounts": 616,
+          "advisory": 170,
+          "other": 1771,
+          "commit": 70,
+          "begin": 20
+        },
+        "total": 2647,
+        "write_rows": 0
+      },
+      "order_checks_and_writes_ms": 0,
+      "event_and_session_reads_ms": 292.869
+    },
+    "after3": {
+      "start": {
+        "method_to_notify": [
+          28.627,
+          39.891,
+          39.891
+        ],
+        "notify_to_decode": [
+          90.801,
+          103.769,
+          103.769
+        ],
+        "method_to_frame": [
+          129.197,
+          135.853,
+          135.853
+        ],
+        "http": [
+          133.708,
+          140.437,
+          140.437
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          8.846,
+          10.466,
+          10.466
+        ],
+        "notify_to_decode": [
+          92.129,
+          121.39,
+          121.39
+        ],
+        "method_to_frame": [
+          106.297,
+          138.241,
+          138.241
+        ],
+        "http": [
+          9.854,
+          11.695,
+          11.695
+        ]
+      },
+      "all_applied": [
+        125.679,
+        158.787,
+        176.844
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.275,
+      "erp_cpu_seconds": 2.6511,
+      "erp_cpu_pct": 80.9,
+      "erp_peak_mib": 587.36,
+      "sql_calls": 2698,
+      "sql_ms": 489.0999,
+      "journal_reads": 20,
+      "account_checks": 653,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sampling_gap": 4,
+      "account_sql_ms": 13.6015,
+      "nettop_bytes_out_delta": 3169259,
+      "memory": {
+        "open": {
+          "live_mib": 495.99,
+          "footprint_mib": 191.6,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 587.36,
+          "tcp_established": 1001
+        },
+        "closed": {
+          "live_mib": 124.74,
+          "footprint_mib": 192.0,
+          "malloc_frag_mib": 345.1,
+          "rss_mib": 587.78,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1002,
+            "mib": 7.83
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      "sql_groups": {
+        "calls": {
+          "accounts": 657,
+          "advisory": 170,
+          "other": 1773,
+          "commit": 71,
+          "begin": 21,
+          "checks": 9,
+          "templates": 1
+        },
+        "total": 2702,
+        "write_rows": 0
+      },
+      "order_checks_and_writes_ms": 3.82,
+      "event_and_session_reads_ms": 290.23
+    }
+  }
+}
