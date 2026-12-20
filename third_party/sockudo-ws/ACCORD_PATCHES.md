@@ -30,6 +30,9 @@ to version `2.0.1`; this directory is an auditable local patch, not an upgrade.
   `split()`. Axum advertises the necessary server no-takeover flag. A direct
   stream caller supplying a takeover agreement retains a dedicated encoder
   rather than silently changing that agreement.
+- **Lazy inflate:** each decoder allocates its private dictionary on the first
+  compressed data message. Reset before first use and control frames allocate
+  no inflater. Negotiated window sizes and takeover rules still apply.
 - **Bounded decompression:** output is checked before returning, including when
   a single inflate call expands past the limit. Writable inflate output is
   bounded by the accepted payload size plus one detection byte. Compression

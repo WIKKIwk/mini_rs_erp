@@ -274,22 +274,16 @@ impl DeflateEncoder {
 
 /// Deflate decompressor for incoming messages
 pub struct DeflateDecoder {
-    decompress: Decompress,
+    decompress: Option<Decompress>,
     no_context_takeover: bool,
-    #[allow(dead_code)]
     window_bits: u8,
 }
 
 impl DeflateDecoder {
     /// Create a new decoder
     pub fn new(window_bits: u8, no_context_takeover: bool) -> Self {
-        // Use raw deflate (no zlib header) with the negotiated window_bits
-        // A 9-bit decoder also accepts a peer's valid 8-bit DEFLATE stream.
-        // flate2 does not expose an 8-bit allocation and would otherwise panic.
-        let decompress = Decompress::new_with_window_bits(false, window_bits.max(9));
-
         Self {
-            decompress,
+            decompress: None,
             no_context_takeover,
             window_bits,
         }
@@ -297,9 +291,13 @@ impl DeflateDecoder {
 
     /// Decompress a message payload
     pub fn decompress(&mut self, data: &[u8], max_size: usize) -> Result<Bytes> {
-        // Reset context if required
+        // Push-only peers may never send compressed data. Control frames do
+        // not need an inflate dictionary. A 9-bit decoder accepts 8-bit input.
+        let decoder = self.decompress.get_or_insert_with(|| {
+            Decompress::new_with_window_bits(false, self.window_bits.max(9))
+        });
         if self.no_context_takeover {
-            self.decompress.reset(false);
+            decoder.reset(false);
         }
 
         // Per RFC 7692: Append 0x00 0x00 0xff 0xff before decompressing
@@ -340,8 +338,8 @@ impl DeflateDecoder {
                 output.reserve(additional);
             }
 
-            let before_out = self.decompress.total_out();
-            let before_in = self.decompress.total_in();
+            let before_out = decoder.total_out();
+            let before_in = decoder.total_in();
 
             // Restrict the uninitialized output slice before asking flate2 to
             // initialize it, keeping the decompressed limit independently bound.
@@ -350,13 +348,12 @@ impl DeflateDecoder {
             let writable = spare.len().min(allocation_limit - out_start);
             let spare = &mut spare[..writable];
 
-            let status = self
-                .decompress
+            let status = decoder
                 .decompress_uninit(&input[total_in..], spare, FlushDecompress::Sync)
                 .map_err(|e| Error::Compression(format!("inflate error: {}", e)))?;
 
-            let consumed = (self.decompress.total_in() - before_in) as usize;
-            let produced = (self.decompress.total_out() - before_out) as usize;
+            let consumed = (decoder.total_in() - before_in) as usize;
+            let produced = (decoder.total_out() - before_out) as usize;
 
             total_in += consumed;
 
@@ -394,7 +391,9 @@ impl DeflateDecoder {
 
     /// Reset the decompression context (for no_context_takeover)
     pub fn reset(&mut self) {
-        self.decompress.reset(false);
+        if let Some(decoder) = self.decompress.as_mut() {
+            decoder.reset(false);
+        }
     }
 }
 
@@ -581,6 +580,20 @@ pub fn negotiate_deflate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_allocates_only_on_first_compressed_payload() {
+        let mut decoder = DeflateDecoder::new(15, false);
+        decoder.reset();
+        assert!(decoder.decompress.is_none());
+        let mut encoder = DeflateEncoder::new(15, false, 3, 0);
+        let body = b"page delta ".repeat(100);
+        let compressed = encoder.compress(&body).unwrap().unwrap();
+        assert_eq!(decoder.decompress(&compressed, body.len()).unwrap(), body);
+        assert!(decoder.decompress.is_some());
+        decoder.reset();
+        assert_eq!(decoder.decompress(&compressed, body.len()).unwrap(), body);
+    }
 
     #[test]
     fn takeover_keeps_dictionary_in_sync_when_compression_expands() {
