@@ -143,6 +143,8 @@ class Check:
 
 
 def collect(directory, cfg, db, server, count):
+    sizes = count if isinstance(count, list) else [count]*3
+    require(len(sizes) == 3 and all(type(n) is int and n > 0 for n in sizes), 'three positive groups')
     order = cfg['id']
     inputs = db.execute("""SELECT batch_id,qr_payload FROM mini_progress_batches
         WHERE order_id=%s AND canonical_next_apparatus_id=%s AND wip_status='waiting'
@@ -151,12 +153,12 @@ def collect(directory, cfg, db, server, count):
     steps = plan(inputs)
     check = Check(db, cfg)
     (directory / 'config').write_text(json.dumps(dict(cfg, steps=steps)))
-    (directory / 'count').write_text(str(count))
+    (directory / 'count').write_text(json.dumps(count))
     wait(directory, 'worker0', 'worker1', 'admin', 'fan1', 'fan2', 'fan3', timeout=160)
-    require(all(read(directory / f'fan{i}')[1] == count for i in (1, 2, 3)), 'client groups')
+    require(all(read(directory / f'fan{i}')[1] == sizes[i-1] for i in (1, 2, 3)), 'client groups')
     connections = [sockets(server)]
-    require(connections[0] >= 1 + count*3, 'not enough sockets')
-    print('subscribers ready', 1 + count*3, flush=True)
+    require(connections[0] >= 1 + sum(sizes), 'not enough sockets')
+    print('subscribers ready', 1 + sum(sizes), flush=True)
     samples = [resources(db, server)]
     records = []
     for i, step in enumerate(steps):
@@ -175,7 +177,7 @@ def collect(directory, cfg, db, server, count):
         samples.append(resources(db, server))
         records.append(commit)
     connections.append(sockets(server))
-    require(min(connections) >= 1 + count*3, 'lost sockets')
+    require(min(connections) >= 1 + sum(sizes), 'lost sockets')
     require(len(check.new_outputs) == 12, 'roll count')
     (directory / 'results').write_text(json.dumps(dict(
         commits=records, sockets=connections, samples=samples)))
@@ -204,4 +206,4 @@ def run(count):
 
 if __name__ == '__main__':
     os.umask(0o077)
-    run(int(sys.argv[1]))
+    run(json.loads(sys.argv[1]))

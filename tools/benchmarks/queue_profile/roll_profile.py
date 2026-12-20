@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 
-from roll_metrics import check, collect, stats
+from roll_metrics import check, collect, sizes, stats
 
 
 def unique(table, key, value):
@@ -99,7 +99,7 @@ def profile(d, count=333):
             local, peer, i, station, rev = client[:5]
             check(pairs.setdefault((group, local), peer) == peer, 'socket changed')
             unique(clients, (group, local, i, station), client)
-    check(len(set(pairs.values())) == len(pairs) == 3*count+1, 'socket reused')
+    check(len(set(pairs.values())) == len(pairs) == sum(sizes(count))+1, 'socket reused')
     per_write = []
     for i, step in enumerate(steps):
         start, ack = get(f'http{i}')
@@ -123,4 +123,4 @@ def profile(d, count=333):
 
 
 if __name__ == '__main__':
-    print(json.dumps([profile(Path(d)) for d in sys.argv[1:]], indent=2))
+    print(json.dumps([profile(Path(d), json.loads((Path(d)/'count').read_text())) for d in sys.argv[1:]], indent=2))

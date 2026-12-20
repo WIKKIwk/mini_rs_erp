@@ -18,6 +18,12 @@ def stats(values):
                 maximum=round(ordered[-1]/1000, 3))
 
 
+def sizes(fan):
+    groups = fan if isinstance(fan, list) else [fan]*3
+    check(len(groups) == 3 and all(type(n) is int and n > 0 for n in groups), 'invalid group sizes')
+    return groups
+
+
 def collect(path, fan):
     def get(key):
         return json.loads((path / key).read_text())
@@ -27,7 +33,7 @@ def collect(path, fan):
     check('All tests passed' in (path/'flutter.log').read_text() and
           not (path/'abort').exists() and (path/'done').exists(), 'incomplete run')
     check(len(steps) == len(results['commits']) == 41, 'write count')
-    check(get('count') == fan and min(results['sockets']) >= fan*3+1, 'subscriber count')
+    check(get('count') == fan and min(results['sockets']) >= sum(sizes(fan))+1, 'subscriber count')
     prev = 0
     last = None
     metrics = {}
@@ -53,7 +59,7 @@ def collect(path, fan):
         clients = [ui[:6]]
         for group in (1, 2, 3):
             rows = get(f'fan{group}_{i}')
-            check(sorted(r[0] for r in rows) == list(range(fan)), 'lost or duplicate subscriber')
+            check(sorted(r[0] for r in rows) == list(range(sizes(fan)[group-1])), 'lost or duplicate subscriber')
             clients.extend(rows)
         check(all(len(r)==6 and r[1]==rev and min(r[2:4])>=commit and r[4:]==ui[4:6]
                   for r in clients), 'broken delivery')
@@ -81,7 +87,7 @@ def collect(path, fan):
                         http_us=ack-start, admin_apply_us=ui[2+station]-start,
                         apply_us=slowest, both_us=max(max(r[2:4]) for r in clients)-start)
         prev = prev_end
-    frames = len(steps)*(fan*3+1)*2
+    frames = len(steps)*(sum(sizes(fan))+1)*2
     return metrics, dict(slowest=tail, sockets=results['sockets'], frames=frames, deltas=deltas, double_steps=double_steps,
                          checkpoints=frames-deltas, sql_calls=samples[-1][0]-samples[0][0],
                          sql_ms=round(samples[-1][1]-samples[0][1], 3),
@@ -108,7 +114,7 @@ def report(paths, fan=333):
                             sql_per_write=round(statistics.mean(group['sql']), 2),
                             sql_ms_per_write=round(statistics.mean(group['sql_ms']), 3),
                             **{k:stats(v) for k,v in group.items() if k not in ('delta','sql','sql_ms')})
-    return dict(subscribers=fan*3+1,waves=waves,actions=output,
+    return dict(subscribers=sum(sizes(fan))+1,waves=waves,actions=output,
                 apply=stats([x for g in totals.values() for x in g['apply']]),
                 both=stats([x for g in totals.values() for x in g['both']]),
                 lookup=stats([x for g in totals.values() for x in g.get('lookup',[])]))
