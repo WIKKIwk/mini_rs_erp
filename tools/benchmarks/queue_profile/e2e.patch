@@ -1,0 +1,331 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,4 @@
++mod qp;
+ pub mod ai;
+ pub mod app;
+ #[cfg(test)]
+--- /dev/null
++++ b/src/qp.rs
+@@ -0,0 +1,30 @@
++use std::sync::{Mutex,atomic::{AtomicU64, Ordering}};
++use std::fmt::Write;
++
++pub fn id() -> u64 {
++    static ID: AtomicU64 = AtomicU64::new(1);
++    ID.fetch_add(1, Ordering::Relaxed)
++}
++
++pub fn now() -> u64 {
++    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64
++}
++
++pub fn mark(stage: &str, rev: u64) {
++    eprintln!("qp {} {stage} {rev}", now());
++}
++
++pub fn log(row: [u64; 12]) {
++    static ROWS: Mutex<Vec<[u64; 12]>> = Mutex::new(Vec::new());
++    let mut rows = ROWS.lock().unwrap();
++    rows.push(row);
++    if rows.len() == 1000 {
++        let batch = std::mem::take(&mut *rows);
++        drop(rows);
++        let mut out = String::with_capacity(230000);
++        for item in batch {
++            writeln!(&mut out, "qps {item:?}").unwrap();
++        }
++        eprint!("{out}");
++    }
++}
+--- a/third_party/sockudo-ws/src/deflate.rs
++++ b/third_party/sockudo-ws/src/deflate.rs
+@@ -187,6 +187,13 @@
+     /// threshold. After an attempted compression, a context-taking encoder must
+     /// send the compressed result even if larger, keeping the peer in sync.
+     pub fn compress(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
++        let start = crate::axum_integration::qp_now();
++        let result = self.compress_inner(data);
++        crate::axum_integration::QP_DEFLATE.set((start, crate::axum_integration::qp_now()));
++        result
++    }
++
++    fn compress_inner(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
+         if data.len() < self.threshold {
+             return Ok(None);
+         }
+@@ -450,6 +457,13 @@
+
+     /// Compress a message if beneficial
+     pub fn compress(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
++        let start = crate::axum_integration::qp_now();
++        let result = self.compress_inner(data);
++        crate::axum_integration::QP_DEFLATE.set((start, crate::axum_integration::qp_now()));
++        result
++    }
++
++    fn compress_inner(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
+         self.encoder.compress(data)
+     }
+
+--- a/third_party/sockudo-ws/src/axum_integration.rs
++++ b/third_party/sockudo-ws/src/axum_integration.rs
+@@ -496,6 +496,19 @@
+             inner: Box::new(stream),
+         };
+         Self::new(upgraded, config)
++    }
++
++    pub async fn send_profiled(&mut self, msg: Message) -> Result<[u64; 4]> {
++        use futures_sink::Sink;
++        use std::future::poll_fn;
++        poll_fn(|cx| Pin::new(&mut *self).poll_ready(cx)).await?;
++        QP_DEFLATE.set((0, 0));
++        let start = qp_now();
++        Pin::new(&mut *self).start_send(msg)?;
++        let end = qp_now();
++        let (a,b) = QP_DEFLATE.get();
++        poll_fn(|cx| Pin::new(&mut *self).poll_flush(cx)).await?;
++        Ok([start, a, b, end])
+     }
+
+     /// Send a message
+@@ -1363,3 +1376,10 @@
+         assert_eq!(deflate_config.compression_level, 9);
+     }
+ }
++
++thread_local! {
++    pub(crate) static QP_DEFLATE: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
++}
++pub(crate) fn qp_now() -> u64 {
++    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64
++}
+--- a/src/http/ws.rs
++++ b/src/http/ws.rs
+@@ -129,6 +129,9 @@
+ }
+
+ pub struct WebSocket {
++    pub(crate) probe_id: u64,
++    pub(crate) probe_auth: u64,
++    pub(crate) probe_frame: [u64; 4],
+     inner: Option<sockudo_ws::axum_integration::WebSocket>,
+     authorization: Option<AuthorizationCheck>,
+     denial_notices: DenialNotices,
+@@ -167,8 +170,10 @@
+             self.deny(reason);
+             return Err(WebSocketError::SessionEnded);
+         }
+-        self.inner.as_mut().ok_or(WebSocketError::SessionEnded)?
+-            .send(message.into()).await.map_err(Into::into)
++        self.probe_auth = crate::qp::now();
++        self.probe_frame = self.inner.as_mut().ok_or(WebSocketError::SessionEnded)?
++            .send_profiled(message.into()).await?;
++        Ok(())
+     }
+
+     pub async fn recv(&mut self) -> Option<Result<Message, WebSocketError>> {
+@@ -292,6 +297,9 @@
+         Fut: Future<Output = ()> + Send + 'static,
+     {
+         self.inner.on_upgrade(move |inner| handler(WebSocket {
++            probe_id: crate::qp::id(),
++            probe_auth: 0,
++            probe_frame: [0; 4],
+             inner: Some(inner),
+             authorization: self.authorization,
+             denial_notices: self.denial_notices,
+--- a/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
++++ b/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
+@@ -6,7 +6,10 @@
+ ) -> UpdateStatus {
+     let mut pending = false;
+     for sub in subscriptions {
++        let id = socket.probe_id;
++        let entry = crate::qp::now();
+         let mut feed = sub.feed.lock().await;
++        let locked = crate::qp::now();
+         let current = match feed.current(state, principal, &sub.request).await {
+             Ok(current) => current,
+             Err(error)
+@@ -28,18 +31,24 @@
+             .baseline
+             .clone()
+             .or_else(|| feed.version(&sub.request.version));
++        let read = crate::qp::now();
+         drop(feed);
+         let initial = sub.baseline.is_none();
+         if let Some(before) = baseline {
+             if before.version != current.version {
+-                if !send(socket, &prepared(&before, &current, &sub.request.id).await).await {
++                let body = prepared(&before, &current, &sub.request.id).await;
++                let ready = crate::qp::now();
++                if !send(socket, &body).await {
+                     return UpdateStatus::Closed;
+                 }
++                let [start, a, b, end] = socket.probe_frame;
++                crate::qp::log([current.revision, id, entry, locked, read, ready,
++                    socket.probe_auth, start, a, b, end, crate::qp::now()]);
+             }
+             if initial
+                 && !send(
+                     socket,
+-                    &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready",
++                    &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready","_probe":id,
+                 "window":sub.request.id,"epoch":current.epoch,"rev":current.revision,
+                 "version":current.version,"resync":false})),
+                 )
+@@ -50,7 +59,7 @@
+         } else {
+             if !send(
+                 socket,
+-                &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready",
++                &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready","_probe":id,
+                 "window":sub.request.id,"epoch":current.epoch,"rev":current.revision,
+                 "version":current.version,"resync":sub.request.version != current.version})),
+             )
+--- a/src/http/handlers/admin/production_maps/page_live.rs
++++ b/src/http/handlers/admin/production_maps/page_live.rs
+@@ -219,6 +219,7 @@
+         }
+         // Domain projections can retry internally while writes continue. The
+         // outer revision retry bound alone cannot bound that nested wait.
++        crate::qp::mark("window", revision);
+         let next = Arc::new(
+             read_before_deadline(
+                 tokio::time::Instant::now() + READ_TIMEOUT,
+@@ -228,6 +229,7 @@
+             )
+             .await?,
+         );
++        crate::qp::mark("window_done", next.revision);
+         if let Some(previous) = self.current.replace(next.clone()) {
+             self.history.push_back(previous);
+         }
+@@ -386,7 +388,8 @@
+     if let Some(frame) = cached.get(&key) {
+         return frame.clone();
+     }
+-    let mut payload = json!({
++    crate::qp::mark("diff", after.revision);
++        let mut payload = json!({
+         "ok":true, "window":id, "epoch":after.epoch,
+         "base_version":before.version, "version":after.version, "rev":after.revision,
+     });
+@@ -418,12 +421,14 @@
+             .collect::<Vec<_>>();
+         payload["changes"] = json!(changes);
+     }
+-    let mut frame = json_research::value_to_string(&payload);
++    crate::qp::mark("encode", after.revision);
++        let mut frame = json_research::value_to_string(&payload);
+     if frame.len() > MAX_DELTA_BYTES {
+         frame = json_research::value_to_string(&json!({"ok":true,"type":"page_window_resync","window":id,
+             "epoch":after.epoch,"rev":after.revision,"version":after.version}));
+     }
+-    let frame: Arc<str> = frame.into();
++    crate::qp::mark("encoded", after.revision);
++        let frame: Arc<str> = frame.into();
+     if cached.len() < 8
+         && cached.values().map(|value| value.len()).sum::<usize>() + frame.len() <= MAX_DELTA_BYTES
+     {
+--- a/src/http/handlers/admin/production_maps/queue_actions.rs
++++ b/src/http/handlers/admin/production_maps/queue_actions.rs
+@@ -66,6 +66,7 @@
+     headers: HeaderMap,
+     body: Bytes,
+ ) -> Result<Response, AdminError> {
++    crate::qp::mark("start", 0);
+     let principal = authorize_any_capability(
+         &state,
+         &headers,
+--- a/src/http/handlers/admin/production_maps/cancel_start.rs
++++ b/src/http/handlers/admin/production_maps/cancel_start.rs
+@@ -14,12 +14,14 @@
+     headers: HeaderMap,
+     body: Bytes,
+ ) -> Result<Response, AdminError> {
++    crate::qp::mark("cancel", 0);
+     let principal =
+         authorize_capability(&state, &headers, Capability::ApparatusQueueManage).await?;
+     if !principal.role.is_apparatus_operator() {
+         return Err(forbidden());
+     }
+-    let request: CancelStartRequest = parse_json(&body)?;
++    crate::qp::mark("cancel_body", 0);
++        let request: CancelStartRequest = parse_json(&body)?;
+     let assigned = state.principal_assigned_apparatus(&principal).await;
+     state
+         .production_maps
+--- a/src/core/production_map/service_parts/resolve_canonical_apparatus.rs
++++ b/src/core/production_map/service_parts/resolve_canonical_apparatus.rs
+@@ -178,6 +178,7 @@
+
+     pub fn notify_live(&self) {
+         self.snapshot_cache.revision.fetch_add(1, Ordering::AcqRel);
++        crate::qp::mark("invalidate", self.snapshot_revision());
+         let _ = self.live_notify.send(ProductionMapLiveEvent::Invalidate);
+     }
+
+@@ -355,7 +356,9 @@
+                 }
+             }
+
++            crate::qp::mark("snapshot", revision);
+             let snapshot = self.build_production_snapshot().await?;
++            crate::qp::mark("snapshot_done", revision);
+             let latest_revision = self.snapshot_cache.revision.load(Ordering::Acquire);
+             if latest_revision != revision {
+                 continue;
+--- a/src/core/production_map/service_parts/build_production_snapshot_in_scope.rs
++++ b/src/core/production_map/service_parts/build_production_snapshot_in_scope.rs
+@@ -27,12 +27,14 @@
+             )?;
+             (maps, sequences, states, controls, None)
+         };
++        crate::qp::mark("inputs", 0);
+         let stage_order_controls = self.store.stage_order_control_states().await?;
+         let canonical_apparatuses = self.snapshot_canonical_apparatuses().await;
+
+         // One immutable topology cache serves every phase of this rebuild.
+         // Queue visibility, sequence versions, controls and presentation must
+         // not independently traverse the same dependency maps.
++        crate::qp::mark("projection", 0);
+         let projections = raw_maps
+             .iter()
+             .map(|map| self.snapshot_projection(map))
+@@ -114,6 +116,7 @@
+             .map(|map| map.id.trim().to_string())
+             .filter(|order_id| !order_id.is_empty())
+             .collect::<Vec<_>>();
++        crate::qp::mark("controls", 0);
+         let (queue_action_controls, queue_logs_by_order, lifecycles) = tokio::try_join!(
+             async {
+                 if let Some((ids, apparatus_ids)) = output_scope.as_ref() {
+@@ -146,6 +149,7 @@
+             self.store.production_order_lifecycles(&order_ids),
+         )?;
+
++        crate::qp::mark("output", 0);
+         let output_maps = output_scope.as_ref().map(|(ids, _)| {
+             raw_maps
+                 .iter()
+@@ -283,6 +287,7 @@
+             }
+         }
+         snapshot.sort_free_pick_visible_orders();
++        crate::qp::mark("complete", 0);
+         Ok(snapshot)
+     }
+
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -106,3 +106,7 @@
+ name = "json_codec_research"
+ path = "examples/json_codec_research.rs"
+ required-features = ["sonic-json", "verification"]
++
++[[bin]]
++name = "queue_profile_erp"
++path = "src/main.rs"
