@@ -1,0 +1,198 @@
+{
+  "before1": {
+    "applied_ms": [
+      126.21,
+      162.81,
+      182.185
+    ],
+    "start_ms": [
+      138.23,
+      167.564,
+      182.185
+    ],
+    "cancel_ms": [
+      114.407,
+      145.217,
+      171.144
+    ],
+    "start_notify_ms": [
+      85.583,
+      95.875,
+      95.875
+    ],
+    "cancel_notify_ms": [
+      89.769,
+      102.057,
+      102.057
+    ],
+    "start_commit_ms": [
+      36.042,
+      43.042,
+      43.042
+    ],
+    "cancel_commit_ms": [
+      8.784,
+      10.493,
+      10.493
+    ],
+    "connections": 1038,
+    "checked": 20000,
+    "cpu_seconds": 2.5759,
+    "peak_rss_mib": 481.92,
+    "open_mib": 502.01,
+    "closed_mib": 130.07,
+    "sql_calls": 2814,
+    "sql_ms": 199.7527,
+    "account_checks": 667,
+    "map_json_rows": 100,
+    "delta_json_bytes": 37570000,
+    "nettop_out_bytes": 3520345
+  },
+  "before2": {
+    "applied_ms": [
+      129.278,
+      169.811,
+      196.75
+    ],
+    "start_ms": [
+      138.494,
+      174.5,
+      196.75
+    ],
+    "cancel_ms": [
+      121.421,
+      161.028,
+      182.509
+    ],
+    "start_notify_ms": [
+      92.779,
+      102.433,
+      102.433
+    ],
+    "cancel_notify_ms": [
+      95.422,
+      106.222,
+      106.222
+    ],
+    "start_commit_ms": [
+      30.053,
+      35.759,
+      35.759
+    ],
+    "cancel_commit_ms": [
+      9.26,
+      17.403,
+      17.403
+    ],
+    "connections": 1038,
+    "checked": 20000,
+    "cpu_seconds": 2.656,
+    "peak_rss_mib": 547.77,
+    "open_mib": 500.79,
+    "closed_mib": 128.87,
+    "sql_calls": 2786,
+    "sql_ms": 206.7891,
+    "account_checks": 635,
+    "map_json_rows": 100,
+    "delta_json_bytes": 37580000,
+    "nettop_out_bytes": 3461341
+  },
+  "after1": {
+    "applied_ms": [
+      92.118,
+      130.742,
+      152.687
+    ],
+    "start_ms": [
+      106.154,
+      136.057,
+      152.687
+    ],
+    "cancel_ms": [
+      79.805,
+      104.171,
+      116.128
+    ],
+    "start_notify_ms": [
+      56.231,
+      63.746,
+      63.746
+    ],
+    "cancel_notify_ms": [
+      55.806,
+      68.056,
+      68.056
+    ],
+    "start_commit_ms": [
+      34.615,
+      47.402,
+      47.402
+    ],
+    "cancel_commit_ms": [
+      9.725,
+      18.248,
+      18.248
+    ],
+    "connections": 1038,
+    "checked": 20000,
+    "cpu_seconds": 1.9046,
+    "peak_rss_mib": 485.38,
+    "open_mib": 509.59,
+    "closed_mib": 137.64,
+    "sql_calls": 2799,
+    "sql_ms": 223.2285,
+    "account_checks": 657,
+    "map_json_rows": 100,
+    "delta_json_bytes": 37568000,
+    "nettop_out_bytes": 3449361
+  },
+  "after2": {
+    "applied_ms": [
+      91.344,
+      129.284,
+      152.95
+    ],
+    "start_ms": [
+      104.621,
+      135.404,
+      152.95
+    ],
+    "cancel_ms": [
+      79.692,
+      103.145,
+      114.342
+    ],
+    "start_notify_ms": [
+      51.768,
+      65.625,
+      65.625
+    ],
+    "cancel_notify_ms": [
+      56.431,
+      71.179,
+      71.179
+    ],
+    "start_commit_ms": [
+      31.799,
+      50.256,
+      50.256
+    ],
+    "cancel_commit_ms": [
+      9.141,
+      16.361,
+      16.361
+    ],
+    "connections": 1038,
+    "checked": 20000,
+    "cpu_seconds": 1.9236,
+    "peak_rss_mib": 563.27,
+    "open_mib": 508.33,
+    "closed_mib": 136.39,
+    "sql_calls": 2854,
+    "sql_ms": 222.4362,
+    "account_checks": 714,
+    "map_json_rows": 100,
+    "delta_json_bytes": 37580000,
+    "nettop_out_bytes": 3513360
+  }
+}
