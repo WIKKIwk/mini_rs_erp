@@ -16,6 +16,7 @@ pub use queries::{
     capability_by_code, capability_catalog, capability_catalog_entries, capability_code,
     capability_codes_for_role, has_capability, system_role_definitions,
 };
+pub(crate) use store::{find_assignment, resolve_role};
 pub use store::{MemoryRoleDefinitionStore, RoleDefinitionStorePort};
 
 #[cfg(test)]

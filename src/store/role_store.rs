@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::core::apparatus_standard::{ApparatusId, canonical_factory_apparatus_id_for_legacy};
 use crate::core::authz::{
@@ -15,7 +15,7 @@ use crate::store::json_file::{read_map, write_pretty};
 #[derive(Clone)]
 pub struct RoleDefinitionStore {
     path: PathBuf,
-    state: Arc<Mutex<RoleDefinitionStoreState>>,
+    state: Arc<RwLock<RoleDefinitionStoreState>>,
 }
 
 #[derive(Default)]
@@ -34,37 +34,60 @@ struct RoleDefinitionStoreFile {
 }
 
 impl RoleDefinitionStore {
+    async fn read(&self) -> Result<RwLockReadGuard<'_, RoleDefinitionStoreState>, RoleStoreError> {
+        let state = self.state.read().await;
+        if state.loaded {
+            return Ok(state);
+        }
+        drop(state);
+        let mut state = self.state.write().await;
+        load_if_needed(&self.path, &mut state).await?;
+        Ok(RwLockWriteGuard::downgrade(state))
+    }
+
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            state: Arc::new(Mutex::new(RoleDefinitionStoreState::default())),
+            state: Arc::new(RwLock::new(RoleDefinitionStoreState::default())),
         }
     }
 }
 
 #[async_trait]
 impl RoleDefinitionStorePort for RoleDefinitionStore {
+    async fn assigned_role(
+        &self,
+        role: &crate::core::auth::models::PrincipalRole,
+        reference: &str,
+    ) -> Result<Option<RoleDefinition>, RoleStoreError> {
+        // One coherent read. Never clone unrelated assignments or persist
+        // an authorization decision across sends.
+        let state = self.read().await?;
+        let Some(binding) = crate::core::authz::find_assignment(state.assignments.values(), role, reference) else {
+            return Ok(None);
+        };
+        crate::core::authz::resolve_role(&binding.role_id, state.roles.values()).map(Some)
+    }
+
     async fn role_definitions(&self) -> Result<Vec<RoleDefinition>, RoleStoreError> {
-        let mut state = self.state.lock().await;
-        load_if_needed(&self.path, &mut state).await?;
+        let state = self.read().await?;
         Ok(state.roles.values().cloned().collect())
     }
 
     async fn put_role_definition(&self, role: RoleDefinition) -> Result<(), RoleStoreError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.write().await;
         load_if_needed(&self.path, &mut state).await?;
         state.roles.insert(role.id.clone(), role);
         save(&self.path, &state).await
     }
 
     async fn role_assignments(&self) -> Result<Vec<RoleAssignment>, RoleStoreError> {
-        let mut state = self.state.lock().await;
-        load_if_needed(&self.path, &mut state).await?;
+        let state = self.read().await?;
         Ok(state.assignments.values().cloned().collect())
     }
 
     async fn put_role_assignment(&self, assignment: RoleAssignment) -> Result<(), RoleStoreError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.write().await;
         load_if_needed(&self.path, &mut state).await?;
         let assignment = canonicalize_assignment(assignment)?;
         state.assignments.insert(
@@ -79,7 +102,7 @@ impl RoleDefinitionStorePort for RoleDefinitionStore {
         role: &crate::core::auth::models::PrincipalRole,
         ref_: &str,
     ) -> Result<(), RoleStoreError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.write().await;
         load_if_needed(&self.path, &mut state).await?;
         state.assignments.remove(&role_assignment_key(role, ref_));
         save(&self.path, &state).await

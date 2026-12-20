@@ -250,15 +250,10 @@ impl AdminService {
         &self,
         principal: &Principal,
     ) -> Result<Option<RoleDefinition>, AdminPortError> {
-        let Some(assignment) = self.principal_assignment(principal).await? else {
-            return Ok(None);
-        };
-        self.all_role_definitions()
-            .await?
-            .into_iter()
-            .find(|role| role.id == assignment.role_id)
-            .map(Some)
-            .ok_or(AdminPortError::LookupFailed)
+        self.role_store
+            .assigned_role(&principal.role, &principal.ref_)
+            .await
+            .map_err(|_| AdminPortError::LookupFailed)
     }
 
     pub(crate) async fn principal_assignment(
@@ -266,20 +261,9 @@ impl AdminService {
         principal: &Principal,
     ) -> Result<Option<RoleAssignment>, AdminPortError> {
         let assignments = self.role_assignments().await?;
-        let key = role_assignment_key(&principal.role, &principal.ref_);
-        if let Some(assignment) = assignments.iter().find(|assignment| {
-            role_assignment_key(&assignment.principal_role, &assignment.principal_ref) == key
-        }) {
-            return Ok(Some(assignment.clone()));
-        }
-        if principal.role == PrincipalRole::Aparatchi {
-            let fallback_key = role_assignment_key(&PrincipalRole::Customer, &principal.ref_);
-            return Ok(assignments.into_iter().find(|assignment| {
-                role_assignment_key(&assignment.principal_role, &assignment.principal_ref)
-                    == fallback_key
-            }));
-        }
-        Ok(None)
+        Ok(crate::core::authz::find_assignment(
+            assignments.iter(), &principal.role, &principal.ref_,
+        ).cloned())
     }
 
     async fn ensure_system_role_assignment_uses_native_principal(

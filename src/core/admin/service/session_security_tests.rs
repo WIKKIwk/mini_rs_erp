@@ -66,6 +66,79 @@ fn principal(role: PrincipalRole, ref_: &str) -> Principal {
 }
 
 #[tokio::test]
+async fn live_role_lookup_preserves_priority_and_observes_each_change() {
+    use crate::store::role_store::RoleDefinitionStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let stores: Vec<Arc<dyn RoleDefinitionStorePort>> = vec![
+        Arc::new(MemoryRoleDefinitionStore::new()),
+        Arc::new(RoleDefinitionStore::new(dir.path().join("roles.json"))),
+    ];
+    for store in stores {
+        let (admin, _, _) = fixture();
+        let admin = admin.with_role_store(store.clone());
+        let binding = |role, id: &str| RoleAssignment {
+            principal_role: role,
+            principal_ref: "worker-A".into(),
+            role_id: id.into(),
+            assigned_apparatus: vec![],
+            assigned_item_groups: vec![],
+        };
+        let grant = |id: &str, allow| RoleDefinition {
+            id: id.into(),
+            label: "test".into(),
+            capability_codes: if allow { vec!["admin.access".into()] } else { vec![] },
+            base_role: None,
+            system: false,
+        };
+        let worker = principal(PrincipalRole::Aparatchi, " worker-A ");
+        let operator = PrincipalRole::Aparatchi;
+        store.put_role_assignment(binding(PrincipalRole::Customer, "aparatchi")).await.unwrap();
+        assert!(admin.principal_has_capability(&worker, Capability::ApparatusQueueRead).await);
+        assert!(store.assigned_role(&operator, "worker-a").await.unwrap().is_none());
+
+        store.put_role_definition(grant("limited", false)).await.unwrap();
+        store.put_role_assignment(binding(operator, "limited")).await.unwrap();
+        assert!(!admin.principal_has_capability(&worker, Capability::ApparatusQueueRead).await);
+        store.delete_role_assignment(&operator, "worker-A").await.unwrap();
+        assert!(admin.principal_has_capability(&worker, Capability::ApparatusQueueRead).await);
+
+        let actor = principal(PrincipalRole::Admin, "worker-A");
+        assert!(admin.principal_has_capability(&actor, Capability::AdminAccess).await);
+        store.put_role_assignment(binding(actor.role, "missing")).await.unwrap();
+        assert!(!admin.principal_has_capability(&actor, Capability::AdminAccess).await);
+        store.put_role_assignment(binding(actor.role, "limited")).await.unwrap();
+        for granted in [false, true, false] {
+            store.put_role_definition(grant("limited", granted)).await.unwrap();
+            assert_eq!(admin.principal_has_capability(&actor, Capability::AdminAccess).await, granted);
+        }
+
+        // A persisted custom definition cannot shadow an immutable system role.
+        store.put_role_definition(grant("aparatchi", true)).await.unwrap();
+        assert!(!admin.principal_has_capability(&worker, Capability::AdminAccess).await);
+    }
+}
+
+#[tokio::test]
+async fn live_role_lookup_rejects_bad_store_and_matches_legacy_values() {
+    use crate::store::role_store::RoleDefinitionStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("roles.json");
+    let (admin, _, _) = fixture();
+    let admin = admin.with_role_store(Arc::new(RoleDefinitionStore::new(file.clone())));
+    let actor = principal(PrincipalRole::Admin, "one");
+    tokio::fs::write(&file, b"{").await.unwrap();
+    assert!(!admin.principal_has_capability(&actor, Capability::AdminAccess).await);
+    let snapshot = serde_json::json!({"assignments": {
+        "legacy-key": {"principal_role":"admin", "principal_ref":"one", "role_id":"aparatchi"}
+    }});
+    tokio::fs::write(file, snapshot.to_string()).await.unwrap();
+    assert!(!admin.principal_has_capability(&actor, Capability::AdminAccess).await);
+    assert!(admin.principal_has_capability(&actor, Capability::ApparatusQueueRead).await);
+}
+
+#[tokio::test]
 async fn blocked_account_rejects_cached_token_and_capabilities_without_deadlock() {
     let (admin, sessions, states) = fixture();
     let user = principal(PrincipalRole::Supplier, "supplier-a");
