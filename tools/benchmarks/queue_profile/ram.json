@@ -1,0 +1,924 @@
+{
+  "original": "a89e6f5d",
+  "optimized": "5fb6717f",
+  "v2": "f5af440e",
+  "timings_ms": [
+    "median",
+    "p95",
+    "max"
+  ],
+  "waves": {
+    "old2": {
+      "start": {
+        "method_to_notify": [
+          32.114,
+          44.074,
+          44.074
+        ],
+        "notify_to_decode": [
+          77.867,
+          102.05,
+          102.05
+        ],
+        "method_to_frame": [
+          116.959,
+          134.458,
+          134.458
+        ],
+        "http": [
+          134.289,
+          149.494,
+          149.494
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          9.077,
+          16.261,
+          16.261
+        ],
+        "notify_to_decode": [
+          76.442,
+          106.944,
+          106.944
+        ],
+        "method_to_frame": [
+          95.283,
+          127.565,
+          127.565
+        ],
+        "http": [
+          10.002,
+          17.208,
+          17.208
+        ]
+      },
+      "all_applied": [
+        125.219,
+        158.435,
+        184.799
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.21,
+      "erp_cpu_seconds": 2.5637,
+      "erp_cpu_pct": 79.9,
+      "erp_peak_mib": 733.45,
+      "sql_calls": 2662,
+      "sql_ms": 479.1184,
+      "journal_reads": 20,
+      "account_checks": 632,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37574000,
+      "account_sql_ms": 12.6361,
+      "nettop_bytes_out_delta": 3232000,
+      "memory": {
+        "open": {
+          "live_mib": 676.05,
+          "footprint_mib": 238.6,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 733.45,
+          "tcp_established": 1037
+        },
+        "closed": {
+          "live_mib": 124.44,
+          "footprint_mib": 243.4,
+          "malloc_frag_mib": 479.0,
+          "rss_mib": 738.36,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 393216,
+            "blocks": 1000,
+            "mib": 375.0
+          },
+          {
+            "bytes_per_block": 49152,
+            "blocks": 2000,
+            "mib": 93.75
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      }
+    },
+    "old3": {
+      "start": {
+        "method_to_notify": [
+          30.317,
+          35.003,
+          35.003
+        ],
+        "notify_to_decode": [
+          87.267,
+          102.411,
+          102.411
+        ],
+        "method_to_frame": [
+          121.996,
+          133.356,
+          133.356
+        ],
+        "http": [
+          130.812,
+          136.645,
+          136.645
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          9.095,
+          14.481,
+          14.481
+        ],
+        "notify_to_decode": [
+          93.129,
+          114.691,
+          114.691
+        ],
+        "method_to_frame": [
+          107.469,
+          134.499,
+          134.499
+        ],
+        "http": [
+          10.147,
+          15.598,
+          15.598
+        ]
+      },
+      "all_applied": [
+        122.779,
+        156.24,
+        183.421
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.17,
+      "erp_cpu_seconds": 2.5651,
+      "erp_cpu_pct": 80.9,
+      "erp_peak_mib": 753.44,
+      "sql_calls": 2703,
+      "sql_ms": 476.3679,
+      "journal_reads": 20,
+      "account_checks": 675,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sql_ms": 13.0609,
+      "nettop_bytes_out_delta": 3146353,
+      "memory": {
+        "open": {
+          "live_mib": 676.26,
+          "footprint_mib": 150.6,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 753.44,
+          "tcp_established": 1038
+        },
+        "closed": {
+          "live_mib": 124.64,
+          "footprint_mib": 150.7,
+          "malloc_frag_mib": 478.9,
+          "rss_mib": 753.72,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 393216,
+            "blocks": 1000,
+            "mib": 375.0
+          },
+          {
+            "bytes_per_block": 49152,
+            "blocks": 2000,
+            "mib": 93.75
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      }
+    },
+    "new1": {
+      "start": {
+        "method_to_notify": [
+          32.068,
+          47.252,
+          47.252
+        ],
+        "notify_to_decode": [
+          81.842,
+          103.8,
+          103.8
+        ],
+        "method_to_frame": [
+          127.453,
+          140.139,
+          140.139
+        ],
+        "http": [
+          135.407,
+          151.336,
+          151.336
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          9.708,
+          18.076,
+          18.076
+        ],
+        "notify_to_decode": [
+          85.677,
+          105.861,
+          105.861
+        ],
+        "method_to_frame": [
+          100.419,
+          120.849,
+          120.849
+        ],
+        "http": [
+          10.736,
+          18.981,
+          18.981
+        ]
+      },
+      "all_applied": [
+        126.997,
+        161.18,
+        186.693
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.249,
+      "erp_cpu_seconds": 2.5691,
+      "erp_cpu_pct": 79.1,
+      "erp_peak_mib": 473.77,
+      "sql_calls": 2674,
+      "sql_ms": 497.1547,
+      "journal_reads": 20,
+      "account_checks": 641,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37568000,
+      "account_sql_ms": 13.0918,
+      "nettop_bytes_out_delta": 3444352,
+      "memory": {
+        "open": {
+          "live_mib": 497.83,
+          "footprint_mib": 440.5,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 473.77,
+          "tcp_established": 1037
+        },
+        "closed": {
+          "live_mib": 126.02,
+          "footprint_mib": 201.5,
+          "malloc_frag_mib": 73.0,
+          "rss_mib": 489.02,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1066,
+            "mib": 8.33
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      }
+    },
+    "new2": {
+      "start": {
+        "method_to_notify": [
+          29.758,
+          52.909,
+          52.909
+        ],
+        "notify_to_decode": [
+          78.918,
+          96.442,
+          96.442
+        ],
+        "method_to_frame": [
+          117.131,
+          134.753,
+          134.753
+        ],
+        "http": [
+          130.295,
+          154.927,
+          154.927
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          9.846,
+          16.218,
+          16.218
+        ],
+        "notify_to_decode": [
+          81.257,
+          93.163,
+          93.163
+        ],
+        "method_to_frame": [
+          95.678,
+          110.556,
+          110.556
+        ],
+        "http": [
+          11.002,
+          17.357,
+          17.357
+        ]
+      },
+      "all_applied": [
+        124.718,
+        160.952,
+        189.175
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.207,
+      "erp_cpu_seconds": 2.5698,
+      "erp_cpu_pct": 80.1,
+      "erp_peak_mib": 542.94,
+      "sql_calls": 2672,
+      "sql_ms": 494.2251,
+      "journal_reads": 20,
+      "account_checks": 641,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sql_ms": 12.7072,
+      "nettop_bytes_out_delta": 3511342,
+      "memory": {
+        "open": {
+          "live_mib": 496.73,
+          "footprint_mib": 255.4,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 542.94,
+          "tcp_established": 1038
+        },
+        "closed": {
+          "live_mib": 124.79,
+          "footprint_mib": 256.3,
+          "malloc_frag_mib": 341.3,
+          "rss_mib": 543.75,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1076,
+            "mib": 8.41
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      }
+    },
+    "new3": {
+      "start": {
+        "method_to_notify": [
+          28.038,
+          37.902,
+          37.902
+        ],
+        "notify_to_decode": [
+          87.291,
+          96.821,
+          96.821
+        ],
+        "method_to_frame": [
+          124.074,
+          129.851,
+          129.851
+        ],
+        "http": [
+          131.091,
+          144.656,
+          144.656
+        ]
+      },
+      "cancel": {
+        "method_to_notify": [
+          8.648,
+          10.638,
+          10.638
+        ],
+        "notify_to_decode": [
+          89.34,
+          98.998,
+          98.998
+        ],
+        "method_to_frame": [
+          102.358,
+          113.895,
+          113.895
+        ],
+        "http": [
+          9.422,
+          11.704,
+          11.704
+        ]
+      },
+      "all_applied": [
+        121.887,
+        153.588,
+        178.362
+      ],
+      "revisions_per_action": 1,
+      "validated_deliveries": 20000,
+      "seconds": 3.154,
+      "erp_cpu_seconds": 2.6046,
+      "erp_cpu_pct": 82.6,
+      "erp_peak_mib": 564.33,
+      "sql_calls": 4366,
+      "sql_ms": 488.8517,
+      "journal_reads": 20,
+      "account_checks": 670,
+      "map_json_calls": 100,
+      "map_json_rows": 100,
+      "delta_json_bytes": 37580000,
+      "account_sql_ms": 13.4478,
+      "nettop_bytes_out_delta": 3495349,
+      "memory": {
+        "open": {
+          "live_mib": 496.76,
+          "footprint_mib": 194.5,
+          "malloc_frag_mib": 0.0,
+          "rss_mib": 564.33,
+          "tcp_established": 1038
+        },
+        "closed": {
+          "live_mib": 124.82,
+          "footprint_mib": 194.8,
+          "malloc_frag_mib": 357.9,
+          "rss_mib": 564.62,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1076,
+            "mib": 8.41
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      }
+    }
+  },
+  "reconnects": {
+    "original": [
+      {
+        "open": {
+          "live_mib": 675.54,
+          "footprint_mib": 212.8,
+          "malloc_frag_mib": 52.3,
+          "rss_mib": 815.89,
+          "tcp_established": 1000
+        },
+        "closed": {
+          "live_mib": 124.62,
+          "footprint_mib": 214.7,
+          "malloc_frag_mib": 607.0,
+          "rss_mib": 817.8,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 393216,
+            "blocks": 1000,
+            "mib": 375.0
+          },
+          {
+            "bytes_per_block": 49152,
+            "blocks": 2000,
+            "mib": 93.75
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      {
+        "open": {
+          "live_mib": 675.54,
+          "footprint_mib": 228.8,
+          "malloc_frag_mib": 93.3,
+          "rss_mib": 831.95,
+          "tcp_established": 1000
+        },
+        "closed": {
+          "live_mib": 124.62,
+          "footprint_mib": 229.2,
+          "malloc_frag_mib": 645.0,
+          "rss_mib": 832.33,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 393216,
+            "blocks": 1000,
+            "mib": 375.0
+          },
+          {
+            "bytes_per_block": 49152,
+            "blocks": 2000,
+            "mib": 93.75
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      {
+        "open": {
+          "live_mib": 680.63,
+          "footprint_mib": 231.1,
+          "malloc_frag_mib": 106.0,
+          "rss_mib": 834.25,
+          "tcp_established": 1000
+        },
+        "closed": {
+          "live_mib": 124.62,
+          "footprint_mib": 231.1,
+          "malloc_frag_mib": 657.2,
+          "rss_mib": 834.31,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 393216,
+            "blocks": 1000,
+            "mib": 375.0
+          },
+          {
+            "bytes_per_block": 49152,
+            "blocks": 2000,
+            "mib": 93.75
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 5120,
+            "blocks": 472,
+            "mib": 2.3
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1048,
+            "mib": 2.05
+          }
+        ]
+      }
+    ],
+    "optimized": [
+      {
+        "open": {
+          "live_mib": 496.05,
+          "footprint_mib": 242.3,
+          "malloc_frag_mib": 58.7,
+          "rss_mib": 612.12,
+          "tcp_established": 1000
+        },
+        "closed": {
+          "live_mib": 124.82,
+          "footprint_mib": 244.9,
+          "malloc_frag_mib": 433.2,
+          "rss_mib": 614.67,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1000,
+            "mib": 7.81
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      {
+        "open": {
+          "live_mib": 496.05,
+          "footprint_mib": 254.0,
+          "malloc_frag_mib": 81.1,
+          "rss_mib": 623.78,
+          "tcp_established": 1000
+        },
+        "closed": {
+          "live_mib": 124.82,
+          "footprint_mib": 254.3,
+          "malloc_frag_mib": 452.9,
+          "rss_mib": 624.05,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1000,
+            "mib": 7.81
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      },
+      {
+        "open": {
+          "live_mib": 496.05,
+          "footprint_mib": 257.3,
+          "malloc_frag_mib": 90.2,
+          "rss_mib": 627.05,
+          "tcp_established": 1000
+        },
+        "closed": {
+          "live_mib": 124.82,
+          "footprint_mib": 257.3,
+          "malloc_frag_mib": 461.4,
+          "rss_mib": 627.05,
+          "tcp_established": 0
+        },
+        "largest_net_decreases": [
+          {
+            "bytes_per_block": 294912,
+            "blocks": 1000,
+            "mib": 281.25
+          },
+          {
+            "bytes_per_block": 65536,
+            "blocks": 1000,
+            "mib": 62.5
+          },
+          {
+            "bytes_per_block": 16384,
+            "blocks": 1000,
+            "mib": 15.62
+          },
+          {
+            "bytes_per_block": 8192,
+            "blocks": 1000,
+            "mib": 7.81
+          },
+          {
+            "bytes_per_block": 2048,
+            "blocks": 1000,
+            "mib": 1.95
+          },
+          {
+            "bytes_per_block": 768,
+            "blocks": 1000,
+            "mib": 0.73
+          }
+        ]
+      }
+    ]
+  },
+  "original_window_bits_12_control": {
+    "open": {
+      "live_mib": 557.27,
+      "footprint_mib": 559.6,
+      "malloc_frag_mib": 0.0,
+      "rss_mib": 583.44,
+      "tcp_established": 1000
+    },
+    "closed": {
+      "live_mib": 115.72,
+      "footprint_mib": 563.5,
+      "malloc_frag_mib": 418.1,
+      "rss_mib": 587.38,
+      "tcp_established": 0
+    },
+    "largest_net_decreases": [
+      {
+        "bytes_per_block": 278528,
+        "blocks": 1000,
+        "mib": 265.62
+      },
+      {
+        "bytes_per_block": 49152,
+        "blocks": 2000,
+        "mib": 93.75
+      },
+      {
+        "bytes_per_block": 65536,
+        "blocks": 1000,
+        "mib": 62.5
+      },
+      {
+        "bytes_per_block": 16384,
+        "blocks": 1000,
+        "mib": 15.62
+      },
+      {
+        "bytes_per_block": 2048,
+        "blocks": 1000,
+        "mib": 1.95
+      },
+      {
+        "bytes_per_block": 768,
+        "blocks": 1000,
+        "mib": 0.73
+      }
+    ]
+  }
+}
