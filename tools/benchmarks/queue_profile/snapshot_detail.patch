@@ -1,0 +1,204 @@
+--- a/src/qp.rs
++++ b/src/qp.rs
+@@ -1,4 +1,19 @@
+ //! Disposable loopback benchmark only. No application data or per-row I/O.
++use std::time::Instant;
++
++pub fn lap(at: &mut Instant, label: &'static str) {
++    let end = Instant::now();
++    add(label, end.duration_since(*at).as_nanos() as usize);
++    *at = Instant::now();
++}
++
++pub fn measure<T>(label: &'static str, f: impl FnOnce() -> T) -> T {
++    let start = Instant::now();
++    let value = f();
++    add(label, start.elapsed().as_nanos() as usize);
++    value
++}
++
+ use std::cell::RefCell;
+ use std::collections::BTreeMap;
+
+--- a/src/core/production_map/queue/service_parts/control_plan.rs
++++ b/src/core/production_map/queue/service_parts/control_plan.rs
+@@ -21,6 +21,7 @@
+         let mut pending = Vec::new();
+         for id in orders {
+             let Some(work) = self.stage_work_by_order.get(id).filter(|_| reusable(id)) else {
++                crate::qp::add("uncacheable", 1);
+                 pending.push(id);
+                 continue;
+             };
+@@ -49,6 +50,22 @@
+                     controls.insert(id.clone(), control.clone());
+                 }
+             } else {
++                if let Some(prior) = previous.and_then(|old| old.rows.get(id)) {
++                    let activity = prior.active_or_idle != row.active_or_idle;
++                    let capacity = prior.capacity != row.capacity;
++                    let order = prior.work != row.work || prior.state != row.state
++                        || prior.control != row.control || prior.materials != row.materials
++                        || prior.stages != row.stages || prior.first != row.first;
++                    crate::qp::add("changed_work", usize::from(prior.work != row.work));
++                    crate::qp::add("changed_state", usize::from(prior.state != row.state));
++                    crate::qp::add("changed_first", usize::from(prior.first != row.first));
++                    crate::qp::add("changed_activity", usize::from(activity));
++                    crate::qp::add("changed_capacity", usize::from(capacity));
++                    crate::qp::add("only_station_gates", usize::from(!order && (activity || capacity)));
++                    crate::qp::add("other_changes", usize::from(order));
++                } else {
++                    crate::qp::add("no_candidate", 1);
++                }
+                 pending.push(id);
+             }
+             rows.insert(id.clone(), row);
+--- a/src/core/production_map/queue/service_parts/queue_action_controls_for_apparatus.rs
++++ b/src/core/production_map/queue/service_parts/queue_action_controls_for_apparatus.rs
+@@ -506,6 +506,15 @@
+                     .snapshot_order_action_control(&station, &input, &capacity)
+                     .await?
+                 {
++                    if let Some(prior) = previous.as_ref().and_then(|old| old.controls.get(id)) {
++                        crate::qp::add("same_result", usize::from(prior == &control));
++                        crate::qp::add("changed_result", usize::from(prior != &control));
++                        crate::qp::add("actions_differ", usize::from(prior.allowed_actions != control.allowed_actions));
++                        crate::qp::add("reason_differs", usize::from(
++                            prior.interaction.blocking_reason_code != control.interaction.blocking_reason_code));
++                    } else {
++                        crate::qp::add("new_result", 1);
++                    }
+                     apparatus_controls.insert(id.clone(), control);
+                 }
+             }
+--- a/src/core/production_map/service_stage_snapshot.rs
++++ b/src/core/production_map/service_stage_snapshot.rs
+@@ -71,11 +71,11 @@
+         let cache = &self.snapshot_cache.stage_work.0;
+         let previous = cache.lock().unwrap().orders.get(&map.id).cloned();
+         if let Some(old) = previous.as_ref()
+-            && old.map == *map
+-            && old.sessions == sessions
+-            && old.opening == opening
+-            && old.batches.as_ref() == batches
+-            && states().eq(old.states.iter().map(|(station, state)| (station, state)))
++            && crate::qp::measure("ns_stage_map", || old.map == *map)
++            && crate::qp::measure("ns_stage_sessions", || old.sessions == sessions)
++            && crate::qp::measure("ns_stage_opening", || old.opening == opening)
++            && crate::qp::measure("ns_stage_batches", || old.batches.as_ref() == batches)
++            && crate::qp::measure("ns_stage_states", || states().eq(old.states.iter().map(|(station, state)| (station, state))))
+         {
+             crate::qp::add("stage_hit", 1);
+             return old.work.clone();
+--- a/src/core/production_map/queue/support_parts/control_projection.rs
++++ b/src/core/production_map/queue/support_parts/control_projection.rs
+@@ -25,6 +25,7 @@
+     opening_wip_records: &'a [OpeningWipRecord],
+     active_session: Option<&'a OrderRunSession>,
+ ) -> QueueControlOrderInput<'a> {
++    let mut timer = std::time::Instant::now();
+     let order_map = projection.map();
+     let mut opening_wip_stage_node_id = None;
+     let mut waiting_opening_wip_stage_node_ids = BTreeSet::new();
+@@ -45,6 +46,7 @@
+         waiting_opening_wip_stage_node_ids.extend(target_stage_node_ids);
+     }
+
++    crate::qp::lap(&mut timer, "ns_opening_targets");
+     QueueControlOrderInput {
+         order_id,
+         order_map,
+@@ -52,9 +54,9 @@
+         batches,
+         opening_wip_records,
+         active_session,
+-        waiting_reentry_stage_node_id: waiting_reentry_stage_node_id(
+-            projection, batches, order_id, apparatus,
+-        ),
++        waiting_reentry_stage_node_id: crate::qp::measure("ns_waiting_reentry", || {
++            waiting_reentry_stage_node_id(projection, batches, order_id, apparatus)
++        }),
+         opening_wip_stage_node_id,
+         waiting_opening_wip_stage_node_ids,
+     }
+--- a/src/core/production_map/queue/service_parts/snapshot_order_action_control.rs
++++ b/src/core/production_map/queue/service_parts/snapshot_order_action_control.rs
+@@ -7,6 +7,7 @@
+     ) -> Result<Option<ApparatusQueueOrderActionControl>, ProductionMapError> {
+         #[cfg(test)]
+         self.count_control_build();
++        let mut timer = std::time::Instant::now();
+         let order_id = input.order_id;
+         let order_map = input.order_map;
+         let workflow = crate::core::production_map::flexo_lak::for_order(station.canonical, order_map);
+@@ -31,6 +32,7 @@
+         // A map edited after its sequence was saved may no longer resolve
+         // a stage for this apparatus. Skip the single order instead of
+         // failing the snapshot for everyone.
++        crate::qp::lap(&mut timer, "ns_control_workflow");
+         let Some(stage) = projection.work_stage(station.storage_key, &preferred_stage_node_id)
+         else {
+             warn_skipped_snapshot_order(
+@@ -40,6 +42,7 @@
+             );
+             return Ok(None);
+         };
++        crate::qp::lap(&mut timer, "ns_control_work_stage");
+         let stage_node_id = stage.node_id.clone();
+         let rezka_total_waste_only = station.is_rezka
+             && !projection.is_final_work_stage_node(&stage_node_id);
+@@ -56,6 +59,7 @@
+                 .map(Vec::as_slice)
+                 .unwrap_or_default(),
+         );
++        crate::qp::lap(&mut timer, "ns_control_work_control");
+         let stage_control = station.stage_controls.iter().find(|c| c.order_id == order_id.trim()
+             && c.stage_node_id == stage_node_id
+             && c.freeze_request.as_ref().is_some_and(|r| r.target_apparatus == station.storage_key));
+@@ -74,6 +78,7 @@
+                 .copied()
+                 .unwrap_or(queue_state::ApparatusQueueOrderState::Pending)
+         };
++        crate::qp::lap(&mut timer, "ns_control_state");
+         let previous_stage = projection
+             .previous_stages(&stage_node_id)
+             .into_iter()
+@@ -84,6 +89,7 @@
+             && projection.previous_unavailable(station.apparatus);
+         let previous_stage_ready =
+             projection.ready_for_stage(order_id.trim(), &stage_node_id, station.all_states);
++        crate::qp::lap(&mut timer, "ns_control_predecessor");
+         let stage_projection = queue_control_stage_projection(
+             projection,
+             batches,
+@@ -92,6 +98,7 @@
+             station.storage_key,
+             &stage_node_id,
+         );
++        crate::qp::lap(&mut timer, "ns_control_stage_projection");
+         let mut previous_wip_mode = previous_stage
+             .as_ref()
+             .map(|_| {
+@@ -322,6 +329,7 @@
+             interaction.qolip_policy_revision = station.qolip_start_settings.revision;
+         }
+
++        crate::qp::lap(&mut timer, "ns_control_interaction");
+         let mut allowed_actions = allowed_actions_for_control(QueueActionPolicyInput {
+             state,
+             profile: QueueActionPolicyProfile::Live {
+@@ -379,12 +387,14 @@
+                 .retain(|action| *action != queue_state::ApparatusQueueAction::Merge);
+         }
+
++        crate::qp::lap(&mut timer, "ns_control_actions");
+         let Some(SnapshotOrderOutput {
+             rezka_input_lineage, rezka_active_partial_rolls, rezka_output_kadr_counts,
+         }) = station.order_output(input, &stage_node_id, stage_projection.input_contained_kadr_count)
+         else {
+             return Ok(None);
+         };
++        crate::qp::lap(&mut timer, "ns_control_output");
+         Ok(Some(ApparatusQueueOrderActionControl {
+             reclose: if state == queue_state::ApparatusQueueOrderState::Paused
+                 && control == OrderControlState::Active {

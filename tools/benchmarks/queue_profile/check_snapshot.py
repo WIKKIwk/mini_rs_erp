@@ -1,6 +1,6 @@
 import unittest
 
-from snapshot import MAP, PATH, STATION, breakdown
+from snapshot import MAP, PATH, STATION, breakdown, split_detail
 
 
 def sample():
@@ -36,6 +36,16 @@ class SnapshotTest(unittest.TestCase):
         for trace in [missing, duplicate, mismatch, overrun]:
             with self.subTest(), self.assertRaises(ValueError):
                 breakdown(trace, 0, 100)
+
+    def test_detail_reasons_partition_misses_and_timers_use_microseconds(self):
+        row = dict(pending=3, only_station_gates=2, other_changes=1, reduce_calls=3,
+                   changed_result=1, reason_differs=1, same_result=2, ns_work=1750)
+        counts, detail = split_detail(row)
+        self.assertEqual(detail, {'work': 1.75})
+        self.assertNotIn('ns_work', counts)
+        for key in ('pending', 'same_result', 'reason_differs'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                split_detail({**row, key: row[key] + 1})
 
     def test_two_stations_cannot_overlap(self):
         trace = sample()

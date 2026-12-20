@@ -105,8 +105,26 @@ def breakdown(trace, commit, signal):
              'wrong output scope')
     for keys in [('program_hit', 'program_compile'), ('stage_hit', 'stage_miss', 'stage_bypass')]:
         validate(sum(counts.get(k, 0) for k in keys) == counts['output_orders'], 'cache accounting')
+    counters, detail = split_detail(counts)
     return dict(window=total, snapshot=stamps['returned'] - stamps['rebuild'],
-                blocks=blocks, steps=intervals, nested=nested, counts=counts)
+                blocks=blocks, steps=intervals, nested=nested, counts=counters, detail=detail)
+
+
+def split_detail(counts):
+    # The optional detail probe records sums of elapsed nanoseconds per
+    # window. Convert once to the microseconds used by the outer timestamps.
+    timers = {k[3:]: v / 1000 for k, v in counts.items() if k.startswith('ns_')}
+    if timers:
+        reasons = ('no_candidate', 'uncacheable', 'only_station_gates', 'other_changes')
+        validate(sum(counts.get(k, 0) for k in reasons) == counts['pending'],
+                 'unclassified control cache miss')
+        outcomes = ('new_result', 'same_result', 'changed_result')
+        validate(sum(counts.get(k, 0) for k in outcomes) <= counts['reduce_calls'],
+                 'too many materialized controls')
+        validate(counts.get('actions_differ', 0) <= counts.get('changed_result', 0)
+                 and counts.get('reason_differs', 0) <= counts.get('changed_result', 0),
+                 'inconsistent control comparison')
+    return {k: v for k, v in counts.items() if not k.startswith('ns_')}, timers
 
 
 def summarize(rows):
@@ -114,9 +132,11 @@ def summarize(rows):
         return [round(mean(values) / 1000, 5), *e2e.quantiles(values)]
 
     result = {key: stats([r[key] for r in rows]) for key in ['window', 'snapshot']}
-    for group in ('blocks', 'steps', 'nested', 'counts'):
+    for group in ('blocks', 'steps', 'nested', 'counts', 'detail'):
         columns = sorted({k for row in rows for k in row[group]})
         values = {k: [r[group].get(k, 0) for r in rows] for k in columns}
+        if not columns:
+            continue
         if group == 'counts':
             result[group] = {k: [min(v), round(mean(v), 2), max(v)] for k, v in values.items()}
         else:
