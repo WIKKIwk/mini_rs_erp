@@ -1,0 +1,790 @@
+{
+  "wave2": {
+    "groups": [
+      333,
+      333,
+      333
+    ],
+    "frames": 82000,
+    "http": 58.66,
+    "admin": 56.081,
+    "first": {
+      "median": 177.669,
+      "p95": 430.806,
+      "maximum": 462.78
+    },
+    "last_flush": [
+      60.961,
+      94.146
+    ],
+    "both": 625.157,
+    "slowest": {
+      "group": 1,
+      "total": 462.78,
+      "path": {
+        "commit": 29.614,
+        "wake": 0.164,
+        "build": 23.853,
+        "encode": 0.07,
+        "dispatch": 3.216,
+        "session": 0.0,
+        "account": 1.292,
+        "authorize": 2.728,
+        "sink": 0.0,
+        "frame": 0.009,
+        "string": 400.211,
+        "decode_call": 0.014,
+        "decoded": 0.014,
+        "event": 1.546,
+        "apply": 0.049
+      },
+      "flush_at": 60.961,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 462.78,
+        "tick_gap": 399.354,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.518,
+          "p95": 1.703,
+          "maximum": 3.727
+        },
+        "slow_other_peer_overlap": 358.497,
+        "all_other_peer_overlap": 375.964
+      },
+      {
+        "first_max": 455.385,
+        "tick_gap": 393.292,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.499,
+          "p95": 1.642,
+          "maximum": 4.487
+        }
+      },
+      {
+        "first_max": 456.299,
+        "tick_gap": 392.514,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.509,
+          "p95": 1.661,
+          "maximum": 3.543
+        }
+      }
+    ]
+  },
+  "wave3": {
+    "groups": [
+      333,
+      333,
+      333
+    ],
+    "frames": 82000,
+    "http": 54.114,
+    "admin": 57.758,
+    "first": {
+      "median": 69.645,
+      "p95": 94.925,
+      "maximum": 99.714
+    },
+    "last_flush": [
+      57.566,
+      90.361
+    ],
+    "both": 121.997,
+    "slowest": {
+      "group": 2,
+      "total": 99.714,
+      "path": {
+        "commit": 27.419,
+        "wake": 0.172,
+        "build": 23.727,
+        "encode": 0.073,
+        "dispatch": 4.087,
+        "session": 0.001,
+        "account": 0.873,
+        "authorize": 1.158,
+        "sink": 0.0,
+        "frame": 0.0,
+        "string": 42.077,
+        "decode_call": 0.013,
+        "decoded": 0.01,
+        "event": 0.069,
+        "apply": 0.035
+      },
+      "flush_at": 57.517,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 99.442,
+        "tick_gap": 40.805,
+        "over_1ms": 1,
+        "distinct": 1,
+        "spikes": {
+          "10": 256,
+          "11": 79
+        },
+        "slow_ms": {
+          "median": 1.08,
+          "p95": 1.08,
+          "maximum": 1.08
+        }
+      },
+      {
+        "first_max": 99.714,
+        "tick_gap": 37.884,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "10": 270,
+          "11": 64
+        },
+        "slow_other_peer_overlap": 0.0,
+        "all_other_peer_overlap": 14.561
+      },
+      {
+        "first_max": 72.978,
+        "tick_gap": 14.413,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "10": 276,
+          "11": 58
+        }
+      }
+    ]
+  },
+  "wave4": {
+    "groups": [
+      333,
+      333,
+      333
+    ],
+    "frames": 82000,
+    "http": 64.258,
+    "admin": 68.007,
+    "first": {
+      "median": 194.806,
+      "p95": 464.418,
+      "maximum": 502.401
+    },
+    "last_flush": [
+      68.604,
+      105.806
+    ],
+    "both": 666.702,
+    "slowest": {
+      "group": 1,
+      "total": 502.401,
+      "path": {
+        "commit": 30.605,
+        "wake": 0.114,
+        "build": 29.906,
+        "encode": 0.061,
+        "dispatch": 5.002,
+        "session": 0.001,
+        "account": 1.142,
+        "authorize": 1.735,
+        "sink": 0.001,
+        "frame": 0.017,
+        "string": 431.594,
+        "decode_call": 0.015,
+        "decoded": 0.014,
+        "event": 2.112,
+        "apply": 0.082
+      },
+      "flush_at": 68.59,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 502.401,
+        "tick_gap": 429.762,
+        "over_1ms": 334,
+        "distinct": 333,
+        "spikes": {
+          "33": 334
+        },
+        "slow_ms": {
+          "median": 1.574,
+          "p95": 1.871,
+          "maximum": 4.179
+        },
+        "slow_other_peer_overlap": 380.874,
+        "all_other_peer_overlap": 401.484
+      },
+      {
+        "first_max": 486.293,
+        "tick_gap": 377.449,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.57,
+          "p95": 1.89,
+          "maximum": 4.196
+        }
+      },
+      {
+        "first_max": 491.199,
+        "tick_gap": 452.81,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.568,
+          "p95": 1.874,
+          "maximum": 3.873
+        }
+      }
+    ]
+  },
+  "wave5": {
+    "groups": [
+      111,
+      333,
+      555
+    ],
+    "frames": 82000,
+    "http": 61.878,
+    "admin": 67.026,
+    "first": {
+      "median": 94.516,
+      "p95": 363.218,
+      "maximum": 450.072
+    },
+    "last_flush": [
+      66.394,
+      104.205
+    ],
+    "both": 581.943,
+    "slowest": {
+      "group": 2,
+      "total": 450.072,
+      "path": {
+        "commit": 29.736,
+        "wake": 0.159,
+        "build": 29.642,
+        "encode": 0.078,
+        "dispatch": 2.84,
+        "session": 0.001,
+        "account": 2.498,
+        "authorize": 1.354,
+        "sink": 0.0,
+        "frame": 0.053,
+        "string": 382.116,
+        "decode_call": 0.018,
+        "decoded": 0.015,
+        "event": 1.509,
+        "apply": 0.053
+      },
+      "flush_at": 66.37,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 78.071,
+        "tick_gap": 10.564,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {}
+      },
+      {
+        "first_max": 450.072,
+        "tick_gap": 382.25,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.41,
+          "p95": 1.644,
+          "maximum": 3.405
+        },
+        "slow_other_peer_overlap": 339.773,
+        "all_other_peer_overlap": 356.925
+      },
+      {
+        "first_max": 141.841,
+        "tick_gap": 68.325,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "19": 376,
+          "20": 180
+        }
+      }
+    ]
+  },
+  "wave7": {
+    "groups": [
+      333,
+      333,
+      333
+    ],
+    "frames": 82000,
+    "http": 54.957,
+    "admin": 58.298,
+    "first": {
+      "median": 175.892,
+      "p95": 451.603,
+      "maximum": 485.266
+    },
+    "last_flush": [
+      59.109,
+      92.404
+    ],
+    "both": 642.191,
+    "slowest": {
+      "group": 2,
+      "total": 485.266,
+      "path": {
+        "commit": 27.816,
+        "wake": 0.355,
+        "build": 23.814,
+        "encode": 0.082,
+        "dispatch": 3.176,
+        "session": 0.001,
+        "account": 1.345,
+        "authorize": 2.489,
+        "sink": 0.0,
+        "frame": 0.02,
+        "string": 424.571,
+        "decode_call": 0.015,
+        "decoded": 0.013,
+        "event": 1.524,
+        "apply": 0.045
+      },
+      "flush_at": 59.109,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 470.293,
+        "tick_gap": 410.622,
+        "over_1ms": 334,
+        "distinct": 333,
+        "spikes": {
+          "33": 334
+        },
+        "slow_ms": {
+          "median": 1.548,
+          "p95": 1.789,
+          "maximum": 3.396
+        },
+        "vm": {
+          "samples": 72,
+          "type_check": 15,
+          "stub_generator": 15,
+          "offset_difference_us": 458
+        }
+      },
+      {
+        "first_max": 485.266,
+        "tick_gap": 420.224,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.543,
+          "p95": 1.811,
+          "maximum": 4.239
+        },
+        "vm": {
+          "samples": 83,
+          "type_check": 9,
+          "stub_generator": 8,
+          "offset_difference_us": 352
+        },
+        "slow_other_peer_overlap": 376.553,
+        "all_other_peer_overlap": 397.142
+      },
+      {
+        "first_max": 480.665,
+        "tick_gap": 417.888,
+        "over_1ms": 333,
+        "distinct": 333,
+        "spikes": {
+          "33": 333
+        },
+        "slow_ms": {
+          "median": 1.531,
+          "p95": 1.801,
+          "maximum": 5.154
+        },
+        "vm": {
+          "samples": 70,
+          "type_check": 14,
+          "stub_generator": 14,
+          "offset_difference_us": 262
+        }
+      }
+    ]
+  },
+  "wave8": {
+    "groups": [
+      333,
+      333,
+      333
+    ],
+    "frames": 82000,
+    "http": 55.716,
+    "admin": 56.37,
+    "first": {
+      "median": 75.579,
+      "p95": 97.373,
+      "maximum": 103.278
+    },
+    "last_flush": [
+      59.713,
+      93.022
+    ],
+    "both": 125.483,
+    "slowest": {
+      "group": 2,
+      "total": 103.278,
+      "path": {
+        "commit": 27.561,
+        "wake": 0.161,
+        "build": 24.433,
+        "encode": 0.071,
+        "dispatch": 2.989,
+        "session": 0.001,
+        "account": 2.952,
+        "authorize": 1.501,
+        "sink": 0.0,
+        "frame": 0.02,
+        "string": 43.469,
+        "decode_call": 0.013,
+        "decoded": 0.012,
+        "event": 0.06,
+        "apply": 0.035
+      },
+      "flush_at": 59.694,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 99.942,
+        "tick_gap": 36.926,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "14": 177,
+          "15": 157
+        },
+        "vm": {
+          "samples": 55,
+          "type_check": 0,
+          "stub_generator": 0,
+          "offset_difference_us": 326
+        },
+        "spike_detail": {
+          "14": {
+            "event": {
+              "sum_ms": 389.037,
+              "median": 2.207,
+              "p95": 2.32,
+              "maximum": 2.94
+            },
+            "current": {
+              "sum_ms": 0.042,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.001
+            }
+          },
+          "15": {
+            "event": {
+              "sum_ms": 377.176,
+              "median": 2.381,
+              "p95": 2.539,
+              "maximum": 4.534
+            },
+            "current": {
+              "sum_ms": 0.049,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.002
+            }
+          }
+        }
+      },
+      {
+        "first_max": 103.278,
+        "tick_gap": 27.829,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "14": 176,
+          "15": 157
+        },
+        "vm": {
+          "samples": 53,
+          "type_check": 0,
+          "stub_generator": 0,
+          "offset_difference_us": 254
+        },
+        "spike_detail": {
+          "14": {
+            "event": {
+              "sum_ms": 388.888,
+              "median": 2.208,
+              "p95": 2.347,
+              "maximum": 2.526
+            },
+            "current": {
+              "sum_ms": 0.042,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.001
+            }
+          },
+          "15": {
+            "event": {
+              "sum_ms": 377.014,
+              "median": 2.373,
+              "p95": 2.666,
+              "maximum": 3.911
+            },
+            "current": {
+              "sum_ms": 0.051,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.001
+            }
+          }
+        },
+        "slow_other_peer_overlap": 0.0,
+        "all_other_peer_overlap": 14.185
+      },
+      {
+        "first_max": 96.233,
+        "tick_gap": 29.599,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "14": 177,
+          "15": 157
+        },
+        "vm": {
+          "samples": 49,
+          "type_check": 0,
+          "stub_generator": 0,
+          "offset_difference_us": 364
+        },
+        "spike_detail": {
+          "14": {
+            "event": {
+              "sum_ms": 389.026,
+              "median": 2.205,
+              "p95": 2.341,
+              "maximum": 2.579
+            },
+            "current": {
+              "sum_ms": 0.061,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.001
+            }
+          },
+          "15": {
+            "event": {
+              "sum_ms": 375.905,
+              "median": 2.374,
+              "p95": 2.603,
+              "maximum": 3.495
+            },
+            "current": {
+              "sum_ms": 0.047,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.002
+            }
+          }
+        }
+      }
+    ]
+  },
+  "wave9": {
+    "groups": [
+      333,
+      333,
+      333
+    ],
+    "frames": 82000,
+    "http": 54.982,
+    "admin": 54.444,
+    "first": {
+      "median": 77.653,
+      "p95": 100.144,
+      "maximum": 103.766
+    },
+    "last_flush": [
+      57.993,
+      92.73
+    ],
+    "both": 125.657,
+    "slowest": {
+      "group": 1,
+      "total": 103.766,
+      "path": {
+        "commit": 27.32,
+        "wake": 0.171,
+        "build": 24.114,
+        "encode": 0.081,
+        "dispatch": 2.478,
+        "session": 0.001,
+        "account": 2.313,
+        "authorize": 1.435,
+        "sink": 0.0,
+        "frame": 0.01,
+        "string": 45.723,
+        "decode_call": 0.013,
+        "decoded": 0.012,
+        "event": 0.061,
+        "apply": 0.034
+      },
+      "flush_at": 57.927,
+      "bytes": 760
+    },
+    "fan": [
+      {
+        "first_max": 103.766,
+        "tick_gap": 38.52,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "10": 333
+        },
+        "vm": {
+          "samples": 56,
+          "type_check": 0,
+          "stub_generator": 0,
+          "offset_difference_us": 306
+        },
+        "spike_detail": {
+          "10": {
+            "event": {
+              "sum_ms": 1001.544,
+              "median": 2.974,
+              "p95": 3.267,
+              "maximum": 5.051
+            },
+            "current": {
+              "sum_ms": 0.118,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.002
+            },
+            "next_call": {
+              "sum_ms": 957.404,
+              "median": 2.844,
+              "p95": 2.995,
+              "maximum": 4.798
+            }
+          }
+        },
+        "slow_other_peer_overlap": 0.0,
+        "all_other_peer_overlap": 15.507
+      },
+      {
+        "first_max": 102.152,
+        "tick_gap": 34.328,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "10": 334
+        },
+        "vm": {
+          "samples": 53,
+          "type_check": 0,
+          "stub_generator": 0,
+          "offset_difference_us": 271
+        },
+        "spike_detail": {
+          "10": {
+            "event": {
+              "sum_ms": 1003.888,
+              "median": 2.985,
+              "p95": 3.202,
+              "maximum": 6.581
+            },
+            "current": {
+              "sum_ms": 0.193,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.102
+            },
+            "next_call": {
+              "sum_ms": 957.678,
+              "median": 2.842,
+              "p95": 3.018,
+              "maximum": 6.124
+            }
+          }
+        }
+      },
+      {
+        "first_max": 102.622,
+        "tick_gap": 36.578,
+        "over_1ms": 0,
+        "distinct": 0,
+        "spikes": {
+          "10": 333
+        },
+        "vm": {
+          "samples": 58,
+          "type_check": 0,
+          "stub_generator": 0,
+          "offset_difference_us": 318
+        },
+        "spike_detail": {
+          "10": {
+            "event": {
+              "sum_ms": 1000.382,
+              "median": 2.969,
+              "p95": 3.241,
+              "maximum": 6.461
+            },
+            "current": {
+              "sum_ms": 0.12,
+              "median": 0.0,
+              "p95": 0.001,
+              "maximum": 0.001
+            },
+            "next_call": {
+              "sum_ms": 957.245,
+              "median": 2.843,
+              "p95": 3.045,
+              "maximum": 6.035
+            }
+          }
+        }
+      }
+    ]
+  }
+}
