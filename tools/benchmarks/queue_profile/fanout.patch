@@ -1,0 +1,300 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,4 @@
++mod qp;
+ pub mod ai;
+ pub mod app;
+ #[cfg(test)]
+--- /dev/null
++++ b/src/qp.rs
+@@ -0,0 +1,51 @@
++use std::sync::{Mutex,atomic::{AtomicU64, Ordering}};
++use std::fmt::Write;
++
++pub fn id() -> u64 {
++    static ID: AtomicU64 = AtomicU64::new(1);
++    ID.fetch_add(1, Ordering::Relaxed)
++}
++
++pub fn now() -> u64 {
++    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64
++}
++
++pub fn mark(stage: &str, rev: u64) {
++    eprintln!("qp {} {stage} {rev}", now());
++}
++
++pub fn log(row: [u64; 17]) {
++    static ROWS: Mutex<Vec<[u64; 17]>> = Mutex::new(Vec::new());
++    let mut rows = ROWS.lock().unwrap();
++    rows.push(row);
++    if rows.len() == 1000 {
++        let batch = std::mem::take(&mut *rows);
++        drop(rows);
++        let mut out = String::with_capacity(320000);
++        for item in batch {
++            writeln!(&mut out, "qps {item:?}").unwrap();
++        }
++        eprint!("{out}");
++    }
++}
++
++tokio::task_local! {
++    pub static DETAILS: std::cell::Cell<[u64; 5]>;
++}
++
++pub fn record(index: usize) {
++    let _ = DETAILS.try_with(|slot| {
++        let mut row = slot.get();
++        row[index] = now();
++        slot.set(row);
++    });
++}
++
++pub fn account(elapsed: u64) {
++    let _ = DETAILS.try_with(|slot| {
++        let mut row = slot.get();
++        row[2] += 1;
++        row[3 + usize::from(row[1] != 0)] += elapsed;
++        slot.set(row);
++    });
++}
+--- a/third_party/sockudo-ws/src/deflate.rs
++++ b/third_party/sockudo-ws/src/deflate.rs
+@@ -187,6 +187,13 @@
+     /// threshold. After an attempted compression, a context-taking encoder must
+     /// send the compressed result even if larger, keeping the peer in sync.
+     pub fn compress(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
++        let start = crate::axum_integration::qp_now();
++        let result = self.compress_inner(data);
++        crate::axum_integration::QP_DEFLATE.set((start, crate::axum_integration::qp_now()));
++        result
++    }
++
++    fn compress_inner(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
+         if data.len() < self.threshold {
+             return Ok(None);
+         }
+@@ -450,6 +457,13 @@
+
+     /// Compress a message if beneficial
+     pub fn compress(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
++        let start = crate::axum_integration::qp_now();
++        let result = self.compress_inner(data);
++        crate::axum_integration::QP_DEFLATE.set((start, crate::axum_integration::qp_now()));
++        result
++    }
++
++    fn compress_inner(&mut self, data: &[u8]) -> Result<Option<Bytes>> {
+         self.encoder.compress(data)
+     }
+
+--- a/third_party/sockudo-ws/src/axum_integration.rs
++++ b/third_party/sockudo-ws/src/axum_integration.rs
+@@ -496,6 +496,19 @@
+             inner: Box::new(stream),
+         };
+         Self::new(upgraded, config)
++    }
++
++    pub async fn send_profiled(&mut self, msg: Message) -> Result<[u64; 4]> {
++        use futures_sink::Sink;
++        use std::future::poll_fn;
++        poll_fn(|cx| Pin::new(&mut *self).poll_ready(cx)).await?;
++        QP_DEFLATE.set((0, 0));
++        let start = qp_now();
++        Pin::new(&mut *self).start_send(msg)?;
++        let end = qp_now();
++        let (a,b) = QP_DEFLATE.get();
++        poll_fn(|cx| Pin::new(&mut *self).poll_flush(cx)).await?;
++        Ok([start, a, b, end])
+     }
+
+     /// Send a message
+@@ -1363,3 +1376,10 @@
+         assert_eq!(deflate_config.compression_level, 9);
+     }
+ }
++
++thread_local! {
++    pub(crate) static QP_DEFLATE: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
++}
++pub(crate) fn qp_now() -> u64 {
++    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64
++}
+--- a/src/http/ws.rs
++++ b/src/http/ws.rs
+@@ -129,6 +129,10 @@
+ }
+
+ pub struct WebSocket {
++    pub(crate) probe_id: u64,
++    pub(crate) probe_auth: u64,
++    pub(crate) details: [u64; 5],
++    pub(crate) probe_frame: [u64; 4],
+     inner: Option<sockudo_ws::axum_integration::WebSocket>,
+     authorization: Option<AuthorizationCheck>,
+     denial_notices: DenialNotices,
+@@ -162,13 +166,21 @@
+         }
+         if let Some(check) = &self.authorization
+             && !matches!(message, Message::Close(_))
+-            && let Err(reason) = check().await
+         {
+-            self.deny(reason);
+-            return Err(WebSocketError::SessionEnded);
+-        }
+-        self.inner.as_mut().ok_or(WebSocketError::SessionEnded)?
+-            .send(message.into()).await.map_err(Into::into)
++            let (result, details) = crate::qp::DETAILS.scope(std::cell::Cell::new([0; 5]), async {
++                let result = check().await;
++                (result, crate::qp::DETAILS.with(|slot| slot.get()))
++            }).await;
++            self.details = details;
++            if let Err(reason) = result {
++                self.deny(reason);
++                return Err(WebSocketError::SessionEnded);
++            }
++        }
++        self.probe_auth = crate::qp::now();
++        self.probe_frame = self.inner.as_mut().ok_or(WebSocketError::SessionEnded)?
++            .send_profiled(message.into()).await?;
++        Ok(())
+     }
+
+     pub async fn recv(&mut self) -> Option<Result<Message, WebSocketError>> {
+@@ -292,6 +304,10 @@
+         Fut: Future<Output = ()> + Send + 'static,
+     {
+         self.inner.on_upgrade(move |inner| handler(WebSocket {
++            probe_id: crate::qp::id(),
++            probe_auth: 0,
++            details: [0; 5],
++            probe_frame: [0; 4],
+             inner: Some(inner),
+             authorization: self.authorization,
+             denial_notices: self.denial_notices,
+--- a/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
++++ b/src/http/handlers/admin/production_maps/page_live_parts/sockets.rs
+@@ -6,7 +6,10 @@
+ ) -> UpdateStatus {
+     let mut pending = false;
+     for sub in subscriptions {
++        let id = socket.probe_id;
++        let entry = crate::qp::now();
+         let mut feed = sub.feed.lock().await;
++        let locked = crate::qp::now();
+         let current = match feed.current(state, principal, &sub.request).await {
+             Ok(current) => current,
+             Err(error)
+@@ -28,18 +31,27 @@
+             .baseline
+             .clone()
+             .or_else(|| feed.version(&sub.request.version));
++        let read = crate::qp::now();
+         drop(feed);
+         let initial = sub.baseline.is_none();
+         if let Some(before) = baseline {
+             if before.version != current.version {
+-                if !send_text(socket, prepared(&before, &current, &sub.request.id).await).await {
++                let body = prepared(&before, &current, &sub.request.id).await;
++                let ready = crate::qp::now();
++                if !send_text(socket, body).await {
+                     return UpdateStatus::Closed;
+                 }
++                let flushed = crate::qp::now();
++                let [start, a, b, end] = socket.probe_frame;
++                let [record, actor, checks, account1, account2] = socket.details;
++                crate::qp::log([current.revision, id, entry, locked, read, ready,
++                    record, actor, checks, account1, account2, socket.probe_auth,
++                    start, a, b, end, flushed]);
+             }
+             if initial
+                 && !send(
+                     socket,
+-                    &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready",
++                    &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready","_probe":id,
+                 "window":sub.request.id,"epoch":current.epoch,"rev":current.revision,
+                 "version":current.version,"resync":false})),
+                 )
+@@ -50,7 +62,7 @@
+         } else {
+             if !send(
+                 socket,
+-                &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready",
++                &json_research::value_to_string(&json!({"ok":true,"type":"page_window_ready","_probe":id,
+                 "window":sub.request.id,"epoch":current.epoch,"rev":current.revision,
+                 "version":current.version,"resync":sub.request.version != current.version})),
+             )
+--- a/src/http/handlers/admin/production_maps/page_live.rs
++++ b/src/http/handlers/admin/production_maps/page_live.rs
+@@ -219,6 +219,7 @@
+         }
+         // Domain projections can retry internally while writes continue. The
+         // outer revision retry bound alone cannot bound that nested wait.
++        crate::qp::mark("building", revision);
+         let next = Arc::new(
+             read_before_deadline(
+                 tokio::time::Instant::now() + READ_TIMEOUT,
+@@ -228,6 +229,7 @@
+             )
+             .await?,
+         );
++        crate::qp::mark("built", next.revision);
+         if let Some(previous) = self.current.replace(next.clone()) {
+             self.history.push_back(previous);
+         }
+@@ -426,6 +428,7 @@
+     // Keep a single right-sized UTF-8 buffer through WebSocket::send. Each
+     // recipient still goes through its own session check and compression.
+     let frame = Utf8Bytes::from(frame.as_str());
++    crate::qp::mark("encoded", after.revision);
+     if cached.len() < 8
+         && cached.values().map(|value| value.len()).sum::<usize>() + frame.len() <= MAX_DELTA_BYTES
+     {
+--- a/src/core/session/manager.rs
++++ b/src/core/session/manager.rs
+@@ -106,6 +106,7 @@
+     pub async fn get_by_digest(&self, digest: &[u8; 32]) -> Result<Principal, AppError> {
+         let _operation = self.operations.read().await;
+         let record = self.store.get_by_digest(digest).await?.ok_or(AppError::Unauthorized)?;
++        crate::qp::record(0);
+         self.active_session_principal(digest, record).await
+     }
+
+--- a/src/http/router/mobile/live_auth.rs
++++ b/src/http/router/mobile/live_auth.rs
+@@ -44,6 +44,7 @@
+             async move {
+                 let actor = state.sessions.get_by_digest(&digest).await
+                     .map_err(|_| AccessDenial::Unauthorized)?;
++                crate::qp::record(1);
+                 if actor.role != role || actor.ref_ != principal_ref.as_ref() {
+                     return Err(AccessDenial::Unauthorized);
+                 }
+--- a/src/db/postgres_auth/account_checks.rs
++++ b/src/db/postgres_auth/account_checks.rs
+@@ -18,9 +18,10 @@
+
+ impl AccountChecks {
+     pub(super) async fn active(&self, pool: &PgPool, id: &str) -> Result<bool, AdminPortError> {
+-        self.submit(pool, id.trim())
+-            .await
+-            .map_err(|_| AdminPortError::LookupFailed)
++        let start = crate::qp::now();
++        let result = self.submit(pool, id.trim()).await;
++        crate::qp::account(crate::qp::now().saturating_sub(start));
++        result.map_err(|_| AdminPortError::LookupFailed)
+     }
+
+     fn submit(&self, pool: &PgPool, id: &str) -> oneshot::Receiver<bool> {
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -106,3 +106,7 @@
+ name = "json_codec_research"
+ path = "examples/json_codec_research.rs"
+ required-features = ["sonic-json", "verification"]
++
++[[bin]]
++name = "fan_profile_erp"
++path = "src/main.rs"
