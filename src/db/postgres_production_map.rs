@@ -326,7 +326,9 @@ impl PageMapCaches {
 #[derive(Clone)]
 pub struct PostgresProductionMapStore {
     pool: PgPool,
-    batch_snapshot: std::sync::Arc<batch_snapshot::BatchCache>,
+    batch_snapshot: std::sync::Arc<batch_snapshot::HistoryCache<OrderProgressBatch>>,
+    queue_events: std::sync::Arc<batch_snapshot::HistoryCache<ProductionOrderLogEntry>>,
+    run_sessions: std::sync::Arc<batch_snapshot::HistoryCache<OrderRunSession>>,
     map_snapshot: std::sync::Arc<map_snapshot::MapCache>,
     // Peer queries decode JSONB directly. Keep those entries separate from
     // list reads, which pass through serde_json::Value.
@@ -343,6 +345,8 @@ impl PostgresProductionMapStore {
             pool,
             snapshot_queues: Default::default(),
             batch_snapshot: Default::default(),
+            queue_events: Default::default(),
+            run_sessions: Default::default(),
             map_snapshot: Default::default(),
             peer_snapshot: Default::default(),
             #[cfg(test)]

@@ -10,6 +10,13 @@ impl PostgresProductionMapStore {
         &self,
         order_ids: &[String],
     ) -> Result<BTreeMap<String, Vec<ProductionOrderLogEntry>>, ProductionMapError> {
+        #[cfg(test)]
+        if self.legacy_queue_reads {
+            return load_queue_snapshot_logs_for_orders(&self.pool, order_ids).await;
+        }
+        if let Some(rows) = self.queue_events.read_owned(&self.pool, order_ids).await? {
+            return Ok(rows);
+        }
         load_queue_snapshot_logs_for_orders(&self.pool, order_ids).await
     }
 
@@ -77,6 +84,13 @@ impl PostgresProductionMapStore {
         &self,
         order_ids: &[String],
     ) -> Result<BTreeMap<String, Vec<OrderRunSession>>, ProductionMapError> {
+        #[cfg(test)]
+        if self.legacy_queue_reads {
+            return load_order_run_sessions_for_orders(&self.pool, order_ids).await;
+        }
+        if let Some(rows) = self.run_sessions.read_owned(&self.pool, order_ids).await? {
+            return Ok(rows);
+        }
         load_order_run_sessions_for_orders(&self.pool, order_ids).await
     }
 

@@ -145,8 +145,8 @@ pub(super) async fn load_queue_action_logs_for_orders(
 
 /// Keep the audit table intact while avoiding a transfer/decoding of every
 /// historical event whenever a worker's current queue is rebuilt.
-pub(super) async fn load_queue_snapshot_logs_for_orders(
-    pool: &PgPool,
+pub(super) async fn load_queue_snapshot_logs_for_orders<'a>(
+    executor: impl sqlx::PgExecutor<'a>,
     order_ids: &[String],
 ) -> Result<BTreeMap<String, Vec<ProductionOrderLogEntry>>, ProductionMapError> {
     let order_ids = order_ids
@@ -180,7 +180,7 @@ pub(super) async fn load_queue_snapshot_logs_for_orders(
          ORDER BY event.created_at ASC,event.id ASC",
     )
     .bind(&order_ids)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
     let mut logs: BTreeMap<String, Vec<ProductionOrderLogEntry>> = BTreeMap::new();

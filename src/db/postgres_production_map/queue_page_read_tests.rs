@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "map_snapshot_tests.rs"]
 mod map_snapshot_tests;
+#[path = "queue_history_tests.rs"]
+mod queue_history_tests;
 use crate::core::production_map::{chain, wip_route::resolve_wip_input_route};
 use std::collections::BTreeSet;
 
