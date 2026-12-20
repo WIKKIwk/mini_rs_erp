@@ -1,0 +1,86 @@
+--- a/src/core/production_map/service_stage_snapshot.rs
++++ b/src/core/production_map/service_stage_snapshot.rs
+@@ -64,6 +64,7 @@
+                 + opening.iter().map(|r| r.batches.len()).sum::<usize>()
+                 > MAX_HISTORY_ROWS
+         {
++            crate::qp::add("stage_bypass", 1);
+             return SnapshotStageWork {
+                 work: compute(),
+                 index: None,
+@@ -82,30 +83,35 @@
+         // PostgreSQL shares immutable histories across revisions. Other stores
+         // may return equivalent rows in a new allocation. Compare those in full.
+         let same_history = previous.as_ref().filter(|old| {
+-            old.map == *map
+-                && match (old.batches.as_ref(), batches) {
++            crate::qp::measure("ns_stage_map", || old.map == *map)
++                && crate::qp::measure("ns_stage_batches", || match (old.batches.as_ref(), batches) {
+                     (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                     (None, None) => true,
+                     _ => false,
+-                }
++                })
+         });
+         if let Some(old) = same_history
+-            && old.sessions == sessions
+-            && old.opening == opening
+-            && states().eq(old.states.iter().map(|(station, state)| (station, state)))
++            && crate::qp::measure("ns_stage_sessions", || old.sessions == sessions)
++            && crate::qp::measure("ns_stage_opening", || old.opening == opening)
++            && crate::qp::measure("ns_stage_states", || states().eq(old.states.iter().map(|(station, state)| (station, state))))
+         {
++            crate::qp::add("stage_hit", 1);
+             return old.snapshot.clone();
+         }
+
+         // Compute without holding the index lock. Late readers may replace
+         // the candidate, but every lookup checks its own complete inputs.
++        crate::qp::add("stage_miss", 1);
+         let work = compute();
+         // Sessions, opening stock and queue states affect stage work, but
+         // never the routes of these historical batches.
+         let index = match same_history {
+             Some(old) => old.snapshot.index.clone(),
+             None if rows.is_empty() => None,
+-            None => QueueBatchIndex::build(projection, rows).map(Arc::new),
++            None => {
++                crate::qp::add("index_builds", 1);
++                crate::qp::measure("ns_index_build", || QueueBatchIndex::build(projection, rows).map(Arc::new))
++            }
+         };
+         let snapshot = SnapshotStageWork { work, index };
+         let entry = Arc::new(Entry {
+--- a/src/core/production_map/queue/support_parts/control_projection.rs
++++ b/src/core/production_map/queue/support_parts/control_projection.rs
+@@ -27,6 +27,7 @@
+     opening_wip_records: &'a [OpeningWipRecord],
+     active_session: Option<&'a OrderRunSession>,
+ ) -> QueueControlOrderInput<'a> {
++    let mut timer = std::time::Instant::now();
+     let order_map = projection.map();
+     let mut opening_wip_stage_node_id = None;
+     let mut waiting_opening_wip_stage_node_ids = BTreeSet::new();
+@@ -47,6 +48,9 @@
+         waiting_opening_wip_stage_node_ids.extend(target_stage_node_ids);
+     }
+
++    crate::qp::lap(&mut timer, "ns_opening_targets");
++    crate::qp::add("indexed_inputs", usize::from(batch_index.is_some()));
++    crate::qp::add("unindexed_rows", if batch_index.is_none() { batches.len() } else { 0 });
+     QueueControlOrderInput {
+         order_id,
+         order_map,
+@@ -55,10 +59,10 @@
+         batch_index,
+         opening_wip_records,
+         active_session,
+-        waiting_reentry_stage_node_id: match batch_index {
++        waiting_reentry_stage_node_id: crate::qp::measure("ns_waiting_reentry", || match batch_index {
+             Some(index) => index.reentry(apparatus),
+             None => waiting_reentry_stage_node_id(projection, batches, order_id, apparatus),
+-        },
++        }),
+         opening_wip_stage_node_id,
+         waiting_opening_wip_stage_node_ids,
+     }
