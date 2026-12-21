@@ -17,6 +17,14 @@ struct ReportOnlyStore {
 
 #[async_trait]
 impl ProductionMapStorePort for ReportOnlyStore {
+    async fn production_report(
+        &self,
+        from: &str,
+        until: &str,
+    ) -> Result<serde_json::Value, ProductionMapError> {
+        Ok(serde_json::json!({"from":from,"until":until}))
+    }
+
     async fn output_stats(
         &self,
         _: &OutputStatsRequest,
@@ -237,4 +245,44 @@ async fn output_stats_map_manage_uses_existing_global_read_permission() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(*store.scopes.lock().await, vec![None]);
+}
+
+#[tokio::test]
+async fn production_report_is_management_only_and_validates_tashkent_dates() {
+    let (state, _, admin, operator, _) = fixture().await;
+    let brigader = session_for(&state, PrincipalRole::Brigader, "report-brigader").await;
+    let router = build_router(state);
+    let path = "/v1/mobile/admin/production-maps/production-report";
+    let uri = format!("{path}?from=2026-10-01&to=2026-10-31");
+    for (token, status) in [
+        ("", StatusCode::UNAUTHORIZED),
+        (&operator[..], StatusCode::FORBIDDEN),
+        (&admin[..], StatusCode::OK),
+        (&brigader[..], StatusCode::OK),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request("GET", &uri, token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if status.is_success() {
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let body = json_body(response).await;
+            assert_eq!(body["from"], "2026-10-01T00:00:00+05:00");
+            assert_eq!(body["until"], "2026-11-01T00:00:00+05:00");
+        }
+    }
+    for dates in [
+        "from=2026-10-02&to=2026-10-01",
+        "from=2026-02-30&to=2026-03-01",
+        "from=2026-01-01&to=2027-01-02",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request("GET", &format!("{path}?{dates}"), &admin))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
 }

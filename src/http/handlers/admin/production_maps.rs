@@ -52,6 +52,8 @@ pub(super) use helpers::production_map_error;
 mod move_run;
 mod opening_wip;
 mod output_stats;
+mod report;
+pub use report::production_report;
 pub use output_stats::production_map_output_stats;
 mod order_control;
 mod order_scan_bootstrap;

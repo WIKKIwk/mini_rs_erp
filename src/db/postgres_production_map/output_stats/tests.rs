@@ -225,6 +225,19 @@ async fn output_stats_postgres_contracts() {
       quantity,uom,quantity_basis,label_item_code,label_item_name,finished_goods_meter,finished_goods_kg,bobina_kg)
       VALUES ('opening-stats','opening-stats','stats-real',1,'opening-qr',99999,'m','measured','STATS','Opening',99999,999,1)")
       .execute(&pool).await.unwrap();
+    let export = crate::db::postgres_production_map::production_report::load(
+        &pool,
+        "2026-10-19T00:00:00+05:00",
+        "2026-10-21T00:00:00+05:00",
+    )
+    .await
+    .unwrap();
+    let exported = export["batches"].as_array().unwrap();
+    assert_eq!(exported.len(), 5);
+    assert!(exported.iter().all(|row| row["worker"] == "stats-worker"));
+    assert_eq!(export["orders"][0]["stages"][0]["machine"], CUT);
+    assert_eq!(export["orders"][0]["stages"][0]["final"], true);
+    assert!(export["orders"][0]["map"].is_null());
     let initial = report(&pool, &day, None).await;
     assert_eq!(series(&initial, CUT)["totals"]["batch_count"], 4);
     assert_eq!(

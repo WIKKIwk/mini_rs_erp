@@ -7,6 +7,7 @@ mod batch_snapshot;
 mod map_snapshot;
 mod delta_queues;
 mod output_stats;
+mod production_report;
 
 use crate::core::apparatus_standard::ApparatusId;
 use crate::core::production_map::{

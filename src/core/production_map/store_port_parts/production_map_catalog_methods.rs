@@ -18,6 +18,10 @@ macro_rules! production_map_catalog_methods {
             async fn update_qolip_start_settings(&self, _enabled: bool, _actor: &QueueActionActor) -> StoreResult<super::QolipStartSettings> {
                 Err(ProductionMapError::StoreFailed)
             }
+            async fn production_report(&self, _from: &str, _until: &str) -> StoreResult<serde_json::Value> {
+                Err(ProductionMapError::StoreFailed)
+            }
+
             /// An independent, read-only reporting snapshot; unsupported stores fail closed.
             async fn output_stats(
                 &self,

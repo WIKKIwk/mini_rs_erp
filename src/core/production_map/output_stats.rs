@@ -272,6 +272,14 @@ fn resolve_local(
 }
 
 impl ProductionMapService {
+    pub async fn production_report(
+        &self,
+        from: &str,
+        until: &str,
+    ) -> Result<serde_json::Value, super::ProductionMapError> {
+        self.store.production_report(from, until).await
+    }
+
     pub async fn output_stats(
         &self,
         request: &OutputStatsRequest,

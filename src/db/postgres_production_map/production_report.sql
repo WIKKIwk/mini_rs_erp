@@ -1,0 +1,142 @@
+, report_window AS (
+    SELECT $1::text::timestamptz AS lo, least($2::text::timestamptz, $3::text::timestamptz) AS hi
+), transitions AS (
+    SELECT e.order_id AS oid, e.stage_node_id AS node, e.canonical_apparatus_id AS machine,
+           e.action, e.to_state AS state, e.created_at AS at_time, e.actor_role AS role,
+           coalesce((SELECT a.worker_id FROM mini_worker_identity_aliases a
+               WHERE e.actor_ref ~ '^[+0-9() .-]+$' AND a.alias_type='phone'
+                 AND a.alias_key=regexp_replace(e.actor_ref,'[^0-9]','','g')
+                 AND e.created_at>=a.valid_from AND (e.created_at<a.valid_to OR a.valid_to IS NULL)
+               ORDER BY a.valid_from DESC LIMIT 1),e.actor_ref) AS worker, e.actor_display_name AS person,
+           coalesce(e.payload_json->>'description', e.payload_json->>'issue_note') AS note,
+           lead(e.created_at) OVER (PARTITION BY e.order_id,e.stage_node_id,e.canonical_apparatus_id
+                                    ORDER BY e.created_at,e.id) AS next_at
+    FROM mini_queue_action_events e, report_window w
+    WHERE e.created_at < w.hi AND e.order_id NOT LIKE 'training-%' AND e.order_id NOT LIKE 'demo-%'
+), events AS (
+    SELECT t.*, greatest(t.at_time,w.lo) AS since, least(t.next_at,w.hi) AS until,
+           t.at_time < w.lo AS carried
+    FROM transitions t, report_window w
+    WHERE t.at_time >= w.lo OR (t.state IN ('in_progress','paused','frozen')
+           AND coalesce(t.next_at,w.hi)>w.lo)
+), producers AS (
+    SELECT b.batch_id,coalesce((SELECT a.worker_id FROM mini_worker_identity_aliases a
+               WHERE b.worker_ref ~ '^[+0-9() .-]+$' AND a.alias_type='phone'
+                 AND a.alias_key=regexp_replace(b.worker_ref,'[^0-9]','','g')
+                 AND b.created_at>=a.valid_from AND (b.created_at<a.valid_to OR a.valid_to IS NULL)
+               ORDER BY a.valid_from DESC LIMIT 1),b.worker_ref) AS worker
+    FROM mini_progress_batches b WHERE b.batch_id IN (
+        SELECT batch_id FROM quantities
+        UNION SELECT progress_batch_id FROM mini_paddon_receipt_lines,report_window w WHERE accepted_at>=w.lo AND accepted_at<w.hi
+        UNION SELECT batch_id FROM mini_progress_batch_corrections,report_window w WHERE created_at>=w.lo AND created_at<w.hi
+        UNION SELECT batch_id FROM mini_qolip_mileage_contributions,report_window w WHERE production_completed_at>=w.lo AND production_completed_at<w.hi
+    )
+), batches AS (
+    SELECT b.order_id AS oid, b.batch_id AS batch, b.session_id AS session,
+           coalesce(nullif(b.payload_json->>'stage_node_id',''),s.stage_node_id) AS node,
+           b.canonical_apparatus_id AS machine, p.worker, b.worker_display_name AS person,
+           b.worker_role AS role, b.production_started_at AS started, b.production_completed_at AS finished,
+           b.meters, b.gross, b.bobina_kg AS tare, b.net_kg AS net, b.diameter,
+           b.label_item_code AS item, b.qr_payload AS qr, b.wip_status AS wip,
+           b.current_location AS location, b.canonical_next_apparatus_id AS destination,
+           b.canonical_current_apparatus_id AS current_machine, b.parent_batch_id AS parent,
+           b.description AS note, b.total_waste AS waste, b.payload_json->>'total_waste_uom' AS unit,
+           b.rezka_bosma_waste AS printing, b.rezka_lamination_waste AS laminate, b.rezka_edge_waste AS edge,
+           b.lamination_print_leftover_rolls AS printed_left, b.lamination_film_leftover_rolls AS film_left,
+           b.return_ink_kg AS ink, b.payload_json->>'rezka_frame_issues' AS issues,
+           b.payload_json->>'qolip_code' AS plate, b.payload_json->>'rezka_kadr_count' AS frames
+    FROM quantities b JOIN producers p USING(batch_id) LEFT JOIN mini_order_run_sessions s USING(session_id)
+), materials AS (
+    SELECT r.order_id AS oid, r.canonical_apparatus_id AS machine, r.event_type AS kind, r.occurred_at AS at_time,
+           r.item_code AS item,r.item_name AS name,r.barcode,r.warehouse,r.qty_delta AS delta,r.uom AS unit,
+           r.actor_display_name AS person,coalesce(nullif(r.owner_ref,''),r.actor_ref) AS worker,
+           r.owner_display_name AS owner, r.stock_status_after AS status
+    FROM mini_raw_material_events r, report_window w
+    WHERE r.occurred_at >= w.lo AND r.occurred_at < w.hi AND nullif(r.order_id,'') IS NOT NULL
+), paint AS (
+    SELECT p.order_id AS oid,p.canonical_apparatus_id AS machine,p.created_at AS at_time,
+           p.sender_display_name AS person,p.sender_ref AS worker,p.status,
+           p.rasxot_mix_total,p.astatka_mix_total,p.rasxot_alcohol,p.astatka_alcohol,
+           p.final_used_alcohol,p.rasxot_pure_paint,p.astatka_pure_paint,p.final_used_paint
+    FROM mini_returned_paint_requests p, report_window w WHERE p.created_at>=w.lo AND p.created_at<w.hi
+), history AS (
+    SELECT b.order_id AS oid,b.canonical_apparatus_id AS machine,p.worker,b.worker_display_name AS producer,
+           b.batch_id AS batch,l.accepted_at AS at_time, 'Ombor qabuli' AS kind,l.paddon_code AS pallet,
+           l.warehouse,l.item_code AS item,l.qty,l.uom AS unit,l.accepted_by_display_name AS person,
+           NULL::text AS old_value,NULL::text AS new_value,NULL::text AS reason
+    FROM mini_paddon_receipt_lines l JOIN mini_progress_batches b ON b.batch_id=l.progress_batch_id JOIN producers p ON p.batch_id=b.batch_id, report_window w
+    WHERE l.accepted_at>=w.lo AND l.accepted_at<w.hi
+    UNION ALL
+    SELECT b.order_id,b.canonical_apparatus_id,p.worker,b.worker_display_name,b.batch_id,c.created_at,
+           'Tuzatish',NULL,NULL,b.label_item_code,NULL,NULL,c.actor_display_name,c.old_values::text,c.new_values::text,c.reason
+    FROM mini_progress_batch_corrections c JOIN mini_progress_batches b USING(batch_id) JOIN producers p USING(batch_id),report_window w
+    WHERE c.created_at>=w.lo AND c.created_at<w.hi
+    UNION ALL
+    SELECT e.order_id,NULL,NULL,NULL,NULL,e.created_at,'Buyurtma holati',NULL,NULL,NULL,NULL,NULL,
+           e.actor_display_name,e.from_status,e.to_status,e.reason
+    FROM mini_production_order_lifecycle_events e,report_window w WHERE e.created_at>=w.lo AND e.created_at<w.hi
+), leftovers AS (
+    SELECT order_id AS oid,canonical_apparatus_id AS machine,worker_ref AS worker,worker_display_name AS person,
+           to_at AS at_time,'Laminatsiya' AS kind,lamination_print_leftover_rolls AS printed_left,
+           lamination_film_leftover_rolls AS film_left,total_waste AS waste,NULL::numeric AS printing,
+           NULL::numeric AS laminate,NULL::numeric AS edge,description AS note
+    FROM mini_laminatsiya_astatka_reports, report_window w WHERE to_at>=w.lo AND to_at<w.hi
+    UNION ALL
+    SELECT order_id,canonical_apparatus_id,worker_ref,worker_display_name,to_at,'Rezka',NULL,NULL,total_waste,
+           rezka_bosma_waste,rezka_lamination_waste,rezka_edge_waste,description
+    FROM mini_rezka_astatka_reports,report_window w WHERE to_at>=w.lo AND to_at<w.hi
+    UNION ALL
+    SELECT order_id,apparatus,NULL,NULL,to_timestamp(to_at_unix),'Bosma',NULL,NULL,
+           (report_json->>'total_waste')::numeric,NULL,NULL,NULL,report_json->>'description'
+    FROM mini_bosma_astatka_reports,report_window w WHERE to_timestamp(to_at_unix)>=w.lo AND to_timestamp(to_at_unix)<w.hi
+), plates AS (
+    SELECT b.order_id AS oid, b.canonical_apparatus_id AS machine,p.worker,
+           b.worker_display_name AS person,b.batch_id AS batch,c.qolip_code_key AS code,c.meter AS meters
+    FROM mini_qolip_mileage_contributions c JOIN mini_progress_batches b USING(batch_id) JOIN producers p USING(batch_id),report_window w
+    WHERE c.production_completed_at>=w.lo AND c.production_completed_at<w.hi
+), included AS (
+    SELECT oid FROM batches UNION SELECT oid FROM events UNION SELECT oid FROM materials
+    UNION SELECT oid FROM history UNION SELECT oid FROM paint UNION SELECT oid FROM leftovers
+    UNION SELECT oid FROM plates
+    UNION SELECT id FROM mini_orders,report_window w WHERE created_at>=w.lo AND created_at<w.hi
+    UNION SELECT id FROM mini_production_maps,report_window w
+        WHERE order_id IS NOT NULL AND created_at<w.hi AND (created_at>=w.lo OR
+            (operational_status IN ('not_started','waiting_next_stage','ready','print_preflight','partially_completed')
+             AND lifecycle_status NOT IN ('cancelled','closed') AND operational_status_changed_at<w.hi))
+), ids AS (
+    SELECT oid FROM included WHERE nullif(oid,'') IS NOT NULL AND oid NOT LIKE 'training-%' AND oid NOT LIKE 'demo-%'
+), orders AS (
+    SELECT i.oid,coalesce(nullif(o.order_number,''),nullif(m.order_number,''),nullif(o.code,''),nullif(m.code,''),i.oid) AS number,
+           coalesce(o.customer_name,m.map_json->>'customer_name') AS customer,
+           coalesce(o.product_name,m.title) AS product,coalesce(o.product_code,m.product_code) AS item,
+           coalesce(o.kg::text,m.map_json->>'order_kg') AS kg,coalesce(o.width_mm,m.width_mm) AS width,
+           coalesce(o.roll_count,m.roll_count) AS rolls,coalesce(o.created_at,m.created_at) AS created,
+           coalesce(m.operational_status,o.status) AS status,m.lifecycle_status AS lifecycle,m.map_json AS map,
+           coalesce(m.map_json->>'image_id', o.calculation_json->>'image_id') AS image_id,
+           coalesce(o.code,m.code) AS code,
+           o.calculation_json#>>'{production_options,print_method}' AS method,
+           o.calculation_json->>'frame_count' AS frames,o.calculation_json->>'frame_product_size_mm' AS frame_size,
+           o.calculation_json->>'waste_percent' AS waste_percent,o.calculation_json->>'edge_allowance_mm' AS allowance,
+           coalesce(o.calculation_json->>'print_val_size_mm',m.map_json->>'print_val_size_mm') AS cylinder,
+           m.map_json->>'standard_print_side' AS side
+    FROM ids i LEFT JOIN mini_orders o ON o.id=i.oid LEFT JOIN mini_production_maps m ON m.id=i.oid
+), products AS (
+    SELECT p.order_id AS oid,p.item_code AS item,p.product_name AS product,p.material_display AS material,
+           p.color,p.layers_json AS layers,p.note
+    FROM mini_order_products p JOIN ids i ON p.order_id=i.oid
+), states AS (
+    SELECT t.oid,t.node,t.machine,t.state,t.at_time FROM transitions t JOIN ids USING(oid) WHERE t.next_at IS NULL
+)
+SELECT jsonb_build_object(
+    'generated',transaction_timestamp(), 'version',1,
+    'orders',coalesce((SELECT jsonb_agg(o ORDER BY o.number,o.oid) FROM orders o),'[]'),
+    'products',coalesce((SELECT jsonb_agg(p ORDER BY p.item) FROM products p),'[]'),
+    'states',coalesce((SELECT jsonb_agg(s) FROM states s),'[]'),
+    'batches',coalesce((SELECT jsonb_agg(b ORDER BY b.finished,b.batch) FROM batches b),'[]'),
+    'events',coalesce((SELECT jsonb_agg(e ORDER BY e.at_time) FROM events e),'[]'),
+    'materials',coalesce((SELECT jsonb_agg(m ORDER BY m.at_time) FROM materials m JOIN ids USING(oid)),'[]'),
+    'paint',coalesce((SELECT jsonb_agg(p ORDER BY p.at_time) FROM paint p JOIN ids USING(oid)),'[]'),
+    'history',coalesce((SELECT jsonb_agg(h ORDER BY h.at_time) FROM history h JOIN ids USING(oid)),'[]'),
+    'leftovers',coalesce((SELECT jsonb_agg(l ORDER BY l.at_time) FROM leftovers l JOIN ids USING(oid)),'[]'),
+    'plates',coalesce((SELECT jsonb_agg(p) FROM plates p JOIN ids USING(oid)),'[]')
+)

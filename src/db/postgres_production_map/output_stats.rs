@@ -54,17 +54,20 @@ pub(super) async fn load(
         "timezone": request.timezone.name(), "bucket": request.bucket,
         "as_of": utc_string(as_of), "quantity_basis": "latest_revision",
     });
-    let body: String = sqlx::query_scalar(include_str!("output_stats.sql"))
-        .bind(utc_string(request.from))
-        .bind(utc_string(request.to))
-        .bind(utc_string(as_of))
-        .bind(ids)
-        .bind(serde_json::to_value(&points).map_err(|_| OutputStatsError::StoreFailed)?)
-        .bind(Value::Array(apparatus.clone()))
-        .bind(metadata)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database_error)?;
+    let body: String = sqlx::query_scalar(concat!(
+        include_str!("output_quantities.sql"),
+        include_str!("output_stats.sql")
+    ))
+    .bind(utc_string(request.from))
+    .bind(utc_string(request.to))
+    .bind(utc_string(as_of))
+    .bind(ids)
+    .bind(serde_json::to_value(&points).map_err(|_| OutputStatsError::StoreFailed)?)
+    .bind(Value::Array(apparatus.clone()))
+    .bind(metadata)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(database_error)?;
     tx.commit().await.map_err(database_error)?;
     Ok(OutputStatsReport(body))
 }
