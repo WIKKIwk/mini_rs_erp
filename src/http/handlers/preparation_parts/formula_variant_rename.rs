@@ -8,6 +8,26 @@ pub async fn formula_variant_rename(
     store(&state)?.rename_formula_variant(&actor.ref_, target, &input.name).await.map(Json).map_err(error)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormulaVariantMaterialsUpdate {
+    variant_id: String,
+    additional_material_ids: Vec<String>,
+}
+
+pub async fn formula_variant_materials_update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<FormulaVariantMaterialsUpdate>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?
+        .update_formula_materials(&actor.ref_, &input.variant_id, &input.additional_material_ids)
+        .await
+        .map(Json)
+        .map_err(error)
+}
+
 pub async fn formula_variant_additives_update(
     State(state): State<AppState>,
     headers: HeaderMap,

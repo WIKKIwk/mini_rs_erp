@@ -77,6 +77,14 @@ impl PostgresPreparationStore {
                 'set_name',CASE WHEN v.material_only THEN '' ELSE
                     COALESCE(s.name,public.mini_preparation_formula_set_default_name(v.product_code)) END,
                 'material_id',v.material_id,
+                'additional_materials',COALESCE((
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'material_id',r.material_id,'material_name',r.material_name
+                    ) ORDER BY r.material_name,r.material_id)
+                    FROM mini_preparation_material_responsibilities r
+                    WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
+                      AND lower(r.material_id)=ANY(v.additional_material_ids)
+                ),'[]'::jsonb),
                 'can_create',EXISTS(SELECT 1 FROM mini_preparation_material_responsibilities r
                     WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
                       AND lower(r.material_id)=lower(v.material_id)),

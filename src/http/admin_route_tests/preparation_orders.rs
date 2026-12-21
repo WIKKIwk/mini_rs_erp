@@ -325,6 +325,30 @@ async fn material_recipe_is_saved_without_a_product_order() {
     let entry = &catalog["formulas"][0];
     assert_eq!(entry["id"], id);
     assert_eq!(entry["product_title"], "");
+    assert_eq!(entry["additional_materials"], json!([]));
+    let materials = format!("{prefix}/formula-variants/materials");
+    let share = json!({"variant_id":id,"additional_material_ids":["list-foil"]});
+    let (status, _) = call("PATCH", &materials, share.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let store = PostgresPreparationStore::new(fixture.pool.clone());
+    store.assign_responsibility(MaterialResponsibilityAssign {
+        principal_ref: MASTER.into(),
+        material_id: "list-foil".into(),
+    }).await.unwrap();
+    let (status, shared) = call("PATCH", &materials, share).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    assert_eq!(shared["additional_material_ids"], json!(["list-foil"]));
+    assert!(store.update_formula_materials(OTHER_MASTER, id, &[]).await.is_err());
+    let catalog = store.formula_catalog(MASTER).await.unwrap();
+    assert_eq!(catalog["formulas"].as_array().unwrap().len(), 1);
+    assert_eq!(catalog["formulas"][0]["id"], id);
+    assert_eq!(catalog["formulas"][0]["additional_materials"][0]["material_id"], "list-foil");
+    let (status, _) = call("PATCH", &materials, json!({
+        "variant_id":id,"additional_material_ids":[]
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    let restored = store.formula_catalog(MASTER).await.unwrap();
+    assert_eq!(restored["formulas"][0]["additional_materials"], json!([]));
     assert_eq!(entry["order_codes"], json!([]));
     assert_eq!(entry["shares_complete"], true);
     let (status, sets) = call("GET", &format!("{prefix}/formula-sets"), Value::Null).await;
@@ -895,9 +919,9 @@ async fn preparation_cpp_apparatus_combines_orders_only_in_the_all_tab() {
          INSERT INTO mini_preparation_apparatus_settings(owner_ref,settings_json)
             VALUES ('preparation-list-master','{\"worker_required\":true,\"mouth_width_min_m\":2.1,\"mouth_width_max_m\":2.5}');
          INSERT INTO mini_preparation_formula_variants(id,owner_ref,product_code,material_id,name)
-            VALUES ('cpp-foil-formula','preparation-list-master','cut-product','list-foil','Foil recipe');
+            VALUES ('cpp-foil-formula','preparation-list-master','cut-product','list-film','Foil recipe');
          INSERT INTO mini_preparation_formulas(variant_id,owner_ref,product_code,material_id,name,lines,share_percent)
-            VALUES ('cpp-foil-formula','preparation-list-master','cut-product','list-foil','A',
+            VALUES ('cpp-foil-formula','preparation-list-master','cut-product','list-film','A',
                     '[{\"item_code\":\"FOIL\",\"name\":\"Foil\",\"percent\":\"100\"}]',100);",
     ).execute(&fixture.pool).await.unwrap();
     let call = |method: &str, path: &str, body: Value| {
@@ -939,9 +963,14 @@ async fn preparation_cpp_apparatus_combines_orders_only_in_the_all_tab() {
     scoped_plan.as_object_mut().unwrap().remove("mixed_materials");
     assert_eq!(call("POST", submit, scoped_plan).await.0, StatusCode::CONFLICT);
 
+    // The recipe keeps its source identity while the plan records the selected target.
+    assert_eq!(call("POST", submit, plan.clone()).await.0, StatusCode::BAD_REQUEST);
+    preparation.update_formula_materials(MASTER, "cpp-foil-formula", &["list-foil".into()])
+        .await.unwrap();
     let (status, saved) = call("POST", submit, plan).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     let saved = &saved["job"]["plan"];
+    assert_eq!(saved["preparation_formula"]["material_id"], "list-foil");
     assert_eq!(saved["mixed_materials"], true);
     assert_eq!(saved["orders"].as_array().unwrap().len(), 2);
     assert_eq!(saved["preparation_formula"]["variant_id"], "cpp-foil-formula");

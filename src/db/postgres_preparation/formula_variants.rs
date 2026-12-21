@@ -35,7 +35,67 @@ pub(super) async fn variant_scope(
     ))
 }
 
+fn checked_formula_materials(
+    primary: &str,
+    additional: &[String],
+    assigned: &[String],
+) -> Result<Vec<String>, PreparationError> {
+    let primary = primary.trim().to_lowercase();
+    if primary.is_empty() || !assigned.contains(&primary) {
+        return Err(PreparationError::Forbidden);
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for value in additional {
+        let id = value.trim().to_lowercase();
+        if id.is_empty() || id == primary || ids.contains(&id) {
+            return Err(PreparationError::Invalid("Xomashyo tanlovi noto‘g‘ri"));
+        }
+        if !assigned.contains(&id) {
+            return Err(PreparationError::Forbidden);
+        }
+        ids.insert(id);
+    }
+    Ok(ids.into_iter().collect())
+}
+
 impl PostgresPreparationStore {
+    pub async fn update_formula_materials(
+        &self,
+        owner: &str,
+        variant: &str,
+        additional: &[String],
+    ) -> Result<Value, PreparationError> {
+        let mut tx = self.formula_write_transaction(owner).await?;
+        let primary: String = sqlx::query_scalar(
+            "SELECT material_id FROM mini_preparation_formula_variants
+             WHERE owner_ref=$1 AND id=$2 AND catalog_source_id IS NULL FOR UPDATE",
+        )
+        .bind(owner)
+        .bind(variant)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(PreparationError::Forbidden)?;
+        let assigned: Vec<String> = sqlx::query_scalar(
+            "SELECT lower(material_id) FROM mini_preparation_material_responsibilities
+             WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1",
+        )
+        .bind(owner)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ids = checked_formula_materials(&primary, additional, &assigned)?;
+        sqlx::query(
+            "UPDATE mini_preparation_formula_variants SET additional_material_ids=$3
+             WHERE owner_ref=$1 AND id=$2 AND additional_material_ids IS DISTINCT FROM $3",
+        )
+        .bind(owner)
+        .bind(variant)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(json!({"variant_id":variant,"additional_material_ids":ids}))
+    }
+
     pub async fn formula_variants(
         &self,
         owner: &str,
@@ -107,5 +167,35 @@ impl PostgresPreparationStore {
         ).bind(&id).bind(owner).fetch_one(&mut *tx).await?;
         tx.commit().await?;
         Ok(json!({"id":id,"name":name,"formula_code":formula_code,"product_code":code,"material_id":material}))
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn share_and_clear_without_changing_primary() {
+        let assigned = ["cpp".into(), "pe".into(), "pe-white".into()];
+        let extra = ["PE-white".into(), " PE ".into()];
+        assert_eq!(
+            checked_formula_materials("CPP", &extra, &assigned).unwrap(),
+            ["pe", "pe-white"]
+        );
+        assert!(checked_formula_materials("cpp", &[], &assigned).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reject_unassigned_primary_or_target_and_duplicate_ids() {
+        let assigned = ["cpp".into(), "pe".into()];
+        assert!(checked_formula_materials("other", &[], &assigned).is_err());
+        for ids in [
+            vec!["pe".into(), "other".into()],
+            vec!["cpp".into()],
+            vec!["pe".into(), "PE".into()],
+            vec!["".into()],
+        ] {
+            assert!(checked_formula_materials("cpp", &ids, &assigned).is_err());
+        }
     }
 }
