@@ -20,7 +20,7 @@ impl PostgresPreparationStore {
             "WITH listed_variants AS (
                 SELECT *, product_code=($4 || lower(material_id)) AS material_only
                 FROM mini_preparation_formula_variants
-                WHERE owner_ref=$1 AND catalog_source_id IS NULL
+                WHERE owner_ref=$1 AND catalog_source_id IS NULL AND archived_at IS NULL
                   AND ($2::text[] IS NULL OR product_code=ANY($2))
             ), recipe_scopes AS (
                 SELECT product_code,material_id FROM listed_variants WHERE NOT material_only

@@ -160,5 +160,18 @@ async fn check_formula_live(pool: PgPool, options: PgConnectOptions) {
         .unwrap();
     assert_eq!(patch["sets"], json!([]));
     assert_eq!(patch["formulas"][0]["formula_count"], 0);
+    let retired = store.delete_catalog_variant("prep-1", "one-a").await.unwrap();
+    assert_eq!(retired["archived"], true);
+    let archived = changed(&live, &mut wake, Some(&deletion.cursor)).await;
+    let patch = store.formula_library_rows("prep-1", archived.products.as_deref()).await.unwrap();
+    assert_eq!(patch["formulas"], json!([]));
+    let mut tx = runtime.begin().await.unwrap();
+    for (order, product, allowed) in [("order-target", "TARGET", true), ("new", "SOURCE", false)] {
+        let scope = formula_variant_orders::OrderRecipeScope::new("prep-1", order, product, "mat-a");
+        assert_eq!(formula_variant_orders::order_variant(&mut tx, &scope, "one-a").await.is_ok(), allowed);
+    }
+    tx.rollback().await.unwrap();
+    assert!(store.delete_catalog_variant("prep-1", "two-a").await.is_err());
+    assert_eq!(store.delete_catalog_variant("prep-1", "one-b").await.unwrap()["deleted"], true);
     runtime.close().await;
 }

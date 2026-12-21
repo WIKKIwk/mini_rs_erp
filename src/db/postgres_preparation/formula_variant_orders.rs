@@ -107,7 +107,7 @@ impl PostgresPreparationStore {
                     SELECT (f->>'share_percent')::numeric FROM jsonb_array_elements(r.formulas) f
                 ) shares
              ) counts
-             WHERE v.owner_ref=$1 AND (s.variant_id IS NOT NULL OR (
+             WHERE v.owner_ref=$1 AND (v.archived_at IS NULL OR s.is_pinned) AND (s.variant_id IS NOT NULL OR (
                  v.product_code=$2 AND v.material_id=$3 AND v.catalog_source_id IS NULL))
                AND NOT EXISTS (
                  SELECT 1 FROM mini_preparation_order_formula_exclusions x
@@ -185,7 +185,7 @@ impl PostgresPreparationStore {
                  LEFT JOIN mini_preparation_order_formula_selections s
                    ON s.owner_ref=v.owner_ref AND s.order_id=$5 AND s.variant_id=v.id
                    AND s.product_code=$2 AND s.material_id=$3
-                 WHERE v.owner_ref=$1 AND (s.variant_id IS NOT NULL OR (
+                 WHERE v.owner_ref=$1 AND (v.archived_at IS NULL OR s.is_pinned) AND (s.variant_id IS NOT NULL OR (
                     v.product_code=$2 AND v.material_id=$3 AND v.catalog_source_id IS NULL))
                    AND v.id<>$4 AND lower(COALESCE(s.display_name,v.name))=lower($6)
                    AND NOT EXISTS (
@@ -327,7 +327,7 @@ pub(super) async fn order_variant(
          LEFT JOIN mini_preparation_order_formula_selections s
            ON s.owner_ref=v.owner_ref AND s.variant_id=v.id AND s.order_id=$2
            AND s.product_code=$3 AND s.material_id=$4
-         WHERE v.owner_ref=$1 AND (
+         WHERE v.owner_ref=$1 AND (v.archived_at IS NULL OR s.is_pinned) AND (
             (v.id=$5 AND s.variant_id IS NOT NULL) OR (
                 v.product_code=$3 AND v.material_id=$4
                 AND (v.catalog_source_id IS NULL OR s.variant_id IS NOT NULL)

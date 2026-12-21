@@ -1,3 +1,18 @@
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogVariantDelete {
+    variant_id: String,
+}
+
+pub async fn formula_variant_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<CatalogVariantDelete>,
+) -> Result<Json<Value>, ApiError> {
+    let actor = authorize(&state, &headers).await?;
+    store(&state)?.delete_catalog_variant(&actor.ref_, &query.variant_id).await.map(Json).map_err(error)
+}
+
 pub async fn formula_variant_rename(
     State(state): State<AppState>,
     headers: HeaderMap,

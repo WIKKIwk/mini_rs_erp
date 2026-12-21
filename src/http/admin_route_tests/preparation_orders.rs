@@ -354,6 +354,18 @@ async fn material_recipe_is_saved_without_a_product_order() {
     let (status, sets) = call("GET", &format!("{prefix}/formula-sets"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{sets}");
     assert_eq!(sets["sets"], json!([]));
+
+    // Edits and catalog revisions alone do not make a recipe used.
+    let delete = format!("{prefix}/formula-variants?variant_id={id}");
+    assert!(store.delete_catalog_variant(OTHER_MASTER, id).await.is_err());
+    assert_eq!(store.formula_catalog(MASTER).await.unwrap(), restored);
+    let (status, result) = call("DELETE", &delete, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result, json!({"variant_id":id,"archived":false,"deleted":true}));
+    assert!(!sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mini_preparation_formula_variants WHERE id=$1)"
+    ).bind(id).fetch_one(&fixture.pool).await.unwrap());
+    assert!(store.delete_catalog_variant(MASTER, id).await.is_err());
     fixture.close().await;
 }
 
@@ -974,6 +986,16 @@ async fn preparation_cpp_apparatus_combines_orders_only_in_the_all_tab() {
     assert_eq!(saved["mixed_materials"], true);
     assert_eq!(saved["orders"].as_array().unwrap().len(), 2);
     assert_eq!(saved["preparation_formula"]["variant_id"], "cpp-foil-formula");
+    let (status, result) = call("DELETE",
+        "/v1/mobile/preparation/formula-variants?variant_id=cpp-foil-formula", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result, json!({"variant_id":"cpp-foil-formula","archived":true,"deleted":false}));
+    assert_eq!(preparation.formula_catalog(MASTER).await.unwrap()["formulas"], json!([]));
+    assert!(preparation.update_formula_materials(MASTER, "cpp-foil-formula", &[]).await.is_err());
+    let current: Value = sqlx::query_scalar(
+        "SELECT plan FROM mini_preparation_cutting_jobs WHERE plan #>> '{preparation_formula,variant_id}'='cpp-foil-formula'"
+    ).fetch_one(&fixture.pool).await.unwrap();
+    assert_eq!(current["preparation_formula"], saved["preparation_formula"]);
     fixture.close().await;
 }
 

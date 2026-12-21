@@ -19,7 +19,7 @@ impl PostgresPreparationStore {
             .filter_map(|entry| entry["id"].as_str().map(str::to_owned)).collect();
         let copies: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT id, request_id, catalog_source_id FROM mini_preparation_formula_variants
-             WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3",
+             WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND archived_at IS NULL",
         ).bind(owner).bind(product.trim()).bind(material.trim()).fetch_all(&self.pool).await?;
         let linked_sources: BTreeSet<_> = copies.iter()
             .filter(|(id, _, _)| linked.contains(id))
@@ -70,7 +70,7 @@ impl PostgresPreparationStore {
         let (source_product, source_material, source_name): (String, String, String) =
             sqlx::query_as(
                 "SELECT product_code, material_id, name FROM mini_preparation_formula_variants
-                 WHERE id=$1 AND owner_ref=$2 AND catalog_source_id IS NULL",
+                 WHERE id=$1 AND owner_ref=$2 AND catalog_source_id IS NULL AND archived_at IS NULL",
             )
             .bind(source)
             .bind(owner)
@@ -124,7 +124,7 @@ impl PostgresPreparationStore {
         let request_id = reuse_request_id(product, material, source);
         let previous: Option<String> = sqlx::query_scalar(
             "SELECT id FROM mini_preparation_formula_variants
-             WHERE owner_ref=$1 AND request_id=$2 AND product_code=$3 AND material_id=$4
+             WHERE owner_ref=$1 AND request_id=$2 AND archived_at IS NULL AND product_code=$3 AND material_id=$4
                AND ($5='' OR catalog_source_id IS NULL OR EXISTS (
                    SELECT 1 FROM mini_preparation_order_formula_selections s
                    WHERE s.owner_ref=$1 AND s.order_id=$5
@@ -182,7 +182,7 @@ impl PostgresPreparationStore {
         let mut suffix_number = 2;
         while sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM mini_preparation_formula_variants
-             WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND lower(name)=lower($4))",
+             WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND archived_at IS NULL AND lower(name)=lower($4))",
         )
         .bind(owner)
         .bind(product)

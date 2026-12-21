@@ -111,7 +111,7 @@ impl PostgresPreparationStore {
                     FROM mini_preparation_formulas f WHERE f.variant_id=v.id
                 ))
                 FROM mini_preparation_formula_variants v
-                WHERE v.owner_ref=$1 AND v.product_code=$2
+                WHERE v.owner_ref=$1 AND v.archived_at IS NULL AND v.product_code=$2
                   AND ((v.material_id=$3) OR (NOT $5 AND $4<>'' AND lower(v.material_id)=lower($3)))
                   AND ((v.id=$4 AND $4<>'') OR ($4='' AND v.is_default))
              ), jsonb_build_object('formulas','[]'::jsonb,'additives','[]'::jsonb))",

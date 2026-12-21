@@ -19,6 +19,8 @@ impl PostgresPreparationStore {
                        m.product_code
                 FROM mini_production_maps m
                 JOIN mini_preparation_formulas f ON f.product_code=m.product_code AND f.owner_ref=$1
+                JOIN mini_preparation_formula_variants v ON v.id=f.variant_id
+                  AND v.catalog_source_id IS NULL AND v.archived_at IS NULL
                 JOIN mini_preparation_material_responsibilities r
                   ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
                  AND lower(r.material_id)=lower(f.material_id)
@@ -70,7 +72,7 @@ impl PostgresPreparationStore {
                 ELSE '{}'::jsonb END
             FROM mini_preparation_formula_sets s
             JOIN mini_preparation_formulas f ON f.set_id=s.set_id
-            JOIN mini_preparation_formula_variants v ON v.id=f.variant_id AND v.catalog_source_id IS NULL
+            JOIN mini_preparation_formula_variants v ON v.id=f.variant_id AND v.catalog_source_id IS NULL AND v.archived_at IS NULL
             LEFT JOIN mini_preparation_material_responsibilities r
               ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=s.owner_ref
              AND lower(r.material_id)=lower(f.material_id)

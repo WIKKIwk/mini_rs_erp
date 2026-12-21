@@ -50,15 +50,8 @@ impl PostgresPreparationStore {
         let (code, material) = saved_scope(&input.product_code, &input.material_id)?;
         let name = input.formula_name()?;
         let normalized = input.normalized_lines()?;
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SET LOCAL lock_timeout = '5s'")
-            .execute(&mut *tx)
-            .await?;
+        let mut tx = self.formula_write_transaction(&actor.ref_).await?;
         let variant = super::formula_variants::variant_scope(&mut tx, &actor.ref_, code, material, variant_id, false).await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("preparation:formula:{}", actor.ref_))
-            .execute(&mut *tx)
-            .await?;
         let material_name_saved: String = sqlx::query_scalar(
             "SELECT material_name FROM mini_preparation_formulas
              WHERE owner_ref=$1 AND product_code=$2 AND material_id=$3 AND name=$4 AND variant_id=$5",

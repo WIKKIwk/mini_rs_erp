@@ -243,7 +243,7 @@ async fn cutting_formula_snapshot(
 ) -> Result<Value, PreparationError> {
     let (name, code, product): (String, String, String) = sqlx::query_as(
         "SELECT name, formula_code, product_code FROM mini_preparation_formula_variants
-         WHERE id=$1 AND owner_ref=$2 AND catalog_source_id IS NULL
+         WHERE id=$1 AND owner_ref=$2 AND catalog_source_id IS NULL AND archived_at IS NULL
            AND (lower(material_id)=lower($3) OR lower($3)=ANY(additional_material_ids))",
     )
     .bind(variant)
