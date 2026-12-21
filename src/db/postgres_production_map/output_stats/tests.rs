@@ -186,7 +186,13 @@ async fn output_stats_postgres_contracts() {
             "2026-10-19T10:00:00Z",
             json!({"action":"detach_roll","status":"roll_detached"}),
         ),
-        ("frame-a", "2026-10-19T11:00:00Z", json!({})),
+        (
+            "frame-a",
+            "2026-10-19T11:00:00Z",
+            json!({"payload_json":{"gross_qty":10.0,"source_input_links":[
+                {"input_batch_id":"start"},{"input_batch_id":"detach"}
+            ]}}),
+        ),
         ("frame-b", "2026-10-19T11:00:00Z", json!({})),
         ("at-to", "2026-10-20T19:00:00Z", json!({})),
         (
@@ -235,6 +241,9 @@ async fn output_stats_postgres_contracts() {
     let exported = export["batches"].as_array().unwrap();
     assert_eq!(exported.len(), 5);
     assert!(exported.iter().all(|row| row["worker"] == "stats-worker"));
+    let frame = exported.iter().find(|row| row["batch"] == "frame-a").unwrap();
+    assert_eq!(frame["inputs"].as_array().unwrap().len(), 2);
+    assert_eq!(frame["net"].as_f64(), Some(9.0));
     assert_eq!(export["orders"][0]["stages"][0]["machine"], CUT);
     assert_eq!(export["orders"][0]["stages"][0]["final"], true);
     assert!(export["orders"][0]["map"].is_null());
