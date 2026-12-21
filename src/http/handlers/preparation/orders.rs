@@ -345,6 +345,8 @@ struct OrderRow {
     document_order_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cutting: Option<CuttingDimensions>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    material_layers: Vec<crate::db::postgres_preparation::orders::PreparationOrderMaterialLayer>,
 }
 
 struct CompactRows {
@@ -419,6 +421,7 @@ fn row(map: &ProductionMapDefinition, position: usize) -> OrderRow {
         position,
         document_order_number: None,
         cutting: None,
+        material_layers: Vec::new(),
     }
 }
 

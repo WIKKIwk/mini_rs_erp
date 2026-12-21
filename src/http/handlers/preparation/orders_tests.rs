@@ -61,6 +61,23 @@ fn preparation_live_uses_checkpoints_for_unrelated_production_revisions() {
 }
 
 #[test]
+fn preparation_live_delta_updates_layers_when_queued_metres_become_ready() {
+    let rows = |ready: i32| {
+        json!([{
+            "id": "order-1", "position": 1,
+            "material_layers": [{
+                "material_name": "CPP", "micron": 12,
+                "ready_m": ready, "queued_m": 100 - ready, "remaining_m": 20
+            }]
+        }])
+    };
+    let before = window("old", 1, rows(0));
+    let after = window("new", 2, rows(50));
+    let delta = list_live_frame(Some(&before), after, &live_query("old"));
+    assert_eq!(delta["upserts"], rows(50));
+}
+
+#[test]
 fn preparation_live_delta_retains_exact_prefix_order_and_changed_positions() {
     let before = window(
         "old",

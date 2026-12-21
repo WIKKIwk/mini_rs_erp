@@ -12,7 +12,7 @@ pub(super) struct Allocation {
     job_id: i64,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, PartialEq, serde::Serialize)]
 pub(crate) struct LayerProgress {
     pub status: &'static str,
     pub ready_m: f64,

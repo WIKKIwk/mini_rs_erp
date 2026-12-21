@@ -6,7 +6,7 @@ use crate::core::production_map::ProductionMapDefinition;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct PreparationOrderMaterialLayer {
     #[serde(flatten)]
     progress: Option<super::order_progress::LayerProgress>,

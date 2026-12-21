@@ -190,6 +190,9 @@ async fn read_list(
                         return None;
                     }
                     let mut row = row(&candidate.map, index + 1);
+                    if query.phase.is_some() {
+                        row.material_layers.clone_from(&candidate.layers);
+                    }
                     if scope.with_cutting() {
                         row.cutting = Some(CuttingDimensions {
                             remaining_m: query.phase.as_ref().map(|_| candidate.progress.remaining.clone()),
