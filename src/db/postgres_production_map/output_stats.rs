@@ -55,6 +55,9 @@ pub(super) async fn load(
         "as_of": utc_string(as_of), "quantity_basis": "latest_revision",
     });
     let body: String = sqlx::query_scalar(concat!(
+        "WITH scoped_batches AS NOT MATERIALIZED (
+            SELECT * FROM mini_progress_batches WHERE canonical_apparatus_id = ANY($4::text[])
+        )",
         include_str!("output_quantities.sql"),
         include_str!("output_stats.sql")
     ))

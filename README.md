@@ -220,6 +220,7 @@ PostgreSQL behavior also have focused Rust test suites.
 - [Lamination remainder labels](docs/lamination-remainder-labels.md)
 - [Warehouse QR receiving](docs/warehouse-qr-preview.md)
 - [Production output chart API](docs/production-output-stats.md)
+- [Production report files](docs/production-report.md)
 
 ## License
 

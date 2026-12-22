@@ -53,7 +53,7 @@ mod move_run;
 mod opening_wip;
 mod output_stats;
 mod report;
-pub use report::production_report;
+pub use report::report_routes;
 pub use output_stats::production_map_output_stats;
 mod order_control;
 mod order_scan_bootstrap;

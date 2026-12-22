@@ -1,13 +1,12 @@
 -- All values and totals share this one snapshot/pipeline. batch_id is the
 -- primary key; no session/event/paddon join can multiply physical outputs.
-WITH eligible AS MATERIALIZED (
+, eligible AS MATERIALIZED (
     SELECT b.*,
            (production_completed_at IS NOT NULL AND isfinite(production_completed_at)
             AND production_completed_at > to_timestamp(0)
             AND COALESCE(payload_json #>> '{production_timing_source,completion}', '') <> 'unknown') AS timed
-    FROM mini_progress_batches b
-    WHERE canonical_apparatus_id = ANY($4::text[])
-      AND COALESCE(payload_json->>'origin', '') <> 'layer_remainder'
+    FROM scoped_batches b
+    WHERE COALESCE(payload_json->>'origin', '') <> 'layer_remainder'
       AND wip_status <> 'peremotka'
       AND order_id NOT LIKE 'training-%' AND order_id NOT LIKE 'demo-%'
       AND ((action = 'pause' AND status IN ('paused', 'resumed'))

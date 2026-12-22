@@ -272,6 +272,27 @@ fn resolve_local(
 }
 
 impl ProductionMapService {
+    pub async fn production_report_for(
+        &self,
+        from: &str,
+        until: &str,
+        ids: &[String],
+        matches: bool,
+        workers: bool,
+    ) -> Result<serde_json::Value, super::ProductionMapError> {
+        let mut data = self
+            .store
+            .production_report_for(from, until, ids, matches, workers)
+            .await?;
+        if !ids.is_empty()
+            && let Some(orders) = data["orders"].as_array_mut()
+        {
+            let selected: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+            orders.retain(|o| o["oid"].as_str().is_some_and(|id| selected.contains(id)));
+        }
+        Ok(data)
+    }
+
     pub async fn production_report(
         &self,
         from: &str,

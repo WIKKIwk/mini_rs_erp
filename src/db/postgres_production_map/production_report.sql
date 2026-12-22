@@ -12,7 +12,7 @@
            lead(e.created_at) OVER (PARTITION BY e.order_id,e.stage_node_id,e.canonical_apparatus_id
                                     ORDER BY e.created_at,e.id) AS next_at
     FROM mini_queue_action_events e, report_window w
-    WHERE e.created_at < w.hi AND e.order_id NOT LIKE 'training-%' AND e.order_id NOT LIKE 'demo-%'
+    WHERE (cardinality($4::text[])=0 OR e.order_id=ANY($4)) AND e.created_at < w.hi AND e.order_id NOT LIKE 'training-%' AND e.order_id NOT LIKE 'demo-%'
 ), events AS (
     SELECT t.*, greatest(t.at_time,w.lo) AS since, least(t.next_at,w.hi) AS until,
            t.at_time < w.lo AS carried
@@ -35,7 +35,7 @@
                  AND b.created_at>=a.valid_from AND (b.created_at<a.valid_to OR a.valid_to IS NULL)
                ORDER BY a.valid_from DESC LIMIT 1),b.worker_ref) AS worker
     FROM mini_progress_batches b LEFT JOIN mini_order_run_sessions s USING(session_id)
-    WHERE b.batch_id IN (
+    WHERE (cardinality($4::text[])=0 OR b.order_id=ANY($4)) AND b.batch_id IN (
         SELECT progress_batch_id FROM pallet_moves UNION
         SELECT batch_id FROM quantities
         UNION SELECT progress_batch_id FROM mini_paddon_receipt_lines,report_window w WHERE accepted_at>=w.lo AND accepted_at<w.hi
@@ -155,7 +155,7 @@
             (operational_status IN ('not_started','waiting_next_stage','ready','print_preflight','partially_completed')
              AND lifecycle_status NOT IN ('cancelled','closed') AND operational_status_changed_at<w.hi))
 ), ids AS (
-    SELECT oid FROM included WHERE nullif(oid,'') IS NOT NULL AND oid NOT LIKE 'training-%' AND oid NOT LIKE 'demo-%'
+    SELECT oid FROM included WHERE (cardinality($4::text[])=0 OR oid=ANY($4)) AND nullif(oid,'') IS NOT NULL AND oid NOT LIKE 'training-%' AND oid NOT LIKE 'demo-%'
 ), orders AS (
     SELECT i.oid,coalesce(nullif(o.order_number,''),nullif(m.order_number,''),nullif(o.code,''),nullif(m.code,''),i.oid) AS number,
            coalesce(o.customer_name,m.map_json->>'customer_name') AS customer,
@@ -179,21 +179,41 @@
 ), states AS (
     SELECT t.oid,t.node,t.machine,t.state,t.at_time FROM transitions t JOIN ids USING(oid) WHERE t.next_at IS NULL
 )
-SELECT jsonb_build_object(
+-- Filtering returns route and participation keys only, never the roll payloads.
+-- JSON text avoids re-encoding each array as jsonb and then back to text.
+SELECT (CASE WHEN $5::boolean THEN json_build_object(
+    'orders', (SELECT json_agg(json_build_object('oid',oid,'map',map) ORDER BY number,oid) FROM orders),
+    'states', (SELECT json_agg(s) FROM states s),
+    'batches', (SELECT json_agg(b) FROM (SELECT DISTINCT oid,machine,node,worker FROM batches) b),
+    'events', (SELECT json_agg(e) FROM (SELECT DISTINCT oid,machine,node,worker,role FROM events) e),
+    'materials', CASE WHEN $6::boolean THEN (SELECT json_agg(a) FROM (
+        SELECT oid,machine,node,worker FROM history
+        UNION SELECT oid,machine,NULL,worker FROM materials
+        UNION SELECT oid,machine,NULL,worker FROM leftovers
+        UNION SELECT oid,machine,node,worker FROM plates
+        UNION SELECT oid,machine,node,worker FROM pallets
+        UNION SELECT oid,machine,node,worker FROM scans
+    ) a WHERE nullif(worker,'') IS NOT NULL) END,
+    'sessions', CASE WHEN $6::boolean THEN (SELECT json_agg(a) FROM (
+        SELECT oid,machine,node,worker,role FROM sessions
+        UNION SELECT oid,machine,NULL,worker,role FROM paint
+        UNION SELECT oid,machine,node,worker,role FROM waste_bins
+    ) a WHERE nullif(worker,'') IS NOT NULL) END
+) ELSE json_build_object(
     'generated',transaction_timestamp(), 'version',1,
     'from',$1::text,'until',$2::text,
-    'sessions',coalesce((SELECT jsonb_agg(s ORDER BY s.started,s.session) FROM sessions s JOIN ids USING(oid)),'[]'),
-    'pallets',coalesce((SELECT jsonb_agg(p ORDER BY p.at_time,p.movement_id) FROM pallets p JOIN ids USING(oid)),'[]'),
-    'waste_bins',coalesce((SELECT jsonb_agg(b ORDER BY b.at_time) FROM waste_bins b JOIN ids USING(oid)),'[]'),
-    'scans',coalesce((SELECT jsonb_agg(s ORDER BY s.linked) FROM scans s JOIN ids USING(oid)),'[]'),
-    'orders',coalesce((SELECT jsonb_agg(o ORDER BY o.number,o.oid) FROM orders o),'[]'),
-    'products',coalesce((SELECT jsonb_agg(p ORDER BY p.item) FROM products p),'[]'),
-    'states',coalesce((SELECT jsonb_agg(s) FROM states s),'[]'),
-    'batches',coalesce((SELECT jsonb_agg(b ORDER BY b.finished,b.batch) FROM batches b),'[]'),
-    'events',coalesce((SELECT jsonb_agg(e ORDER BY e.at_time) FROM events e),'[]'),
-    'materials',coalesce((SELECT jsonb_agg(m ORDER BY m.at_time) FROM materials m JOIN ids USING(oid)),'[]'),
-    'paint',coalesce((SELECT jsonb_agg(p ORDER BY p.at_time) FROM paint p JOIN ids USING(oid)),'[]'),
-    'history',coalesce((SELECT jsonb_agg(h ORDER BY h.at_time) FROM history h JOIN ids USING(oid)),'[]'),
-    'leftovers',coalesce((SELECT jsonb_agg(l ORDER BY l.at_time) FROM leftovers l JOIN ids USING(oid)),'[]'),
-    'plates',coalesce((SELECT jsonb_agg(p) FROM plates p JOIN ids USING(oid)),'[]')
-)
+    'sessions',coalesce((SELECT json_agg(s ORDER BY s.started,s.session) FROM sessions s JOIN ids USING(oid)),'[]'),
+    'pallets',coalesce((SELECT json_agg(p ORDER BY p.at_time,p.movement_id) FROM pallets p JOIN ids USING(oid)),'[]'),
+    'waste_bins',coalesce((SELECT json_agg(b ORDER BY b.at_time) FROM waste_bins b JOIN ids USING(oid)),'[]'),
+    'scans',coalesce((SELECT json_agg(s ORDER BY s.linked) FROM scans s JOIN ids USING(oid)),'[]'),
+    'orders',coalesce((SELECT json_agg(o ORDER BY o.number,o.oid) FROM orders o),'[]'),
+    'products',coalesce((SELECT json_agg(p ORDER BY p.item) FROM products p),'[]'),
+    'states',coalesce((SELECT json_agg(s) FROM states s),'[]'),
+    'batches',coalesce((SELECT json_agg(b ORDER BY b.finished,b.batch) FROM batches b),'[]'),
+    'events',coalesce((SELECT json_agg(e ORDER BY e.at_time) FROM events e),'[]'),
+    'materials',coalesce((SELECT json_agg(m ORDER BY m.at_time) FROM materials m JOIN ids USING(oid)),'[]'),
+    'paint',coalesce((SELECT json_agg(p ORDER BY p.at_time) FROM paint p JOIN ids USING(oid)),'[]'),
+    'history',coalesce((SELECT json_agg(h ORDER BY h.at_time) FROM history h JOIN ids USING(oid)),'[]'),
+    'leftovers',coalesce((SELECT json_agg(l ORDER BY l.at_time) FROM leftovers l JOIN ids USING(oid)),'[]'),
+    'plates',coalesce((SELECT json_agg(p) FROM plates p JOIN ids USING(oid)),'[]')
+) END)::text

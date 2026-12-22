@@ -37,6 +37,10 @@ macro_rules! postgres_map_catalog {
             async fn update_qolip_start_settings(&self, enabled: bool, actor: &QueueActionActor) -> Result<crate::core::production_map::QolipStartSettings, ProductionMapError> {
                 qolip_start_settings::update(&self.pool, enabled, actor).await
             }
+            async fn production_report_for(&self, from: &str, until: &str, ids: &[String], matches: bool, workers: bool) -> Result<serde_json::Value, ProductionMapError> {
+                production_report::load_for(&self.pool, from, until, ids, matches, workers).await
+            }
+
             async fn production_report(&self, from: &str, until: &str) -> Result<serde_json::Value, ProductionMapError> {
                 production_report::load(&self.pool, from, until).await
             }

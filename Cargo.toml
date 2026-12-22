@@ -9,6 +9,7 @@ readme = "README.md"
 
 [workspace]
 members = [
+    "crates/mini_rs_reports",
     "crates/mini_rs_apparatus_contract",
     "crates/mini_rs_domain_types",
     "crates/mini_rs_gateway",
@@ -27,6 +28,7 @@ sonic-json-research = ["sonic-json"]
 verification = ["dep:tower"]
 
 [dependencies]
+mini_rs_reports = { path = "crates/mini_rs_reports" }
 deltasync = { git = "https://github.com/WIKKIwk/deltasync.git", rev = "b9d0d27540fe5662453bb72a5b654e1613f7a4f5", default-features = false, features = ["postgres"] }
 mini_rs_apparatus_contract = { path = "crates/mini_rs_apparatus_contract" }
 mini_rs_domain_types = { path = "crates/mini_rs_domain_types" }

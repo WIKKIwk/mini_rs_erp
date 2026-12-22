@@ -22,7 +22,10 @@ impl ProductionMapStorePort for ReportOnlyStore {
         from: &str,
         until: &str,
     ) -> Result<serde_json::Value, ProductionMapError> {
-        Ok(serde_json::json!({"from":from,"until":until}))
+        Ok(serde_json::json!({"from":from,"until":until,
+            "orders":[{"oid":"a","number":"001","stages":[{"machine":"m","node":"n","final":true}]},{"oid":"b"}],
+            "batches":[{"oid":"a","machine":"m","node":"n","worker":"w","person":"Worker","finished":from,"batch":"one","net":4}]
+        }))
     }
 
     async fn output_stats(
@@ -285,4 +288,119 @@ async fn production_report_is_management_only_and_validates_tashkent_dates() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
+}
+
+#[tokio::test]
+async fn production_report_server_files_are_private_scoped_and_reusable() {
+    let (state, _, admin, operator, _) = fixture().await;
+    let brigader = session_for(&state, PrincipalRole::Brigader, "other-report-user").await;
+    let router = build_router(state.clone());
+    let base = "/v1/mobile/admin/production-maps/production-report";
+    let exports = format!("{base}/exports");
+    let query =
+        serde_json::json!({"from":"2026-10-01","to":"2026-10-31","conditions":[{"workers":["w"]}]});
+    let mut body = query.clone();
+    body["format"] = serde_json::json!("Excel");
+    body["order_ids"] = serde_json::json!(["a"]);
+    let submit = |token: &str, body: &serde_json::Value| {
+        router.clone().oneshot(request_with_body(
+            "POST",
+            &exports,
+            token,
+            &body.to_string(),
+        ))
+    };
+    for (token, code) in [
+        ("", StatusCode::UNAUTHORIZED),
+        (&operator[..], StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(submit(token, &body).await.unwrap().status(), code);
+    }
+    for (k, v) in [
+        ("from", "2026-11-01"),
+        ("format", "SQL"),
+        ("author", "someone"),
+    ] {
+        let mut bad = body.clone();
+        bad[k] = serde_json::json!(v);
+        assert_eq!(
+            submit(&admin, &bad).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "POST",
+            &format!("{base}/matches"),
+            &brigader,
+            &query.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        json_body(response).await,
+        serde_json::json!({"order_ids":["a"]})
+    );
+    let response = submit(&admin, &body).await.unwrap();
+    assert!(response.status().is_success());
+    let mut job = json_body(response).await;
+    let path = format!("{exports}/{}", job["id"].as_str().unwrap());
+    let get = |url: &str, token: &str| router.clone().oneshot(request("GET", url, token));
+    if job["status"] == "preparing" {
+        job = json_body(get(&path, &admin).await.unwrap()).await;
+    }
+    assert_eq!(job["status"], "ready", "{job}");
+    assert_eq!(job["files"].as_array().unwrap().len(), 1);
+    assert_eq!(job["files"][0]["worker"], "Worker");
+    assert!(job.get("batches").is_none());
+    assert_eq!(
+        json_body(submit(&admin, &body).await.unwrap()).await["id"],
+        job["id"]
+    );
+    let file = format!("{path}/files/0");
+    for url in [&file, &path] {
+        assert_eq!(
+            get(url, &operator).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            get(url, &brigader).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        get(&format!("{path}/files/1"), &admin)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let response = get(&file, &admin).await.unwrap();
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(bytes.starts_with(b"PK"));
+    assert_eq!(
+        bytes.len(),
+        job["files"][0]["size"].as_u64().unwrap() as usize
+    );
+    state.production_maps.notify_live();
+    assert_ne!(
+        json_body(submit(&admin, &body).await.unwrap()).await["id"],
+        job["id"]
+    );
+    body["order_ids"] = serde_json::json!(["missing"]);
+    let mut empty = json_body(submit(&brigader, &body).await.unwrap()).await;
+    if empty["status"] == "preparing" {
+        empty = json_body(
+            get(
+                &format!("{exports}/{}", empty["id"].as_str().unwrap()),
+                &brigader,
+            )
+            .await
+            .unwrap(),
+        )
+        .await;
+    }
+    assert_eq!(empty["files"], serde_json::json!([]), "{empty}");
 }
