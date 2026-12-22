@@ -250,7 +250,9 @@ fn saved_print_request(
         driver_url: input.driver_url.clone(),
         epc: text("barcode"),
         item_code: text("item_code"),
-        item_name: split_item_name(&text("item_name"), &text("width_mm"), &text("micron")),
+        item_name: split_output_name(
+            &text("item_name"), &text("width_mm"), &text("micron"), output.get("lanes"),
+        ),
         warehouse: text("warehouse"),
         executor_name: executor.to_owned(),
         label_kind: "material_product".into(),
@@ -291,6 +293,20 @@ mod tests {
             (3.5, 0.5, Some(3.0))
         );
         assert!(print.tare_enabled);
+        for (lanes, expected) in [
+            (json!([{"code":"Hadavoy"}]), "Hadavoy · BOPP METAL 350/12"),
+            (json!([{"code":"Hadavoy"},{"code":"Hadavoy"}]), "Hadavoy · BOPP METAL 350/12"),
+            (json!([{"code":"Hadavoy"},{"code":"8970","order_id":"o"}]), "BOPP METAL 350/12"),
+            (json!([{"code":"Hadavoy","order_id":"o"}]), "BOPP METAL 350/12"),
+            (json!([{"code":"Variant 1"}]), "BOPP METAL 350/12"),
+        ] {
+            output["lanes"] = lanes;
+            let label = saved_print_request(&input, &output, "Cutter").unwrap();
+            assert_eq!(label.item_name, expected);
+            output["item_name"] = json!(label.item_name);
+            assert_eq!(saved_print_request(&input, &output, "Cutter").unwrap().item_name, expected);
+            output["item_name"] = json!("BOPP METAL 700/12");
+        }
         output["gross_kg"] = json!("4");
         assert!(saved_print_request(&input, &output, "Cutter").is_err());
         output.as_object_mut().unwrap().remove("gross_kg");

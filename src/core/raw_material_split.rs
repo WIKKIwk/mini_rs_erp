@@ -56,6 +56,28 @@ pub struct WeighedOutput {
     pub length_m: Option<i64>,
 }
 
+/// Only a roll made entirely of unassigned Hadavoy lanes is stock.
+pub(crate) fn split_output_name(
+    name: &str,
+    width: &str,
+    micron: &str,
+    lanes: Option<&serde_json::Value>,
+) -> String {
+    const PREFIX: &str = "Hadavoy · ";
+    let hadavoy = lanes.and_then(|v| v.as_array()).is_some_and(|rows| {
+        !rows.is_empty() && rows.iter().all(|lane| {
+            lane["code"] == "Hadavoy"
+                && (lane["order_id"].is_null() || lane["order_id"] == "")
+        })
+    });
+    let item = split_item_name(name, width, micron);
+    if hadavoy && !item.starts_with(PREFIX) {
+        format!("{PREFIX}{item}")
+    } else {
+        item
+    }
+}
+
 pub fn split_item_name(name: &str, width: &str, micron: &str) -> String {
     let name = name.trim();
     let mut base = name;

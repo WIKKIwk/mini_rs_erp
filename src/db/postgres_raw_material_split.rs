@@ -905,7 +905,6 @@ impl PostgresRawMaterialSplitStore {
         for (index, (line, requested)) in quantities.iter().zip(&input.outputs).enumerate() {
             let kg = line.kg;
             let width = decimal_text(line.width_mm);
-            let output_name = split_item_name(name, &width, micron);
             let barcode = epcs.next_epc();
             let stock_id = format!("raw:{}", barcode.to_lowercase());
             let length_m = line.length_m.map(decimal_text);
@@ -914,7 +913,6 @@ impl PostgresRawMaterialSplitStore {
             output_map.insert("barcode".into(), json!(barcode));
             output_map.insert("warehouse".into(), json!(warehouse));
             output_map.insert("item_code".into(), json!(code));
-            output_map.insert("item_name".into(), json!(output_name));
             output_map.insert("kg".into(), json!(decimal_text(kg)));
             output_map.insert("width_mm".into(), json!(width));
             output_map.insert("micron".into(), json!(micron));
@@ -952,6 +950,8 @@ impl PostgresRawMaterialSplitStore {
                     payload["requires_rezka"] = json!(true);
                 }
             }
+            let output_name = split_output_name(name, &width, micron, output_map.get("lanes"));
+            output_map.insert("item_name".into(), json!(output_name));
             sqlx::query("INSERT INTO mini_raw_material_stock
                 (id,warehouse,item_code,item_name,barcode,qty,width_mm,micron,length_m,uom,status,source_receipt_id,payload_json)
                 VALUES ($1,$2,$3,$4,$5,$6::text::numeric,$7::text::numeric,$8::text::numeric,$9::text::numeric,'kg','available',$10,$11)")
