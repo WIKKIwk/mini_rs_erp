@@ -63,6 +63,20 @@ struct IndexedOrder {
     phase: &'static str,
     search: String,
     microns: BTreeSet<u32>,
+    partial_microns: BTreeSet<u32>,
+}
+
+impl IndexedOrder {
+    // A partial order retains its production status and cannot be marked as cut.
+    fn phase_microns(&self, phase: &str) -> Option<&BTreeSet<u32>> {
+        if self.phase == phase {
+            Some(&self.microns)
+        } else if phase == "free" && self.phase == "active" && !self.partial_microns.is_empty() {
+            Some(&self.partial_microns)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Default)]
@@ -99,8 +113,8 @@ impl PhaseIndex {
                         && let Some(view) = &mut self.view
                     {
                         view.version.clear();
-                        if old.phase == view.phase {
-                            for micron in old.microns {
+                        if let Some(microns) = old.phase_microns(&view.phase) {
+                            for &micron in microns {
                                 if let Some(count) = view.counts.get_mut(&micron) {
                                     *count -= 1;
                                     if *count == 0 {
@@ -155,6 +169,7 @@ impl PhaseIndex {
                     row,
                     phase: candidate.progress.phase,
                     microns: candidate.microns,
+                    partial_microns: candidate.progress.partial_microns,
                 },
             );
             if let Some(view) = &mut self.view {
@@ -188,15 +203,14 @@ impl PhaseIndex {
         let mut hash = Sha256::new();
         for (index, (rank, entry)) in self.orders.iter_mut().enumerate() {
             if reset || entry.visible.is_none() {
-                let in_phase = entry.phase == phase;
-                if in_phase {
-                    for micron in &entry.microns {
+                let in_phase = entry.phase_microns(phase);
+                if let Some(microns) = in_phase {
+                    for micron in microns {
                         *view.counts.entry(*micron).or_default() += 1;
                     }
                 }
                 entry.visible = Some(
-                    in_phase
-                        && query.micron.is_none_or(|m| entry.microns.contains(&m))
+                    in_phase.is_some_and(|microns| query.micron.is_none_or(|m| microns.contains(&m)))
                         && entry.search.contains(&query.search),
                 );
             }
@@ -296,6 +310,11 @@ async fn read_phase_list(
             .iter()
             .map(|(position, key)| {
                 let mut row = index.orders[key].row.clone();
+                if phase == "free" && index.orders[key].phase == "active"
+                    && let Some(cutting) = &mut row.cutting
+                {
+                    cutting.microns.clone_from(&index.orders[key].partial_microns);
+                }
                 row.position = *position;
                 row
             })

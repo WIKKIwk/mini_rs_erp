@@ -25,6 +25,7 @@ pub(crate) struct Progress {
     pub layers: Vec<LayerProgress>,
     pub phase: &'static str,
     pub remaining: BTreeMap<u32, f64>,
+    pub partial_microns: std::collections::BTreeSet<u32>,
     pub last_job: i64,
 }
 
@@ -115,12 +116,16 @@ pub(super) fn calculate(
     }
     let mut complete = !demand.is_empty() && base > 0.;
     let mut remaining = BTreeMap::<u32, f64>::new();
+    let mut partial_microns = std::collections::BTreeSet::new();
     for (layer, total) in &demand {
         complete &= ready.get(layer).copied().unwrap_or_default() + 1e-7 >= *total;
         if selected.is_some_and(|id| id != layer.0) {
             continue;
         }
         let left = total - covered.get(layer).copied().unwrap_or_default();
+        if layer.1 > 0 && left > 1e-7 && left < *total {
+            partial_microns.insert(layer.1);
+        }
         // A mixed plan has one order entry per micron. Do not merge distinct
         // materials into a single film run.
         let value = remaining.entry(layer.1).or_default();
@@ -166,6 +171,7 @@ pub(super) fn calculate(
             "free"
         },
         remaining,
+        partial_microns,
         last_job: jobs.iter().map(|j| j.job_id).max().unwrap_or_default(),
     }
 }
@@ -201,6 +207,19 @@ mod tests {
             wide,
             job_id: 1,
         }
+    }
+
+    #[test]
+    fn order_progress_keeps_only_partially_allocated_microns_available_for_replanning() {
+        let layers = [("pe".into(), 20), ("cpp".into(), 30)];
+        let partial = [job("pe", 1200., 0., 0.)];
+        let progress = calculate(&layers, Some(2000.), &partial, None);
+        assert_eq!(progress.phase, "active");
+        assert_eq!(progress.remaining[&20], 800.);
+        assert_eq!(progress.partial_microns, [20].into());
+        assert!(calculate(&layers, Some(2000.), &partial, Some("cpp")).partial_microns.is_empty());
+        let full = [job("pe", 1200., 0., 0.), job("pe", 800., 0., 0.)];
+        assert!(calculate(&layers, Some(2000.), &full, None).partial_microns.is_empty());
     }
 
     #[test]

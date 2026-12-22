@@ -215,6 +215,24 @@ fn preparation_order_material_selection_uses_only_assigned_ids() {
 }
 
 #[test]
+fn preparation_partial_order_is_selectable_in_free_and_still_tracked_in_active() {
+    let map: ProductionMapDefinition = serde_json::from_value(json!({
+        "id":"zakaz-partial","title":"Order","product_code":"PRODUCT-42",
+        "nodes":[{"id":"end","kind":"end","title":"Film"}],"edges":[]
+    })).unwrap();
+    let mut entry = IndexedOrder {
+        row: row(&map, 1), fingerprint: String::new(), visible: None,
+        phase: "active", search: String::new(),
+        microns: [20, 30].into(), partial_microns: [20].into(),
+    };
+    assert_eq!(entry.phase_microns("free"), Some(&[20].into()));
+    assert_eq!(entry.phase_microns("active"), Some(&[20, 30].into()));
+    assert_eq!(entry.phase_microns("ready"), None);
+    entry.partial_microns.clear();
+    assert_eq!(entry.phase_microns("free"), None);
+}
+
+#[test]
 fn preparation_tabs_send_removals_and_new_metres_even_without_a_map_revision() {
     let old = window("v1", 8, json!([{"id":"a"},{"id":"b"}]));
     let new = window("v2", 8, json!([{"id":"b","cutting":{"remaining_m":{"20":3000}}}]));
