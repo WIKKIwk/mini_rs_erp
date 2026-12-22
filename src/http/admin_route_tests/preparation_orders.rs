@@ -1898,11 +1898,13 @@ async fn mark_cut_denies_non_masters_and_empty_selections() {
     let app = build_router(state.clone());
     for role in [PrincipalRole::Admin, PrincipalRole::TayyorlovIshchisi, PrincipalRole::TayyorlovMasteri] {
         let token = session_for(&state, role, "master").await;
-        let response = app.clone().oneshot(request_with_body("POST", &format!("{LIST}/mark-cut"),
-            &token, r#"{"orders":{},"request_id":"empty-selection"}"#)).await.unwrap();
-        assert_eq!(response.status(), if role == PrincipalRole::TayyorlovMasteri {
-            StatusCode::BAD_REQUEST
-        } else { StatusCode::FORBIDDEN });
+        for action in ["mark-cut", "unmark-cut"] {
+            let response = app.clone().oneshot(request_with_body("POST", &format!("{LIST}/{action}"),
+                &token, r#"{"orders":{},"request_id":"empty-selection"}"#)).await.unwrap();
+            assert_eq!(response.status(), if role == PrincipalRole::TayyorlovMasteri {
+                StatusCode::BAD_REQUEST
+            } else { StatusCode::FORBIDDEN });
+        }
     }
 }
 
@@ -2007,5 +2009,67 @@ async fn preparation_orders_incremental_refresh_is_scoped_and_handles_removal() 
         .execute(&f.pool).await.unwrap();
     assert_eq!(ids(&json_body(read().await).await),vec![a.as_str()]);
     assert_eq!(ids(&json_body(f.get(&list,&f.other).await).await),vec![b.as_str()]);
+    f.close().await;
+}
+
+#[tokio::test]
+async fn preparation_orders_restore_only_own_marked_material_and_keep_history() {
+    let _serial = DATABASE_GATE.lock().await;
+    let f = Fixture::create().await;
+    let a = f.seed_order("9921", "list-film", false).await;
+    let b = f.seed_order("9922", "list-film", false).await;
+    let store = f.state.preparation.as_ref().unwrap();
+    store.assign_responsibility(MaterialResponsibilityAssign {
+        principal_ref: MASTER.into(), material_id: "list-foil".into(),
+    }).await.unwrap();
+    sqlx::query("UPDATE mini_order_products SET layers_json=layers_json || $2::jsonb WHERE order_id=$1")
+        .bind(&a).bind(json!([{"material_id":"list-foil","micron":"22"}]))
+        .execute(&f.pool).await.unwrap();
+    let page = |phase: &str, material: &str| format!("{LIST}?all_apparatus=true&phase={phase}{material}");
+    let film = "&material_id=list-film";
+    let foil = "&material_id=list-foil";
+    let keys = |list: &Value| list["rows"].as_array().unwrap().iter()
+        .map(|r| (r["id"].as_str().unwrap().to_owned(), r["cut_key"].clone()))
+        .collect::<serde_json::Map<_,_>>();
+    let post = |action: &str, token: &str, value: Value| build_router(f.state.clone())
+        .oneshot(request_with_body("POST", &format!("{LIST}/{action}"), token, &value.to_string()));
+    let before = json_body(f.get(&page("free",""), &f.master).await).await;
+    let mark = json!({"request_id":"confirm-two","orders":keys(&before)});
+    assert_eq!(post("mark-cut",&f.master,mark.clone()).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(json_body(f.get(&page("ready",""),&f.master).await).await["total"],0);
+    assert_eq!(json_body(f.get(&page("marked",""),&f.other).await).await["total"],0);
+    let marked = json_body(f.get(&page("marked",film),&f.master).await).await;
+    assert_eq!(marked["total"],2);
+    let undo = json!({"request_id":"undo-films","material_id":"list-film","orders":keys(&marked)});
+    let mut invalid = undo.clone();
+    invalid["orders"][&b] = json!("a".repeat(64));
+    assert_eq!(post("unmark-cut",&f.master,invalid).await.unwrap().status(),StatusCode::CONFLICT);
+    assert_eq!(json_body(f.get(&page("marked",film),&f.master).await).await["total"],2);
+    let marked_foil = json_body(f.get(&page("marked",foil),&f.master).await).await;
+    let foreign = json!({"request_id":"other-undo","material_id":"list-foil","orders":keys(&marked_foil)});
+    assert_eq!(post("unmark-cut",&f.other,foreign).await.unwrap().status(),StatusCode::FORBIDDEN);
+    for _ in 0..2 {
+        assert_eq!(post("unmark-cut",&f.master,undo.clone()).await.unwrap().status(),StatusCode::OK);
+    }
+    assert_eq!(json_body(f.get(&page("marked",film),&f.master).await).await["total"],0);
+    assert_eq!(ids(&json_body(f.get(&page("marked",""),&f.master).await).await),vec![a.as_str()]);
+    assert_eq!(json_body(f.get(&page("free",foil),&f.master).await).await["total"],0);
+    let restored = json_body(f.get(&page("free",film),&f.master).await).await;
+    assert_eq!(restored["total"],2);
+    assert_ne!(keys(&restored)[&b],keys(&before)[&b]);
+    assert_eq!(post("mark-cut",&f.master,mark).await.unwrap().status(), StatusCode::CONFLICT);
+    let again = json!({"request_id":"new-mark","material_id":"list-film","orders":keys(&restored)});
+    assert_eq!(post("mark-cut",&f.master,again).await.unwrap().status(),StatusCode::OK);
+    let mut stale = undo;
+    stale["request_id"] = json!("stale-undo");
+    assert_eq!(post("unmark-cut",&f.master,stale).await.unwrap().status(),StatusCode::CONFLICT);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM mini_preparation_cut_acknowledgements
+        WHERE confirmed_by=$1 AND reversed_by=$1 AND reversed_at IS NOT NULL AND material_id='list-film'")
+        .bind(MASTER).fetch_one(&f.pool).await.unwrap(),2);
+    let all = json_body(f.get(&page("marked",""),&f.master).await).await;
+    assert_eq!(post("unmark-cut",&f.master,json!({"request_id":"undo-all","orders":keys(&all)}))
+        .await.unwrap().status(),StatusCode::OK);
+    assert_eq!(json_body(f.get(&page("free",foil),&f.master).await).await["total"],1);
+    assert_eq!(json_body(f.get(&page("marked",""),&f.master).await).await["total"],0);
     f.close().await;
 }

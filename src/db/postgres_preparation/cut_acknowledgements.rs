@@ -8,6 +8,16 @@ fn digest(input: impl serde::Serialize) -> String {
     )
 }
 
+#[derive(sqlx::FromRow)]
+pub(super) struct Acknowledgement {
+    pub order_id: String,
+    material_id: String,
+    specification_key: String,
+    acknowledgement_id: i64,
+    active: bool,
+    own: bool,
+}
+
 impl PreparationOrderCandidate {
     // A material's repeated layers share a budget. An unrelated material or a
     // cosmetic order edit must not invalidate its historical acknowledgement.
@@ -15,7 +25,8 @@ impl PreparationOrderCandidate {
         &mut self,
         layers: &mut Vec<(String, u32)>,
         selected: Option<&str>,
-        recorded: &[(String, String)],
+        recorded: &[Acknowledgement],
+        marked: bool,
     ) {
         let mut groups = BTreeMap::<String, Vec<u32>>::new();
         for (id, micron) in layers.iter() {
@@ -32,26 +43,49 @@ impl PreparationOrderCandidate {
                 self.map.order_kg,
                 microns,
             ));
-            if recorded
+            let latest = recorded
                 .iter()
-                .any(|(material, spec)| material == &id && spec == &key)
-            {
-                hidden.insert(id);
-            } else if selected.is_none_or(|m| m == id) {
-                self.cut_targets.insert(id, key);
+                .find(|ack| ack.material_id == id && ack.specification_key == key);
+            let active = latest.is_some_and(|ack| ack.active);
+            if active {
+                hidden.insert(id.clone());
             }
+            if selected.is_some_and(|m| m != id)
+                || marked != active
+                || (marked && !latest.is_some_and(|ack| ack.own))
+            {
+                continue;
+            }
+            if let Some(ack) = latest {
+                self.cut_cycles.insert(id.clone(), ack.acknowledgement_id);
+            }
+            self.cut_targets.insert(id, key);
         }
-        if !hidden.is_empty() {
+        if marked {
+            layers.retain(|(id, _)| self.cut_targets.contains_key(id));
+            self.allowed &= !self.cut_targets.is_empty();
+        } else if !hidden.is_empty() {
             layers.retain(|(id, _)| !hidden.contains(id));
             self.allowed &= !self.cut_targets.is_empty();
         }
     }
 
     pub(crate) fn cut_key(&self) -> String {
-        if self.cut_targets.is_empty() || self.progress.phase != "free" {
+        if self.cut_targets.is_empty() || !matches!(self.progress.phase, "free" | "marked") {
             return String::new();
         }
-        digest((&self.map.id, &self.cut_targets))
+        // Keep first-time keys stable. A later mark/undo cycle must never
+        // replay an earlier command against the same material specification.
+        if self.cut_cycles.is_empty() {
+            digest((&self.map.id, &self.cut_targets))
+        } else {
+            digest((
+                &self.map.id,
+                self.progress.phase,
+                &self.cut_targets,
+                &self.cut_cycles,
+            ))
+        }
     }
 }
 
@@ -74,28 +108,33 @@ impl PostgresPreparationStore {
             "SELECT md5(coalesce(string_agg(a.specification_key,',' ORDER BY a.specification_key),''))
              FROM mini_preparation_cut_acknowledgements a
              JOIN mini_preparation_material_responsibilities r USING(material_id)
-             WHERE r.principal_ref=$1 AND r.principal_role='tayyorlov_masteri'",
+             WHERE a.reversed_at IS NULL AND r.principal_ref=$1 AND r.principal_role='tayyorlov_masteri'",
         ).bind(owner).fetch_one(&self.pool).await?)
     }
 
-    pub(crate) async fn mark_cut(
+    pub(crate) async fn change_cut_mark(
         &self,
         owner: &str,
         request_id: &str,
         material: Option<&str>,
         orders: &BTreeMap<String, String>,
+        undo: bool,
     ) -> Result<(), PreparationError> {
         let mut tx = self.begin(owner, request_id).await?;
         let hash = digest((material, orders));
         let conflict = || PreparationError::Conflict("Buyurtma o‘zgardi. Ro‘yxatni yangilang.");
-        let previous: Vec<(String, String)> = sqlx::query_as(
-            "SELECT DISTINCT order_id, request_digest FROM mini_preparation_cut_acknowledgements
-             WHERE confirmed_by=$1 AND request_id=$2",
-        )
-        .bind(owner)
-        .bind(request_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let replay = if undo {
+            "SELECT DISTINCT order_id, reversal_digest FROM mini_preparation_cut_acknowledgements
+             WHERE reversed_by=$1 AND reversal_request_id=$2"
+        } else {
+            "SELECT DISTINCT order_id, CASE WHEN reversed_at IS NULL THEN request_digest ELSE '' END
+             FROM mini_preparation_cut_acknowledgements WHERE confirmed_by=$1 AND request_id=$2"
+        };
+        let previous: Vec<(String, String)> = sqlx::query_as(replay)
+            .bind(owner)
+            .bind(request_id)
+            .fetch_all(&mut *tx)
+            .await?;
         if !previous.is_empty() {
             if previous.len() != orders.len()
                 || previous
@@ -122,7 +161,11 @@ impl PostgresPreparationStore {
             true,
             material,
             true,
-            Some(super::orders::Planning { excluding: None, only_ids: Some(&ids) }),
+            Some(super::orders::Planning {
+                excluding: None,
+                only_ids: Some(&ids),
+                marked: undo,
+            }),
         )
         .await?;
         if catalog.candidates.len() != ids.len() {
@@ -152,6 +195,19 @@ impl PostgresPreparationStore {
                 return Err(conflict());
             }
             for (material_id, spec) in row.cut_targets {
+                if undo {
+                    let result = sqlx::query(
+                        "UPDATE mini_preparation_cut_acknowledgements
+                         SET reversed_by=$1, reversed_at=clock_timestamp(), reversal_request_id=$2, reversal_digest=$3
+                         WHERE acknowledgement_id=$4 AND confirmed_by=$1 AND reversed_at IS NULL
+                           AND order_id=$5 AND material_id=$6 AND specification_key=$7"
+                    ).bind(owner).bind(request_id).bind(&hash).bind(row.cut_cycles[&material_id])
+                        .bind(&row.map.id).bind(&material_id).bind(&spec).execute(&mut *tx).await?;
+                    if result.rows_affected() != 1 {
+                        return Err(conflict());
+                    }
+                    continue;
+                }
                 sqlx::query(
                     "INSERT INTO mini_preparation_cut_acknowledgements
                     (order_id,material_id,specification_key,confirmed_by,request_id,request_digest)
@@ -169,5 +225,63 @@ impl PostgresPreparationStore {
         }
         tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reversal_keys_track_only_the_selected_material_and_its_confirmation_cycle() {
+        let view = |marked: bool, selected: Option<&str>, history: &[Acknowledgement]| {
+            let mut row = PreparationOrderCandidate {
+                map: serde_json::from_value(json!({"id":"zakaz-8768","code":"Z8768",
+                    "order_number":"8768","product_code":"FILM","title":"Film","width_mm":100}))
+                    .unwrap(),
+                created_us: 0,
+                allowed: true,
+                needs_authority: false,
+                progress: Default::default(),
+                layers: vec![],
+                microns: Default::default(),
+                fallback_keys: Default::default(),
+                cut_targets: Default::default(),
+                cut_cycles: Default::default(),
+            };
+            row.progress.phase = if marked { "marked" } else { "free" };
+            let mut layers = vec![("film".into(), 15), ("foil".into(), 22)];
+            row.apply_acknowledgements(&mut layers, selected, history, marked);
+            row
+        };
+        let film = Some("film");
+        let before = view(false, film, &[]);
+        let foil = view(false, Some("foil"), &[]).cut_key();
+        let mut history = [Acknowledgement {
+            order_id: before.map.id.clone(),
+            material_id: "film".into(),
+            specification_key: before.cut_targets["film"].clone(),
+            acknowledgement_id: 1,
+            active: true,
+            own: true,
+        }];
+        let marked = view(true, None, &history);
+        assert!(marked.allowed);
+        assert_eq!(marked.cut_targets, before.cut_targets);
+        assert!(!view(false, film, &history).allowed);
+        assert_eq!(view(false, None, &history).cut_key(), foil);
+        history[0].own = false;
+        assert!(!view(true, None, &history).allowed);
+        assert!(!view(false, film, &history).allowed);
+        history[0].own = true;
+        history[0].active = false;
+        assert!(!view(true, film, &history).allowed);
+        let restored = view(false, film, &history);
+        assert!(restored.allowed);
+        assert_ne!(restored.cut_key(), before.cut_key());
+        assert_eq!(view(false, Some("foil"), &history).cut_key(), foil);
+        history[0].active = true;
+        history[0].acknowledgement_id = 2;
+        assert_ne!(view(true, film, &history).cut_key(), marked.cut_key());
     }
 }

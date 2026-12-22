@@ -73,7 +73,7 @@ impl OrderListQuery {
             || self.watch_order_id.as_ref().is_some_and(|id|
                 self.phase.is_none() || !id.starts_with("zakaz-") || id.len() > 256)
             || self.phase.as_deref().is_some_and(|phase| !self.all_apparatus
-                || !matches!(phase, "free" | "active" | "ready"))
+                || !matches!(phase, "free" | "active" | "ready" | "marked"))
             || self.search.chars().count() > 120
             || self.cursor.len() > 256
             || self.scope.len() > 256
@@ -172,6 +172,20 @@ pub async fn mark_cut(
     headers: HeaderMap,
     Json(input): Json<MarkCut>,
 ) -> Result<Json<Value>, ApiError> {
+    change_cut_mark(state, headers, input, false).await
+}
+
+pub async fn unmark_cut(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<MarkCut>,
+) -> Result<Json<Value>, ApiError> {
+    change_cut_mark(state, headers, input, true).await
+}
+
+async fn change_cut_mark(
+    state: AppState, headers: HeaderMap, input: MarkCut, undo: bool,
+) -> Result<Json<Value>, ApiError> {
     let master = authorize_orders(&state, &headers).await?;
     if input.orders.is_empty() || input.orders.len() > 200
         || input.orders.iter().any(|(id, key)| !id.starts_with("zakaz-") || id.len() > 256
@@ -180,8 +194,12 @@ pub async fn mark_cut(
     {
         return Err(error(PreparationError::Invalid("Buyurtmalarni tekshiring")));
     }
-    store(&state)?.mark_cut(&master.ref_, &input.request_id, input.material_id.as_deref(),
-        &input.orders).await.map_err(error)?;
+    store(&state)?.change_cut_mark(&master.ref_, &input.request_id, input.material_id.as_deref(),
+        &input.orders, undo).await.map_err(error)?;
+    if undo {
+        return Ok(Json(json!({"ok":true, "restored_order_ids":input.orders.keys().collect::<Vec<_>>(),
+            "restored_count":input.orders.len()})));
+    }
     Ok(Json(json!({"ok":true, "confirmed_order_ids":input.orders.keys().collect::<Vec<_>>(),
         "confirmed_count":input.orders.len()})))
 }

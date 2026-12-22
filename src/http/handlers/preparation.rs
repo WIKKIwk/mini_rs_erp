@@ -49,7 +49,7 @@ pub use production_journal::{
     scanned_roll_notes, update_output_notes, update_production_note,
 };
 pub use production_journal_sync::sync_production_journal;
-pub use orders::{mark_cut, order_detail, order_list, order_list_live};
+pub use orders::{mark_cut, order_detail, order_list, order_list_live, unmark_cut};
 pub(crate) use formula_library::formula_library_live;
 
 pub(super) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {

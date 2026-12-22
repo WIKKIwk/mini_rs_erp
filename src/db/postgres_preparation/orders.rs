@@ -31,12 +31,14 @@ fn material_layers(
 pub(super) struct Planning<'a> {
     pub excluding: Option<i64>,
     pub only_ids: Option<&'a [&'a str]>,
+    pub marked: bool,
 }
 
 pub(crate) struct PreparationOrderCandidate {
     pub(crate) progress: super::order_progress::Progress,
     pub(crate) layers: Vec<PreparationOrderMaterialLayer>,
     pub(super) cut_targets: BTreeMap<String, String>,
+    pub(super) cut_cycles: BTreeMap<String, i64>,
     pub map: ProductionMapDefinition,
     pub created_us: i64,
     pub fallback_keys: BTreeSet<String>,
@@ -106,7 +108,7 @@ impl PostgresPreparationStore {
             .await?;
         let catalog = Self::order_list_catalog_tx(
             &mut tx, owner, apparatus, all_apparatus, material_id, with_microns,
-            planning.then_some(Planning { excluding: None, only_ids: None }),
+            planning.then_some(Planning { excluding: None, only_ids: None, marked: false }),
         ).await?;
         tx.commit().await?;
         Ok(catalog)
@@ -122,6 +124,7 @@ impl PostgresPreparationStore {
         planning: Option<Planning<'_>>,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
         let only_ids = planning.as_ref().and_then(|p| p.only_ids);
+        let marked = planning.as_ref().is_some_and(|p| p.marked);
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id',material_id,'material_name',material_name)
              FROM mini_preparation_material_responsibilities
@@ -208,10 +211,13 @@ impl PostgresPreparationStore {
              FROM mini_production_maps m
              WHERE m.id LIKE 'zakaz-%' AND m.lifecycle_status IN ('released','in_progress')
                AND ($5::text[] IS NULL OR m.id=ANY($5))
+               AND (NOT $6 OR EXISTS (SELECT 1 FROM mini_preparation_cut_acknowledgements a
+                   WHERE a.order_id=m.id AND a.reversed_at IS NULL AND a.confirmed_by=$1
+                     AND ($4 IS NULL OR a.material_id=$4)))
                AND ($3 OR m.id IN (SELECT map_id FROM mini_production_map_nodes
                    WHERE canonical_apparatus_id=$2 OR canonical_alternative_apparatus_id=$2))
              ORDER BY CASE WHEN $3 THEN m.created_at ELSE m.updated_at END DESC,m.id ASC",
-        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).bind(only_ids).fetch_all(&mut **tx).await?;
+        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).bind(only_ids).bind(marked).fetch_all(&mut **tx).await?;
         let mut candidates = Vec::with_capacity(rows.len());
         for row in rows {
             let payload: Value = row.try_get("summary")?;
@@ -222,6 +228,7 @@ impl PostgresPreparationStore {
                     map,
                     allowed: row.try_get::<Option<bool>, _>("allowed")?.unwrap_or(false),
                     cut_targets: BTreeMap::new(),
+                    cut_cycles: BTreeMap::new(),
                     microns: BTreeSet::new(),
                     progress: Default::default(),
                     layers: Vec::new(),
@@ -243,13 +250,19 @@ impl PostgresPreparationStore {
         {
             candidate.map = map;
         }
-        let mut acknowledgements = BTreeMap::<String, Vec<(String, String)>>::new();
-        for (id, material, key) in sqlx::query_as::<_, (String, String, String)>(
-            "SELECT order_id,material_id,specification_key FROM mini_preparation_cut_acknowledgements
-             WHERE ($1::text[] IS NULL OR order_id=ANY($1)) AND material_id IN
-               (SELECT material_id FROM mini_preparation_material_responsibilities WHERE principal_ref=$2)"
-        ).bind(only_ids).bind(owner).fetch_all(&mut **tx).await? {
-            acknowledgements.entry(id).or_default().push((material, key));
+        let mut acknowledgements = BTreeMap::<String, Vec<super::cut_acknowledgements::Acknowledgement>>::new();
+        let visible = candidates.iter().filter(|c| c.allowed)
+            .map(|c| c.map.id.as_str()).collect::<Vec<_>>();
+        for ack in sqlx::query_as::<_, super::cut_acknowledgements::Acknowledgement>(
+            "SELECT DISTINCT ON (order_id,material_id,specification_key)
+                order_id, material_id, specification_key, acknowledgement_id,
+                reversed_at IS NULL AS active, confirmed_by=$2 AS own
+             FROM mini_preparation_cut_acknowledgements
+             WHERE order_id=ANY($1) AND material_id IN
+               (SELECT material_id FROM mini_preparation_material_responsibilities WHERE principal_ref=$2)
+             ORDER BY order_id,material_id,specification_key,acknowledgement_id DESC"
+        ).bind(&visible).bind(owner).fetch_all(&mut **tx).await? {
+            acknowledgements.entry(ack.order_id.clone()).or_default().push(ack);
         }
         if with_microns || planning.is_some() || !acknowledgements.is_empty() {
             let materials = responsibilities
@@ -260,11 +273,7 @@ impl PostgresPreparationStore {
                     Some((id, crate::core::calculate_materials::normalize_key(name)))
                 })
                 .collect::<Vec<_>>();
-            let ids = candidates
-                .iter()
-                .filter(|candidate| candidate.allowed)
-                .map(|candidate| candidate.map.id.as_str())
-                .collect::<Vec<_>>();
+            let ids = visible;
             let mut specs = sqlx::query_as::<_, (String, VecLayerSpecs)>(
                 include_str!("order_microns.sql"),
             )
@@ -285,7 +294,7 @@ impl PostgresPreparationStore {
                 let mut layers = specs.remove(&candidate.map.id)
                     .map(|specs| planned_layers(specs.0, &materials)).unwrap_or_default();
                 let recorded = acknowledgements.remove(&candidate.map.id).unwrap_or_default();
-                candidate.apply_acknowledgements(&mut layers, material_id, &recorded);
+                candidate.apply_acknowledgements(&mut layers, material_id, &recorded, marked);
                 candidate.microns = layers.iter()
                     .filter(|(id, micron)| *micron > 0 && material_id.is_none_or(|selected| selected == id))
                     .map(|(_, micron)| *micron).collect();
@@ -293,6 +302,12 @@ impl PostgresPreparationStore {
                     &layers, candidate.map.base_length,
                     allocations.get(&candidate.map.id).map(Vec::as_slice).unwrap_or_default(), material_id,
                 );
+                if marked {
+                    // Never offer a reversal for a material already in real production.
+                    candidate.allowed &= !candidate.progress.layers.iter()
+                        .any(|layer| layer.ready_m > 0.0 || layer.queued_m > 0.0);
+                    candidate.progress.phase = "marked";
+                }
                 candidate.layers = material_layers(&layers, &names, &candidate.progress);
             }
         }
@@ -340,7 +355,7 @@ impl PostgresPreparationStore {
             return Ok(None);
         }
         let mut catalog = Self::order_list_catalog_tx(tx, owner, "", true, None, true,
-            Some(Planning { excluding: None, only_ids: Some(&[id]) })).await?;
+            Some(Planning { excluding: None, only_ids: Some(&[id]), marked: false })).await?;
         Ok(catalog.candidates.pop())
     }
 
@@ -501,6 +516,7 @@ impl PostgresPreparationStore {
         material: Option<&str>,
         previous: Option<&str>,
         legacy_customers: &BTreeMap<String, BTreeSet<String>>,
+        marked: bool,
     ) -> Result<OrderChanges, PreparationError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -543,7 +559,7 @@ impl PostgresPreparationStore {
         } else {
             let ids = changed.as_ref().map(|ids| ids.iter().map(String::as_str).collect::<Vec<_>>());
             let catalog = Self::order_list_catalog_tx(&mut tx, owner, "", true, material, true,
-                Some(Planning { excluding: None, only_ids: ids.as_deref() })).await?;
+                Some(Planning { excluding: None, only_ids: ids.as_deref(), marked })).await?;
             #[cfg(test)]
             self.list_calculations.fetch_add(catalog.candidates.len(), std::sync::atomic::Ordering::Relaxed);
             let visible = catalog.candidates.iter().filter(|c| c.allowed)

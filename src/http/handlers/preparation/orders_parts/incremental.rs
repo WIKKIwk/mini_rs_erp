@@ -221,7 +221,8 @@ async fn read_phase_list(
         let scope = read_scope(state, principal, query).await?;
         let epoch = state.production_maps.snapshot_epoch();
         let revision = state.production_maps.snapshot_revision();
-        // Search, thickness and phase share one material index, across revisions.
+        // Manual acknowledgements have a different membership from production.
+        let marked = phase == "marked";
         let key = digest((
             epoch,
             &principal.ref_,
@@ -229,6 +230,7 @@ async fn read_phase_list(
             &scope.materials,
             &scope.selected_material,
             scope.mixed_cutting,
+            marked,
         ));
         let entry = row_cache_entry(&PHASE_CACHE, key).await;
         let mut guard = entry.lock().await;
@@ -239,6 +241,7 @@ async fn read_phase_list(
                 scope.selected_material.as_deref(),
                 index.snapshot.as_deref(),
                 &index.legacy_customers,
+                marked,
             )
             .await
             .map_err(error)?;
