@@ -159,6 +159,15 @@ pub(crate) async fn post_cutting_receipt(
         "produced_by_name": worker.display_name,
         "order_assignment": input.order_assignment,
     });
+    insert_prepared_receipt(tx, input, payload, Some((job_id, worker))).await
+}
+
+pub(crate) async fn insert_prepared_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    input: CreateMaterialReceiptDraftInput,
+    payload: serde_json::Value,
+    cutting: Option<(i64, &Principal)>,
+) -> Result<(), GscalePortError> {
     let row = sqlx::query_as::<_, MaterialReceiptRow>(
         "INSERT INTO mini_gscale_receipts (
             name,status,item_code,warehouse,qty,width_mm,micron,length_m,uom,barcode,payload_json,submitted_at
@@ -183,10 +192,16 @@ pub(crate) async fn post_cutting_receipt(
     let mut event = receipt_event_draft(&row, None);
     event.owner_role = event.actor_role;
     event.owner_ref = event.actor_ref;
-    event.actor_role = "tayyorlov_ishchisi".into();
-    event.actor_ref = worker.ref_.clone();
-    event.actor_display_name = worker.display_name.clone();
-    event.payload_json["cutting_job_id"] = serde_json::json!(job_id);
+    if let Some((job_id, worker)) = cutting {
+        event.actor_role = "tayyorlov_ishchisi".into();
+        event.actor_ref = worker.ref_.clone();
+        event.actor_display_name = worker.display_name.clone();
+        event.payload_json["cutting_job_id"] = serde_json::json!(job_id);
+    } else {
+        event.actor_role = "tayyorlov_masteri".into();
+        event.actor_ref = input.actor_ref;
+        event.payload_json["opening_wip"] = serde_json::json!(true);
+    }
     insert_raw_material_event_tx(tx, event)
         .await
         .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
@@ -216,7 +231,30 @@ pub(crate) async fn cutting_receipt_label(
     .bind(barcode)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|row| MaterialReceiptPrintRequest {
+    Ok(row.map(prepared_label))
+}
+
+pub(crate) async fn opening_label(
+    pool: &PgPool, owner: &str, barcode: &str,
+) -> Result<Option<MaterialReceiptPrintRequest>, sqlx::Error> {
+    let row = sqlx::query_as::<_, MaterialReceiptRow>(
+        "SELECT name,item_code,warehouse,qty::float8 AS qty,width_mm::float8 AS width_mm,
+                micron::float8 AS micron,length_m::float8 AS length_m,uom,barcode,payload_json
+         FROM mini_gscale_receipts
+         WHERE barcode=$2 AND status='submitted' AND payload_json->>'actor_ref'=$1
+           AND payload_json->>'actor_role'='tayyorlov_masteri' AND payload_json ? 'opening_wip'
+           AND NOT (payload_json ? 'stock_soft_deleted')
+           AND EXISTS (SELECT 1 FROM mini_preparation_material_responsibilities mr
+               WHERE mr.principal_role='tayyorlov_masteri' AND mr.principal_ref=$1
+                 AND mr.material_id=mini_gscale_receipts.payload_json#>>'{opening_wip,material_id}')
+           AND EXISTS (SELECT 1 FROM mini_warehouse_assignments a WHERE a.assignment_kind='warehouse'
+               AND a.principal_role='tayyorlov_masteri' AND a.principal_ref=$1 AND lower(a.warehouse_name)=lower(mini_gscale_receipts.warehouse))",
+    ).bind(owner).bind(barcode).fetch_optional(pool).await?;
+    Ok(row.map(prepared_label))
+}
+
+fn prepared_label(row: MaterialReceiptRow) -> MaterialReceiptPrintRequest {
+    MaterialReceiptPrintRequest {
         item_name: row_item_name(&row).to_owned(),
         item_code: row.item_code,
         warehouse: row.warehouse,
@@ -228,7 +266,7 @@ pub(crate) async fn cutting_receipt_label(
         label_kind: "material_product".into(),
         print_count: 1,
         ..Default::default()
-    }))
+    }
 }
 
 fn receipt_event_draft(

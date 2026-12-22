@@ -64,6 +64,7 @@ macro_rules! free_in_warehouse {
 const AVAILABLE_STOCK: &str = concat!("s.status = 'available' AND ", free_in_warehouse!());
 const PADDON_STOCK: &str = concat!("s.status = 'on_paddon' AND ", free_in_warehouse!());
 
+pub(crate) mod opening_wip;
 mod output_notes;
 pub use output_notes::InventoryRollNotesUpdate;
 pub mod paddons;

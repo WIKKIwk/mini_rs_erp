@@ -20,6 +20,7 @@ mod rezka_lineage_cutover;
 mod training_workspace;
 mod warehouse;
 mod preparation;
+mod preparation_opening;
 mod raw_material_split;
 mod worker;
 mod worker_group;

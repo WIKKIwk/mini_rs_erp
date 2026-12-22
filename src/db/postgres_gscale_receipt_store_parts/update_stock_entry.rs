@@ -145,6 +145,20 @@ impl PostgresGscaleReceiptStore {
             .begin()
             .await
             .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
+        let deleted = delete_stock_tx(&mut tx, input).await?;
+        tx.commit()
+            .await
+            .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
+        Ok(deleted)
+    }
+}
+
+pub(crate) async fn delete_stock_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    input: RawMaterialStockDeleteInput,
+) -> Result<RawMaterialStockEntry, GscalePortError> {
+        let barcode = input.barcode.trim();
+        let expected_warehouse = input.expected_warehouse.trim();
         let previous = sqlx::query_as::<_, RawMaterialStockRow>(
             "SELECT id, warehouse, item_code, item_name, barcode,
                     qty::float8 AS qty, width_mm::float8 AS width_mm,
@@ -155,7 +169,7 @@ impl PostgresGscaleReceiptStore {
              FOR UPDATE",
         )
         .bind(barcode)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?
         .ok_or_else(|| GscalePortError::InvalidInput("raw_material_stock_not_found".to_string()))?;
@@ -192,7 +206,7 @@ impl PostgresGscaleReceiptStore {
             )
             .bind(barcode)
             .bind(&previous.id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await
             .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
         let outside_expected_warehouse = placement_scope
@@ -235,7 +249,7 @@ impl PostgresGscaleReceiptStore {
         .bind(input.actor_role.trim())
         .bind(input.actor_ref.trim())
         .bind(input.actor_display_name.trim())
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await
         .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
 
@@ -257,19 +271,15 @@ impl PostgresGscaleReceiptStore {
         .bind(input.actor_ref.trim())
         .bind(input.actor_display_name.trim())
         .bind(previous.source_receipt_id.trim())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
 
         insert_raw_material_event_tx(
-            &mut tx,
+            tx,
             raw_material_stock_delete_event(&previous, &deleted, &input),
         )
         .await
         .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
-        tx.commit()
-            .await
-            .map_err(|error| GscalePortError::StoreWrite(error.to_string()))?;
         Ok(row_to_stock(deleted))
-    }
 }

@@ -21,7 +21,7 @@ WITH changed AS MATERIALIZED (
     SELECT ref FROM changed WHERE kind='barcode'
     UNION SELECT lower(barcode) FROM stocks
 ), receipts AS MATERIALIZED (
-    SELECT payload_json FROM mini_gscale_receipts WHERE payload_json->>'actor_ref'=$2
+    SELECT payload_json FROM mini_gscale_receipts WHERE (payload_json->>'actor_ref'=$2 OR payload_json ? 'opening_wip')
     AND payload_json->>'actor_role'='tayyorlov_masteri'
     AND EXISTS (SELECT 1 FROM changed WHERE kind IN ('receipt','stock','barcode','split'))
     AND (name IN (SELECT ref FROM changed WHERE kind='receipt' UNION SELECT source_receipt_id FROM stocks)

@@ -46,7 +46,7 @@ async fn require_cutting_worker(state: &AppState, principal: Principal) -> Resul
     Ok(principal)
 }
 
-async fn cutting_master(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+pub(super) async fn cutting_master(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
     require_active_master(state, authorize(state, headers).await?).await
 }
 
@@ -433,7 +433,7 @@ pub(crate) async fn apply_cutting_action(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CuttingRollLabel {
-    barcode: String,
+    pub(super) barcode: String,
     printer: String,
     print_mode: String,
     driver_url: Option<String>,
@@ -446,8 +446,15 @@ pub(crate) async fn cutting_roll_label(
     Json(input): Json<CuttingRollLabel>,
 ) -> Result<Json<MaterialReceiptPrintResponse>, ApiError> {
     let worker = cutting_worker(&state, &headers).await?;
-    let mut label = store(&state)?.cutting_roll_label(id, &worker.ref_, &input.barcode)
+    let label = store(&state)?.cutting_roll_label(id, &worker.ref_, &input.barcode)
         .await.map_err(error)?;
+    print_roll(state, label, input).await
+}
+
+pub(super) async fn print_roll(
+    state: AppState, mut label: crate::core::gscale::models::MaterialReceiptPrintRequest,
+    input: CuttingRollLabel,
+) -> Result<Json<MaterialReceiptPrintResponse>, ApiError> {
     let local = input.driver_url.is_none();
     label.driver_url = input.driver_url.unwrap_or_default();
     label.printer = input.printer;

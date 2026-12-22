@@ -22,7 +22,8 @@ WITH raw_batches AS (
     ORDER BY lower(printed.entry->>'epc'),
         COALESCE(NULLIF(printed.entry->>'printed_at','')::timestamptz,b.started_at),b.batch_id
 ), confirmed AS MATERIALIZED (
-    SELECT COALESCE((r.payload_json#>>'{order_assignment,astatka,metres}')::numeric,0) AS astatka_m,
+    SELECT r.payload_json#>>'{opening_wip,material_id}' AS opening_material,
+        COALESCE((r.payload_json#>>'{order_assignment,astatka,metres}')::numeric,0) AS astatka_m,
         r.barcode AS epc,r.name AS receipt_name,r.payload_json->>'cutting_job_id' AS cutting_job_id,
         COALESCE(NULLIF(e.order_id,''),NULLIF(r.payload_json#>>'{order_assignment,order_id}',''),'') AS order_id,
         COALESCE(NULLIF(e.item_code,''),r.item_code) AS item_code,
@@ -49,6 +50,7 @@ WITH raw_batches AS (
     ) e ON true
     WHERE r.status='submitted' AND r.payload_json->>'actor_role'='tayyorlov_masteri'
         AND r.payload_json->>'actor_ref'=$1
+        AND NOT (r.payload_json ? 'opening_wip' AND r.payload_json ? 'stock_soft_deleted')
 ), rolls AS MATERIALIZED (
     SELECT *,COALESCE(recorded_batch_id,'receipt:'||epc) AS batch_id,
         CASE WHEN recorded_batch_id IS NOT NULL AND batch_order_id=order_id
@@ -76,7 +78,7 @@ WITH raw_batches AS (
     FROM batches b CROSS JOIN (VALUES (false),(true)) mode(order_view)
     LEFT JOIN roll_stats s ON s.display_batch_id=b.batch_id AND s.order_view=mode.order_view
     UNION ALL
-    SELECT r.order_view,r.display_batch_id,r.order_id,'',r.item_code,r.item_name,r.warehouse,false,r.printed_at,r.printed_at,
+    SELECT r.order_view,r.display_batch_id,r.order_id,CASE WHEN r.opening_material IS NOT NULL THEN 'Opening WIP' ELSE '' END,r.item_code,r.item_name,r.warehouse,false,r.printed_at,r.printed_at,
         r.printed_at,1,r.net_kg,COALESCE(r.length_m,0),r.preparation_formula
     FROM batch_rolls r WHERE r.display_batch_id='receipt:'||r.epc
 ), cutting_plans AS MATERIALIZED (

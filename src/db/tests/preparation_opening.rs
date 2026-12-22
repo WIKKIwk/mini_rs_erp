@@ -1,0 +1,191 @@
+use crate::core::auth::models::{Principal, PrincipalRole};
+use crate::db::postgres_preparation::{PostgresPreparationStore, opening_wip::OpeningRoll};
+use serde_json::json;
+use sqlx::postgres::PgConnectOptions;
+
+#[tokio::test]
+#[ignore = "requires an isolated MINI_ERP_TEST_ADMIN_DATABASE_URL"]
+async fn preparation_opening_rolls_stock_history_limits_and_concurrency() {
+    let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL").unwrap();
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    let db = format!("test_opening_{:016x}", rand::random::<u64>());
+    sqlx::query(&format!("CREATE DATABASE {db}"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect_with(url.parse::<PgConnectOptions>().unwrap().database(&db))
+        .await
+        .unwrap();
+    let result = tokio::spawn(check_opening(pool.clone())).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE {db} WITH (FORCE)"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
+async fn check_opening(pool: sqlx::PgPool) {
+    crate::db::postgres::apply_postgres_migrations_through(&pool, 121)
+        .await
+        .unwrap();
+    super::seed_standard_canonical_apparatus(&pool).await;
+    crate::db::postgres::apply_foundation_migration(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO mini_system_users(id,role,name,phone) VALUES
+            ('wm1','tayyorlov_masteri','Master','901234567'),('wm2','tayyorlov_masteri','Other','901234568');
+            INSERT INTO mini_preparation_material_responsibilities(principal_role,principal_ref,material_id,material_name)
+                VALUES ('tayyorlov_masteri','wm1','cpp','CPP'),('tayyorlov_masteri','wm2','cpp','CPP');
+            INSERT INTO mini_warehouses(id,name) VALUES ('rolls','Rolls');
+            INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
+                VALUES ('warehouse','Rolls','Rolls','tayyorlov_masteri','wm1'),('warehouse','Rolls','Rolls','tayyorlov_masteri','wm2');
+            INSERT INTO mini_item_groups(name,parent_item_group,is_group) VALUES('Rulon','All Item Groups',true) ON CONFLICT DO NOTHING;
+            INSERT INTO mini_items(code,name,uom,item_group) VALUES ('cpp','CPP','kg','Rulon');")
+            .execute(&pool).await.unwrap();
+    for (id, status) in [
+        ("zakaz-1", "released"),
+        ("zakaz-2", "closed"),
+        ("zakaz-3", "cancelled"),
+    ] {
+        sqlx::query("INSERT INTO mini_production_maps(id,product_code,title,code,map_json,lifecycle_status,production_completed_at,closed_at)
+                VALUES($1,'P',$1,$1,$2,$3,CASE WHEN $3='closed' THEN now() END,CASE WHEN $3='closed' THEN now() END)")
+                .bind(id).bind(json!({"id":id,"code":id,"title":id,"order_kg":500,"width_mm":600,"base_length":12000,"nodes":[],"edges":[]})).bind(status).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO mini_orders(id,code,order_number,product_name) VALUES($1,$1,$1,'P')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO mini_order_products(id,order_id,product_name,layers_json) VALUES($1,$1,'P',$2)")
+                .bind(id).bind(json!([{"material_id":"cpp","micron":20}])).execute(&pool).await.unwrap();
+    }
+    let store = PostgresPreparationStore::new(pool.clone());
+    let a = Principal {
+        role: PrincipalRole::TayyorlovMasteri,
+        ref_: "wm1".into(),
+        display_name: "Master".into(),
+        legal_name: String::new(),
+        phone: String::new(),
+        avatar_url: String::new(),
+    };
+    let b = Principal {
+        ref_: "wm2".into(),
+        ..a.clone()
+    };
+    let input = |id, n, m: f64| -> OpeningRoll {
+        serde_json::from_value(json!({"request_id":format!("opening-{n}"),"order_id":format!("zakaz-{id}"),"material_id":"cpp","micron":20,"width_mm":600,"metres":m,"kg":30,"warehouse":"Rolls"})).unwrap()
+    };
+    assert_eq!(
+        store.opening_page("wm1").await.unwrap()["orders"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(store.receive_opening(&a, input(3, 1, 1.)).await.is_err());
+    assert!(
+        store
+            .receive_opening(&a, input(1, 1, 13000.))
+            .await
+            .is_err()
+    );
+    let visible = || store.order_list_catalog("wm1", "", true, None, true, true);
+    let original = visible().await.unwrap().candidates.remove(0);
+    assert_eq!(original.progress.remaining[&20], 12000.);
+    let marks = std::collections::BTreeMap::from([(original.map.id.clone(), original.cut_key())]);
+    store
+        .change_cut_mark("wm1", "mark-old-01", None, &marks, false)
+        .await
+        .unwrap();
+    assert!(!visible().await.unwrap().candidates[0].allowed);
+    let first = store.receive_opening(&a, input(1, 1, 3000.)).await.unwrap();
+    assert_eq!(
+        store.receive_opening(&a, input(1, 1, 3000.)).await.unwrap(),
+        first
+    );
+    assert!(store.receive_opening(&a, input(1, 1, 2000.)).await.is_err());
+    let qr = first["barcode"].as_str().unwrap();
+    assert!(store.opening_label("wm1", qr).await.is_ok());
+    assert!(store.cancel_opening(&b, qr).await.is_err());
+    assert!(store.opening_label("wm2", qr).await.is_err());
+    assert_eq!(
+        store.opening_page("wm1").await.unwrap()["rolls"][0]["can_cancel"],
+        true
+    );
+    assert_eq!(store.opening_page("wm2").await.unwrap()["rolls"], json!([]));
+    let partial = visible().await.unwrap().candidates.remove(0);
+    assert!(partial.allowed);
+    assert_eq!(partial.progress.remaining[&20], 9000.);
+    store.receive_opening(&a, input(1, 2, 4000.)).await.unwrap();
+    store.receive_opening(&a, input(1, 3, 2000.)).await.unwrap();
+    let (left, right) = tokio::join!(
+        store.receive_opening(&a, input(1, 4, 3000.)),
+        store.receive_opening(&b, input(1, 5, 3000.))
+    );
+    assert_ne!(left.is_ok(), right.is_ok(), "{left:?} {right:?}");
+    assert!(!visible().await.unwrap().candidates[0].allowed);
+    assert!(
+        !store
+            .order_list_catalog("wm2", "", true, None, true, true)
+            .await
+            .unwrap()
+            .candidates[0]
+            .allowed
+    );
+    assert!(store.receive_opening(&a, input(1, 9, 1.)).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(DISTINCT barcode) FROM mini_raw_material_stock WHERE status='available'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        4
+    );
+    store.cancel_opening(&a, qr).await.unwrap();
+    assert!(store.opening_label("wm1", qr).await.is_err());
+    assert!(store.receive_opening(&a, input(1, 1, 3000.)).await.is_err());
+    let row = visible().await.unwrap().candidates.remove(0);
+    assert!(row.allowed);
+    assert_eq!(row.progress.remaining[&20], 3000.);
+    let old = store
+        .receive_opening(&a, input(2, 6, 12000.))
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT lifecycle_status FROM mini_production_maps WHERE id='zakaz-2'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        "closed"
+    );
+    let journal = store
+        .production_journal_order("wm1", "zakaz-2", 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(journal.unwrap()["batches"][0]["batch_code"], "Opening WIP");
+    sqlx::query("UPDATE mini_raw_material_stock SET status='in_use',reserved_order_id='zakaz-2' WHERE barcode=$1")
+            .bind(old["barcode"].as_str().unwrap()).execute(&pool).await.unwrap();
+    assert!(
+        store
+            .cancel_opening(&a, old["barcode"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='wm1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .opening_label("wm1", old["barcode"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    assert!(store.receive_opening(&a, input(1, 10, 1.)).await.is_err());
+    assert_eq!(store.opening_page("wm1").await.unwrap()["rolls"], json!([]));
+}

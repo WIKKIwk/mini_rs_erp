@@ -322,7 +322,7 @@ async fn resolve_cutting_plan(
     Ok(plan)
 }
 
-const CUTTING_WAREHOUSE_SCOPE: &str = "FROM mini_warehouses w
+pub(super) const CUTTING_WAREHOUSE_SCOPE: &str = "FROM mini_warehouses w
     WHERE NOT w.is_group AND NOT w.is_waste
       AND EXISTS (
           SELECT 1 FROM mini_warehouse_assignments a
@@ -342,7 +342,7 @@ pub(crate) struct CuttingQueue {
     warehouses: Vec<CuttingWarehouse>,
 }
 
-async fn cutting_warehouse(
+pub(super) async fn cutting_warehouse(
     tx: &mut Transaction<'_, Postgres>,
     master: &str,
     selected: Option<&str>,
@@ -371,6 +371,14 @@ async fn cutting_receipt_item(
     tx: &mut Transaction<'_, Postgres>,
     plan: &CuttingPlan,
 ) -> Result<(String, String), PreparationError> {
+    roll_item(tx, &plan.material_id, &plan.material_name).await
+}
+
+pub(super) async fn roll_item(
+    tx: &mut Transaction<'_, Postgres>,
+    material_id: &str,
+    material_name: &str,
+) -> Result<(String, String), PreparationError> {
     let items: Vec<(String, String)> = sqlx::query_as(&format!(
         "WITH RECURSIVE {RULON_GROUPS_SQL}
          SELECT i.code, i.name FROM mini_items i
@@ -380,13 +388,13 @@ async fn cutting_receipt_item(
          ORDER BY (lower(btrim(i.code)) = lower(btrim($1))) DESC, i.code
          LIMIT 2 FOR SHARE OF i",
     ))
-    .bind(&plan.material_id)
-    .bind(&plan.material_name)
+    .bind(material_id)
+    .bind(material_name)
     .fetch_all(&mut **tx)
     .await?;
     match items.as_slice() {
         [(code, name)] => Ok((code.clone(), name.clone())),
-        [(code, name), _] if code.trim().eq_ignore_ascii_case(plan.material_id.trim()) => {
+        [(code, name), _] if code.trim().eq_ignore_ascii_case(material_id.trim()) => {
             Ok((code.clone(), name.clone()))
         }
         [] => Err(PreparationError::Invalid("Bichim xomashyosi Rulon katalogida topilmadi")),

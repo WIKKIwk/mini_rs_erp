@@ -8,6 +8,14 @@ fn digest(input: impl serde::Serialize) -> String {
     )
 }
 
+pub(super) fn specification_key(
+    order: &str, material: &str, width: Option<f64>, length: Option<f64>,
+    kg: Option<f64>, mut microns: Vec<u32>,
+) -> String {
+    microns.sort_unstable();
+    digest((order, material, width, length, kg, microns))
+}
+
 #[derive(sqlx::FromRow)]
 pub(super) struct Acknowledgement {
     pub order_id: String,
@@ -33,16 +41,15 @@ impl PreparationOrderCandidate {
             groups.entry(id.clone()).or_default().push(*micron);
         }
         let mut hidden = std::collections::BTreeSet::new();
-        for (id, mut microns) in groups {
-            microns.sort_unstable();
-            let key = digest((
+        for (id, microns) in groups {
+            let key = specification_key(
                 &self.map.id,
                 &id,
                 self.map.width_mm,
                 self.map.base_length,
                 self.map.order_kg,
                 microns,
-            ));
+            );
             let latest = recorded
                 .iter()
                 .find(|ack| ack.material_id == id && ack.specification_key == key);

@@ -10,6 +10,7 @@ pub(super) struct Allocation {
     ready: f64,
     wide: f64,
     job_id: i64,
+    opening: bool,
 }
 
 #[derive(Clone, PartialEq, serde::Serialize)]
@@ -27,6 +28,7 @@ pub(crate) struct Progress {
     pub remaining: BTreeMap<u32, f64>,
     pub partial_microns: std::collections::BTreeSet<u32>,
     pub last_job: i64,
+    pub filled_by_opening: bool,
 }
 
 pub(super) async fn allocations(
@@ -35,6 +37,52 @@ pub(super) async fn allocations(
     ids: &[&str],
     excluding: Option<i64>,
 ) -> Result<BTreeMap<String, Vec<Allocation>>, PreparationError> {
+    // A shared order has one physical balance even when its master changes.
+    // Only aggregate metres are shared. Journal reads stay owner-scoped.
+    let shared: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT payload_json#>>'{order_assignment,order_id}'
+         FROM mini_gscale_receipts WHERE payload_json ? 'opening_wip'
+           AND status='submitted' AND NOT (payload_json ? 'stock_soft_deleted')
+           AND payload_json#>>'{order_assignment,order_id}'=ANY($1::text[])",
+    ).bind(ids).fetch_all(&mut **tx).await?;
+    let shared = shared.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut result = owner_allocations(tx, owner, ids, excluding).await?;
+    if !shared.is_empty() {
+        for other in other_owners(tx, owner, &shared).await? {
+            for (id, rows) in owner_allocations(tx, &other, &shared, excluding).await? {
+                result.entry(id).or_default().extend(rows);
+            }
+        }
+    }
+    Ok(result)
+}
+
+async fn other_owners(tx: &mut Transaction<'_, Postgres>, owner: &str, ids: &[&str])
+    -> Result<Vec<String>, PreparationError> {
+    Ok(sqlx::query_scalar(
+        "SELECT submitted_by FROM mini_preparation_cutting_jobs
+         WHERE submitted_by<>$1 AND jsonb_path_query_array(plan,'$.orders[*].order_id') ?| $2::text[]
+         UNION SELECT payload_json->>'actor_ref' FROM mini_gscale_receipts
+         WHERE payload_json->>'actor_role'='tayyorlov_masteri' AND payload_json->>'actor_ref'<>$1
+           AND status='submitted' AND (payload_json#>>'{order_assignment,order_id}'=ANY($2::text[])
+             OR lower(barcode) IN (SELECT barcode_key FROM mini_raw_material_events
+               WHERE event_type='receipt_posted' AND source_type='gscale_receipt' AND order_id=ANY($2::text[])))",
+    ).bind(owner).bind(ids).fetch_all(&mut **tx).await?)
+}
+
+pub(super) async fn opening_allocations(tx: &mut Transaction<'_, Postgres>, owner: &str, ids: &[&str])
+    -> Result<BTreeMap<String, Vec<Allocation>>, PreparationError> {
+    let mut result = owner_allocations(tx, owner, ids, None).await?;
+    for other in other_owners(tx, owner, ids).await? {
+        for (id, rows) in owner_allocations(tx, &other, ids, None).await? {
+            result.entry(id).or_default().extend(rows);
+        }
+    }
+    Ok(result)
+}
+
+async fn owner_allocations(tx: &mut Transaction<'_, Postgres>, owner: &str, ids: &[&str], excluding: Option<i64>)
+    -> Result<BTreeMap<String, Vec<Allocation>>, PreparationError> {
     #[derive(sqlx::FromRow)]
     struct Entry {
         order_id: String,
@@ -161,6 +209,9 @@ pub(super) fn calculate(
             });
         }
     }
+    let details_complete = layers.iter().zip(&details)
+        .filter(|((id,_),_)| selected.is_none_or(|s| s == id))
+        .all(|(_, layer)| layer.status == "ready");
     Progress {
         layers: details,
         phase: if complete {
@@ -172,6 +223,9 @@ pub(super) fn calculate(
         },
         remaining,
         partial_microns,
+        filled_by_opening: jobs.iter().any(|j| j.opening && demand.keys().any(|(id, micron)|
+            id.eq_ignore_ascii_case(&j.material) && *micron == j.micron as u32 && selected.is_none_or(|s| s == id)))
+            && details_complete,
         last_job: jobs.iter().map(|j| j.job_id).max().unwrap_or_default(),
     }
 }
@@ -206,7 +260,30 @@ mod tests {
             ready,
             wide,
             job_id: 1,
+            opening: false,
         }
+    }
+
+    #[test]
+    fn opening_wip_partial_full_cancel_and_other_layers() {
+        let mut rows = Vec::new();
+        let layers = [("pe".to_owned(), 20)];
+        for (m, left) in [(3000.,9000.), (4000.,5000.), (2000.,3000.), (3000.,0.)] {
+            let mut roll = job("pe",0.,m,0.);
+            roll.opening = true;
+            rows.push(roll);
+            let result = calculate(&layers,Some(12000.),&rows,None);
+            assert_eq!(result.remaining[&20],left);
+            assert_eq!(result.filled_by_opening,left == 0.);
+        }
+        let multiple = [layers[0].clone(), ("cpp".into(),20)];
+        assert!(!calculate(&multiple,Some(12000.),&rows,None).filled_by_opening);
+        assert!(calculate(&multiple,Some(12000.),&rows,Some("pe")).filled_by_opening);
+        rows.pop();
+        let result = calculate(&layers,Some(12000.),&rows,None);
+        assert_eq!(result.remaining[&20],3000.);
+        assert!(!result.filled_by_opening);
+        assert!(!calculate(&layers,Some(12000.),&[job("pe",0.,12000.,0.)],None).filled_by_opening);
     }
 
     #[test]

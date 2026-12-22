@@ -20,6 +20,7 @@ type ApiError = (StatusCode, Json<Value>);
 
 mod apparatus_settings;
 mod cutting_work;
+pub(crate) mod opening_wip;
 pub(crate) use cutting_work::{
     apply_cutting_action, completed_cutting_work, control_cutting_job, cutting_live, cutting_daily, cutting_history, cutting_queue, cutting_work_map,
     rezka_sequence, move_rezka_sequence, cutting_edit_source, cutting_roll_label, edit_cutting_plan, move_cutting_sequence, replace_cutting_seriyo, set_legacy_cutting_warehouse, submit_cutting_job, worker_apparatus,

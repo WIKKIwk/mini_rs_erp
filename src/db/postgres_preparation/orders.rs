@@ -302,6 +302,7 @@ impl PostgresPreparationStore {
                     &layers, candidate.map.base_length,
                     allocations.get(&candidate.map.id).map(Vec::as_slice).unwrap_or_default(), material_id,
                 );
+                candidate.allowed &= !candidate.progress.filled_by_opening;
                 if marked {
                     // Never offer a reversal for a material already in real production.
                     candidate.allowed &= !candidate.progress.layers.iter()
@@ -472,9 +473,9 @@ impl PostgresPreparationStore {
     }
 }
 
-type VecLayerSpecs = sqlx::types::Json<Vec<Vec<Value>>>;
+pub(super) type VecLayerSpecs = sqlx::types::Json<Vec<Vec<Value>>>;
 
-fn planned_layers(
+pub(super) fn planned_layers(
     specs: Vec<Vec<Value>>,
     materials: &[(&str, String)],
 ) -> Vec<(String, u32)> {

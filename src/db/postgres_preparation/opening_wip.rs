@@ -1,0 +1,382 @@
+//! Opening stock is a real receipt, independent of a worker or a new cutting job.
+use super::cutting_work::{CUTTING_WAREHOUSE_SCOPE, cutting_warehouse, roll_item};
+use super::*;
+use crate::core::gscale::{
+    epc::GscaleEpcGenerator,
+    models::{
+        CreateMaterialReceiptDraftInput, MaterialReceiptPrintRequest, RawMaterialStockDeleteInput,
+    },
+    ports::EpcSource,
+};
+use crate::core::quantity::{erp_quantity_to_units, positive_erp_quantity};
+use crate::db::postgres_gscale_receipt as receipts;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OpeningRoll {
+    request_id: String,
+    order_id: String,
+    material_id: String,
+    micron: u32,
+    width_mm: f64,
+    metres: f64,
+    kg: f64,
+    warehouse: String,
+}
+
+#[derive(Serialize)]
+struct Target {
+    order_id: String,
+    code: String,
+    title: String,
+    closed: bool,
+    material_id: String,
+    material: String,
+    micron: u32,
+    width_mm: f64,
+    total_m: f64,
+    remaining_m: f64,
+    #[serde(skip)]
+    specification_key: String,
+}
+
+impl OpeningRoll {
+    fn validate(&self, remaining: f64) -> Result<(), PreparationError> {
+        if [self.metres, self.width_mm, self.kg]
+            .iter()
+            .any(|&v| positive_erp_quantity(v) != Some(v))
+            || self.kg < 0.1
+            || self.micron == 0
+            || self.warehouse.trim().is_empty()
+        {
+            return Err(PreparationError::Invalid(
+                "Rulon o‘lchamlari yoki vazni noto‘g‘ri",
+            ));
+        }
+        if erp_quantity_to_units(self.metres) > erp_quantity_to_units(remaining) {
+            return Err(PreparationError::Conflict(
+                "Rulon buyurtmaning qolgan metrajidan oshadi",
+            ));
+        }
+        Ok(())
+    }
+}
+
+// The historical picker does not reopen production or grant queue access.
+async fn targets(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: &str,
+    order: Option<&str>,
+) -> Result<Vec<Target>, PreparationError> {
+    let assigned: BTreeMap<String, String> = sqlx::query_as(
+        "SELECT material_id,material_name FROM mini_preparation_material_responsibilities
+         WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1",
+    )
+    .bind(owner)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    if assigned.is_empty() {
+        return Ok(vec![]);
+    }
+    let keys = assigned
+        .iter()
+        .map(|(id, name)| {
+            (
+                id.as_str(),
+                crate::core::calculate_materials::normalize_key(name),
+            )
+        })
+        .collect::<Vec<_>>();
+    let rows = sqlx::query(
+        "SELECT m.id, COALESCE(NULLIF(n.number,''),NULLIF(m.order_number,''),NULLIF(m.code,''),m.id) AS code,
+          m.title, m.lifecycle_status IN ('production_completed','closed') AS closed,
+          CASE WHEN jsonb_typeof(m.map_json->'order_kg')='number' THEN (m.map_json->>'order_kg')::float8 END AS kg,
+          (m.map_json->>'width_mm')::float8 AS width, (m.map_json->>'base_length')::float8 AS length
+         FROM mini_production_maps m LEFT JOIN mini_order_document_numbers n ON n.order_id=m.id
+         WHERE m.id LIKE 'zakaz-%' AND ($1::text IS NULL OR m.id=$1)
+           AND m.lifecycle_status IN ('released','in_progress','production_completed','closed')
+           AND jsonb_typeof(m.map_json->'width_mm')='number'
+           AND jsonb_typeof(m.map_json->'base_length')='number'
+         ORDER BY m.created_at DESC, m.id"
+    ).bind(order).fetch_all(&mut **tx).await?;
+    let ids = rows
+        .iter()
+        .map(|row| row.try_get::<&str, _>("id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut specs =
+        sqlx::query_as::<_, (String, orders::VecLayerSpecs)>(include_str!("order_microns.sql"))
+            .bind(&ids)
+            .fetch_all(&mut **tx)
+            .await?
+            .into_iter()
+            .map(|(id, spec)| (id, orders::planned_layers(spec.0, &keys)))
+            .filter(|(_, layers)| !layers.is_empty())
+            .collect::<BTreeMap<_, _>>();
+    let ids = specs.keys().map(String::as_str).collect::<Vec<_>>();
+    let allocations = order_progress::opening_allocations(tx, owner, &ids).await?;
+    let mut result = Vec::new();
+    for row in rows {
+        let id: String = row.try_get("id")?;
+        let Some(layers) = specs.remove(&id) else {
+            continue;
+        };
+        let width: f64 = row.try_get("width")?;
+        let length: f64 = row.try_get("length")?;
+        if positive_erp_quantity(width).is_none() || positive_erp_quantity(length).is_none() {
+            continue;
+        }
+        let progress = order_progress::calculate(
+            &layers,
+            Some(length),
+            allocations.get(&id).map(Vec::as_slice).unwrap_or_default(),
+            None,
+        );
+        let mut budgets = BTreeMap::new();
+        for (key, layer) in layers.iter().cloned().zip(progress.layers) {
+            let (total, left) = budgets.entry(key).or_insert((0., 0.));
+            *total += length;
+            *left += layer.remaining_m;
+        }
+        for ((material_id, micron), (total_m, remaining)) in budgets {
+            let Some(remaining_m) = positive_erp_quantity(remaining) else {
+                continue;
+            };
+            if micron == 0 {
+                continue;
+            }
+            result.push(Target {
+                order_id: id.clone(),
+                code: row.try_get("code")?,
+                title: row.try_get("title")?,
+                closed: row.try_get("closed")?,
+                material: assigned[&material_id].clone(),
+                specification_key: cut_acknowledgements::specification_key(
+                    &id,
+                    &material_id,
+                    Some(width),
+                    Some(length),
+                    row.try_get("kg")?,
+                    layers
+                        .iter()
+                        .filter(|(m, _)| m == &material_id)
+                        .map(|(_, v)| *v)
+                        .collect(),
+                ),
+                material_id,
+                micron,
+                width_mm: width,
+                total_m,
+                remaining_m,
+            });
+        }
+    }
+    Ok(result)
+}
+
+async fn lock_assignment(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: &str,
+    material: &str,
+) -> Result<(), PreparationError> {
+    // Assignments are inserted/deleted. The app role lacks UPDATE for FOR SHARE.
+    sqlx::query("LOCK TABLE mini_preparation_material_responsibilities IN SHARE MODE")
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "SELECT material_id FROM mini_preparation_material_responsibilities
+            WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1 AND material_id=$2",
+    )
+    .bind(owner)
+    .bind(material)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(PreparationError::Forbidden)?;
+    Ok(())
+}
+
+impl PostgresPreparationStore {
+    pub(crate) async fn opening_page(&self, owner: &str) -> Result<Value, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let warehouses: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT w.name {CUTTING_WAREHOUSE_SCOPE} ORDER BY w.name"
+        ))
+        .bind(owner)
+        .fetch_all(&mut *tx)
+        .await?;
+        let orders = targets(&mut tx, owner, None).await?;
+        let rolls: Vec<Value> = sqlx::query_scalar(&format!(
+            "SELECT jsonb_build_object('barcode',r.barcode,'warehouse',r.warehouse,
+             'code',r.payload_json#>>'{{opening_wip,code}}','title',r.payload_json#>>'{{opening_wip,title}}',
+             'material',r.payload_json->>'item_name','micron',r.micron,'width_mm',r.width_mm,'metres',r.length_m,'kg',r.qty,
+             'can_cancel',({AVAILABLE_STOCK} AND s.qty=r.qty AND s.warehouse=r.warehouse
+                AND NOT EXISTS(SELECT 1 FROM mini_raw_material_events e
+                    WHERE e.barcode_key=lower(r.barcode) AND e.event_type<>'receipt_posted')))
+             FROM mini_gscale_receipts r JOIN mini_raw_material_stock s ON s.source_receipt_id=r.name AND s.barcode=r.barcode
+             WHERE r.payload_json->>'actor_role'='tayyorlov_masteri' AND r.payload_json->>'actor_ref'=$1
+             AND r.status='submitted' AND r.payload_json ? 'opening_wip' AND NOT (r.payload_json ? 'stock_soft_deleted')
+             AND EXISTS (SELECT 1 FROM mini_preparation_material_responsibilities mr
+                 WHERE mr.principal_role='tayyorlov_masteri' AND mr.principal_ref=$1
+                   AND mr.material_id=r.payload_json#>>'{{opening_wip,material_id}}')
+             AND r.warehouse=ANY($2::text[]) ORDER BY r.created_at DESC,r.barcode"
+        )).bind(owner).bind(&warehouses).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(json!({"orders":orders,"warehouses":warehouses,"rolls":rolls}))
+    }
+
+    pub(crate) async fn receive_opening(
+        &self,
+        actor: &Principal,
+        roll: OpeningRoll,
+    ) -> Result<Value, PreparationError> {
+        let owner = &actor.ref_;
+        let mut tx = self.begin(owner, &roll.request_id).await?;
+        cut_acknowledgements::lock_orders(&mut tx, &[&roll.order_id]).await?;
+        let warehouse = cutting_warehouse(&mut tx, owner, Some(&roll.warehouse)).await?;
+        assigned_warehouse(&mut tx, owner, &warehouse).await?;
+        lock_assignment(&mut tx, owner, &roll.material_id).await?;
+        let existing: Option<(String,Value,bool)> = sqlx::query_as(
+            "SELECT barcode,payload_json#>'{opening_wip,request}', payload_json ? 'stock_soft_deleted'
+             FROM mini_gscale_receipts WHERE payload_json->>'actor_role'='tayyorlov_masteri'
+               AND payload_json->>'actor_ref'=$1 AND payload_json#>>'{opening_wip,request,request_id}'=$2"
+        ).bind(owner).bind(&roll.request_id).fetch_optional(&mut *tx).await?;
+        if let Some((barcode, request, deleted)) = existing {
+            if request != json!(roll) || deleted {
+                return Err(PreparationError::Conflict(
+                    "Bu kirim avval saqlangan yoki bekor qilingan",
+                ));
+            }
+            return Ok(json!({"barcode":barcode,"warehouse":warehouse}));
+        }
+        let target = targets(&mut tx, owner, Some(&roll.order_id))
+            .await?
+            .into_iter()
+            .find(|t| {
+                t.material_id == roll.material_id
+                    && t.micron == roll.micron
+                    && t.width_mm == roll.width_mm
+            })
+            .ok_or(PreparationError::Conflict(
+                "Buyurtma o‘zgargan yoki metraj to‘liq qoplangan",
+            ))?;
+        roll.validate(target.remaining_m)?;
+        let (item_code, item_name) =
+            roll_item(&mut tx, &roll.material_id, &target.material).await?;
+        let barcode = GscaleEpcGenerator::new().next_epc();
+        let input = CreateMaterialReceiptDraftInput {
+            item_code,
+            item_name,
+            warehouse: warehouse.clone(),
+            qty: roll.kg,
+            barcode: barcode.clone(),
+            width_mm: Some(roll.width_mm),
+            micron: Some(f64::from(roll.micron)),
+            length_m: Some(roll.metres),
+            actor_role: "tayyorlov_masteri".into(),
+            actor_ref: owner.clone(),
+            actor_display_name: actor.display_name.clone(),
+            order_assignment: Some(
+                json!({"order_id":roll.order_id,"order_code":target.code,"material_id":roll.material_id}),
+            ),
+        };
+        let payload = json!({"item_name":input.item_name,"actor_role":input.actor_role,"actor_ref":owner,
+            "actor_display_name":actor.display_name,"order_assignment":input.order_assignment,
+            "opening_wip":{"request":roll,"material_id":target.material_id,"code":target.code,"title":target.title}});
+        receipts::insert_prepared_receipt(&mut tx, input, payload, None)
+            .await
+            .map_err(|e| {
+                tracing::error!(%e,"opening roll receipt failed");
+                PreparationError::StoreFailed
+            })?;
+        // Replace this master's manual acknowledgement with actual metres.
+        sqlx::query("UPDATE mini_preparation_cut_acknowledgements SET reversed_at=now(),reversed_by=$1,
+            reversal_request_id='opening:'||$4::text,reversal_digest=$4 WHERE order_id=$2 AND material_id=$3
+            AND confirmed_by=$1 AND reversed_at IS NULL AND specification_key=$5")
+            .bind(owner).bind(&roll.order_id).bind(&roll.material_id).bind(&barcode).bind(&target.specification_key).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(json!({"barcode":barcode,"warehouse":warehouse}))
+    }
+
+    pub(crate) async fn opening_label(
+        &self,
+        owner: &str,
+        barcode: &str,
+    ) -> Result<MaterialReceiptPrintRequest, PreparationError> {
+        receipts::opening_label(&self.pool, owner, barcode)
+            .await?
+            .ok_or(PreparationError::Forbidden)
+    }
+
+    pub(crate) async fn cancel_opening(
+        &self,
+        actor: &Principal,
+        barcode: &str,
+    ) -> Result<String, PreparationError> {
+        let owner = &actor.ref_;
+        let mut tx = self.begin(owner, "cancel-opening").await?;
+        let (order,warehouse,material): (String,String,String) = sqlx::query_as(
+            "SELECT payload_json#>>'{order_assignment,order_id}',warehouse,payload_json#>>'{opening_wip,material_id}'
+             FROM mini_gscale_receipts WHERE barcode=$2 AND status='submitted' AND payload_json->>'actor_ref'=$1
+               AND payload_json->>'actor_role'='tayyorlov_masteri' AND payload_json ? 'opening_wip'"
+        ).bind(owner).bind(barcode).fetch_optional(&mut *tx).await?.ok_or(PreparationError::Forbidden)?;
+        cut_acknowledgements::lock_orders(&mut tx, &[&order]).await?;
+        assigned_warehouse(&mut tx, owner, &warehouse).await?;
+        lock_assignment(&mut tx, owner, &material).await?;
+        let locked =
+            || PreparationError::Conflict("Band yoki ishlatilgan rulonni bekor qilib bo‘lmaydi");
+        sqlx::query(
+            "SELECT s.id FROM mini_raw_material_stock s JOIN mini_gscale_receipts r
+            ON s.source_receipt_id=r.name AND s.barcode=r.barcode WHERE s.barcode=$1 AND s.qty=r.qty
+            AND NOT EXISTS(SELECT 1 FROM mini_raw_material_events e WHERE e.barcode_key=lower($1)
+               AND e.event_type<>'receipt_posted') FOR UPDATE OF s",
+        )
+        .bind(barcode)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(locked)?;
+        receipts::delete_stock_tx(
+            &mut tx,
+            RawMaterialStockDeleteInput {
+                barcode: barcode.into(),
+                expected_warehouse: warehouse.clone(),
+                actor_role: "tayyorlov_masteri".into(),
+                actor_ref: owner.clone(),
+                actor_display_name: actor.display_name.clone(),
+            },
+        )
+        .await
+        .map_err(|_| locked())?;
+        tx.commit().await?;
+        Ok(warehouse)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opening_roll_rejects_excess_and_invalid_quantities() {
+        let mut roll = OpeningRoll {
+            request_id: "request-1".into(),
+            order_id: "zakaz-1".into(),
+            material_id: "film".into(),
+            micron: 20,
+            width_mm: 600.,
+            metres: 13000.,
+            kg: 90.,
+            warehouse: "A".into(),
+        };
+        assert!(roll.validate(12000.).is_err());
+        roll.metres = 3000.;
+        assert!(roll.validate(12000.).is_ok());
+        assert!(roll.validate(3000.).is_ok());
+        assert!(roll.validate(2999.999999).is_err());
+        roll.metres = 0.;
+        assert!(roll.validate(12000.).is_err());
+    }
+}
