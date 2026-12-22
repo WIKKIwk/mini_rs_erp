@@ -56,6 +56,8 @@ pub struct OrderListQuery {
     length: Option<usize>,
     #[serde(default)]
     refresh: bool,
+    #[serde(default)]
+    field_delta: bool,
 }
 
 fn default_limit() -> usize {
@@ -336,7 +338,13 @@ async fn read_scope(
         ))
     };
     // Include acknowledgements even on cursor-only requests and phase-less pickers.
-    let stamp = store(state)?.cut_ack_stamp(&principal.ref_).await.map_err(error)?;
+    // Phase lists consume acknowledgements as per-order changes. Keep the
+    // legacy picker stamp only where no incremental index exists.
+    let stamp = if query.phase.is_none() {
+        store(state)?.cut_ack_stamp(&principal.ref_).await.map_err(error)?
+    } else {
+        String::new()
+    };
     Ok(ReadScope {
         key: digest((key, &query.phase, stamp)),
         apparatus_id,
@@ -381,7 +389,6 @@ struct OrderRow {
 }
 
 struct CompactRows {
-    layers: BTreeMap<String, Vec<crate::db::postgres_preparation::orders::PreparationOrderMaterialLayer>>,
     rows: Vec<OrderRow>,
     micron_counts: BTreeMap<u32, usize>,
     version: String,
@@ -395,12 +402,12 @@ impl CompactRows {
     }
 }
 
-type RowCacheEntry = Arc<Mutex<Option<CompactRows>>>;
-type RowCache = Mutex<BTreeMap<String, (Instant, RowCacheEntry)>>;
-static ROW_CACHE: OnceLock<RowCache> = OnceLock::new();
+type RowCacheEntry<T> = Arc<Mutex<Option<T>>>;
+type RowCache<T> = OnceLock<Mutex<BTreeMap<String, (Instant, RowCacheEntry<T>)>>>;
+static ROW_CACHE: RowCache<CompactRows> = OnceLock::new();
 
-async fn row_cache_entry(key: String) -> RowCacheEntry {
-    let mut entries = ROW_CACHE.get_or_init(Default::default).lock().await;
+async fn row_cache_entry<T>(cache: &RowCache<T>, key: String) -> RowCacheEntry<T> {
+    let mut entries = cache.get_or_init(Default::default).lock().await;
     if let Some((touched, entry)) = entries.get_mut(&key) {
         *touched = Instant::now();
         return entry.clone();
@@ -475,6 +482,7 @@ fn offset(cursor: &str, version: &str) -> Result<usize, ApiError> {
     Ok(parsed.1)
 }
 
+include!("orders_parts/incremental.rs");
 include!("orders_parts/read_list.rs");
 
 include!("orders_parts/socket_loop.rs");

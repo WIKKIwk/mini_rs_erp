@@ -39,7 +39,7 @@ mod supply_tasks;
 pub use supply_tasks::{production_tasks_window, production_tasks_live};
 pub(crate) use supply_tasks::SupplyTasksHub;
 mod page_live;
-pub(crate) use page_live::PageLiveHub;
+pub(crate) use page_live::{PageLiveHub, diff as diff_page_fields, MAX_DELTA_BYTES};
 mod live_delta;
 pub(crate) mod split_live;
 mod live_feed;

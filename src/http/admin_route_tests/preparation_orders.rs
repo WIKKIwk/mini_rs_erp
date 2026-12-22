@@ -498,6 +498,14 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     .fetch_one(&fixture.pool)
     .await
     .unwrap();
+    // One shared plan changes both allocations. The acknowledged third order
+    // must not reappear when the same index is used for another phase.
+    let active = json_body(fixture.get(&format!("{LIST}?all_apparatus=true&phase=active&material_id=list-film"),
+        &fixture.master).await).await;
+    assert_eq!(ids(&active).into_iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([first.as_str(),second.as_str()]));
+    assert_eq!(json_body(fixture.get(&format!("{LIST}?all_apparatus=true&phase=free&material_id=list-film"),
+        &fixture.master).await).await["total"], 0);
     // The list was free before another device submitted its plan.
     assert_eq!(call("POST", &mark, &fixture.master, confirm(&first)).await.0, StatusCode::CONFLICT);
     let legacy_action = format!("{queue}/{legacy_id}/action");
@@ -1531,8 +1539,9 @@ async fn preparation_orders_conditional_cache_rechecks_independent_label_and_mat
 #[tokio::test]
 async fn preparation_orders_live_updates_keep_one_socket_for_checkpoints_deltas_and_reassignment() {
     let _serial = DATABASE_GATE.lock().await;
-    assert_preparation_orders_live(false).await;
-    assert_preparation_orders_live(true).await;
+    assert_preparation_orders_live(false, false).await;
+    assert_preparation_orders_live(true, false).await;
+    assert_preparation_orders_live(true, true).await;
 }
 
 async fn connect_preparation_live(
@@ -1582,7 +1591,7 @@ async fn preparation_live_frame(stream: &mut tokio::net::TcpStream) -> Value {
     .expect("preparation live frame")
 }
 
-async fn assert_preparation_orders_live(all_apparatus: bool) {
+async fn assert_preparation_orders_live(all_apparatus: bool, fields: bool) {
     let fixture = Fixture::create().await;
     let own = fixture.seed_order("8401", "list-film", false).await;
     fixture
@@ -1591,7 +1600,9 @@ async fn assert_preparation_orders_live(all_apparatus: bool) {
         .set_apparatus_sequence(PRINT, vec![own.clone()])
         .await
         .unwrap();
-    let scope_query = if all_apparatus {
+    let scope_query = if fields {
+        "all_apparatus=true&phase=free&field_delta=true".to_string()
+    } else if all_apparatus {
         "all_apparatus=true".to_string()
     } else {
         format!("apparatus={PRINT}")
@@ -1631,8 +1642,17 @@ async fn assert_preparation_orders_live(all_apparatus: bool) {
     let delta = preparation_live_frame(&mut stream).await;
     assert_eq!(delta["type"], "list_delta");
     assert_eq!(delta["base_version"], first["version"]);
-    assert_eq!(delta["order_ids"], json!([own]));
-    assert_eq!(delta["upserts"][0]["title"], "Renamed live order");
+    if fields {
+        assert_eq!(delta["same_order"], true);
+        assert!(delta.get("order_ids").is_none());
+        assert_eq!(delta["upserts"], json!([]));
+        assert_eq!(delta["patches"], json!([{"id":own,"ops":[
+            {"op":"set","path":["title"],"value":"Renamed live order"}
+        ]}]));
+    } else {
+        assert_eq!(delta["order_ids"], json!([own]));
+        assert_eq!(delta["upserts"][0]["title"], "Renamed live order");
+    }
     fixture
         .state
         .preparation
@@ -1945,5 +1965,47 @@ async fn mark_cut_is_atomic_scoped_replayable_and_preserves_other_materials() {
     assert_eq!(row["material_layers"].as_array().unwrap().len(), 1);
     assert_eq!(row["material_layers"][0]["micron"], 22);
     assert_eq!(json_body(f.get(&format!("{list}&material_id=list-film"), &f.master).await).await["total"], 0);
+    f.close().await;
+}
+
+#[tokio::test]
+async fn preparation_orders_incremental_refresh_is_scoped_and_handles_removal() {
+    let _serial = DATABASE_GATE.lock().await;
+    let f = Fixture::create().await;
+    let a = f.seed_order("9911", "list-film", false).await;
+    let b = f.seed_order("9912", "list-film", false).await;
+    let store = f.state.preparation.as_ref().unwrap();
+    let list = format!("{LIST}?all_apparatus=true&phase=free");
+    let read = || f.get(&list, &f.master);
+    let first = json_body(read().await).await;
+    assert_eq!(first["total"], 2);
+    let initial = store.list_calculations.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(initial, 2);
+    f.state.production_maps.notify_live();
+    assert_eq!(json_body(read().await).await["version"], first["version"]);
+    assert_eq!(store.list_calculations.load(std::sync::atomic::Ordering::Relaxed), initial);
+    let filtered = json_body(f.get(&format!("{list}&search=9912"), &f.master).await).await;
+    assert_eq!(ids(&filtered), vec![b.as_str()]);
+    let active = json_body(f.get(&list.replace("free","active"), &f.master).await).await;
+    assert_eq!(active["total"], 0);
+    assert_eq!(store.list_calculations.load(std::sync::atomic::Ordering::Relaxed), initial);
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("UPDATE mini_production_maps SET map_json=jsonb_set(map_json,'{title}','\"Late commit\"') WHERE id=$1")
+        .bind(&a).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE mini_order_products SET layers_json=$2 WHERE order_id=$1")
+        .bind(&b).bind(json!([{"material_id":"list-film","micron":45}]))
+        .execute(&f.pool).await.unwrap();
+    let changed = json_body(read().await).await;
+    assert_eq!(changed["rows"].as_array().unwrap().iter().find(|r| r["id"] == b).unwrap()["material_layers"][0]["micron"],45);
+    assert_eq!(store.list_calculations.load(std::sync::atomic::Ordering::Relaxed), initial+1);
+    tx.commit().await.unwrap();
+    let late = json_body(read().await).await;
+    assert_eq!(late["rows"].as_array().unwrap().iter().find(|r| r["id"] == a).unwrap()["title"],"Late commit");
+    assert_eq!(store.list_calculations.load(std::sync::atomic::Ordering::Relaxed), initial+2);
+    sqlx::query("UPDATE mini_order_products SET layers_json=$2 WHERE order_id=$1")
+        .bind(&b).bind(json!([{"material_id":"list-foil","micron":45}]))
+        .execute(&f.pool).await.unwrap();
+    assert_eq!(ids(&json_body(read().await).await),vec![a.as_str()]);
+    assert_eq!(ids(&json_body(f.get(&list,&f.other).await).await),vec![b.as_str()]);
     f.close().await;
 }

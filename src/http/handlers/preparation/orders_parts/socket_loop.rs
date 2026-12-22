@@ -114,17 +114,35 @@ fn list_live_frame(previous: Option<&Value>, mut next: Value, query: &OrderListQ
             .filter(|id| !ids.contains(**id))
             .copied()
             .collect::<Vec<_>>();
-        let upserts = rows
-            .iter()
-            .filter(|row| {
-                row["id"]
-                    .as_str()
-                    .is_some_and(|id| old_rows.get(id).copied() != Some(*row))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut patches = Vec::new();
+        let mut upserts = Vec::new();
+        for row in &rows {
+            let Some(id) = row["id"].as_str() else { continue; };
+            if let Some(old) = old_rows.get(id) {
+                if *old == row { continue; }
+                if query.field_delta {
+                    let mut ops = Vec::new();
+                    crate::http::handlers::admin::production_maps::diff_page_fields(
+                        old, row, &mut Vec::new(), &mut ops);
+                    let patch = json!({"id":id,"ops":ops});
+                    if patch.to_string().len() < row.to_string().len() {
+                        patches.push(patch);
+                        continue;
+                    }
+                }
+            }
+            upserts.push(row);
+        }
         next["base_version"] = before["version"].clone();
-        next["order_ids"] = json!(rows.iter().map(|row| &row["id"]).collect::<Vec<_>>());
+        if query.field_delta && before["rows"].as_array().is_some_and(|old|
+            old.iter().map(|r| &r["id"]).eq(rows.iter().map(|r| &r["id"]))) {
+            next["same_order"] = true.into();
+        } else {
+            next["order_ids"] = json!(rows.iter().map(|row| &row["id"]).collect::<Vec<_>>());
+        }
+        if !patches.is_empty() {
+            next["patches"] = Value::Array(patches);
+        }
         next["upserts"] = json!(upserts);
         next["removed_ids"] = json!(removed);
     }
@@ -132,6 +150,10 @@ fn list_live_frame(previous: Option<&Value>, mut next: Value, query: &OrderListQ
         next.as_object_mut()
             .expect("list window object")
             .remove("rows");
+    }
+    if query.field_delta && kind == "list_delta"
+        && next.to_string().len() > crate::http::handlers::admin::production_maps::MAX_DELTA_BYTES {
+        return json!({"type":"invalidate","resync":true});
     }
     next["type"] = kind.into();
     next
@@ -146,7 +168,7 @@ async fn optimized_socket_loop(
 ) {
     let mut events = state.production_maps.subscribe_live();
     let mut changes = state.warehouse_events.subscribe_workers();
-    let topics = ["split".to_owned()];
+    let topics = ["split".to_owned(), "preparation_orders".to_owned()];
     // A live subscription always reads its loaded prefix, never a cursor page.
     query.cursor.clear();
     query.if_version.clear();
@@ -169,7 +191,13 @@ async fn optimized_socket_loop(
             }
         };
         let watermark = state.warehouse_events.worker_version(&topics);
-        let result = timeout(READ_TIMEOUT, read_list(&state, &current, &query)).await;
+        let result = timeout(READ_TIMEOUT, async {
+            if query.field_delta && let Some(phase) = &query.phase {
+                read_phase_list(&state, &current, &query, phase, previous.as_ref()).await
+            } else {
+                read_list(&state, &current, &query).await
+            }
+        }).await;
         let next = match result {
             Ok(Ok(value)) => value,
             result => {
@@ -190,11 +218,22 @@ async fn optimized_socket_loop(
                 break;
             }
         };
-        let frame = list_live_frame(previous.as_ref(), next.clone(), &query);
+        let frame = if next["type"] == "checkpoint" {
+            if let Some(before) = previous.as_mut() {
+                before["rev"] = next["rev"].clone();
+                if let Some(layers) = next.get("watched_layers") {
+                    before["watched_layers"] = layers.clone();
+                }
+            }
+            next
+        } else {
+            let frame = list_live_frame(previous.as_ref(), next.clone(), &query);
+            previous = Some(next);
+            frame
+        };
         if !send(&mut socket, frame).await {
             break;
         }
-        previous = Some(next);
         tokio::select! {
             _ = async {
                 while state.warehouse_events.worker_version(&topics) == watermark {

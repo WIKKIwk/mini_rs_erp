@@ -5,6 +5,7 @@ use crate::core::warehouse_events::WarehouseEventHub;
 use sqlx::{PgPool, postgres::PgListener};
 use std::{collections::BTreeSet, time::Duration};
 
+const ORDER_CHANNEL: &str = "mini_preparation_orders_live";
 const CUTTING_CHANNEL: &str = "mini_preparation_cutting_live";
 
 pub(crate) fn start_listener(
@@ -43,7 +44,7 @@ pub(crate) fn start_listener(
 
 async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Error> {
     let mut listener = PgListener::connect_with(pool).await?;
-    listener.listen_all(["mini_inventory_live", CUTTING_CHANNEL]).await?;
+    listener.listen_all(["mini_inventory_live", CUTTING_CHANNEL, ORDER_CHANNEL]).await?;
     hub.invalidate_inventory();
     hub.invalidate_preparation_cutting(None);
     loop {
@@ -58,7 +59,9 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
         let mut worker_topics = BTreeSet::new();
         let mut cutting = BTreeSet::new();
         let mut accept = |notification: sqlx::postgres::PgNotification| {
-            if notification.channel() == CUTTING_CHANNEL {
+            if notification.channel() == ORDER_CHANNEL {
+                worker_topics.insert("preparation_orders".to_owned());
+            } else if notification.channel() == CUTTING_CHANNEL {
                 if let Ok(team) = notification.payload().parse::<i64>() {
                     cutting.insert(team);
                 }

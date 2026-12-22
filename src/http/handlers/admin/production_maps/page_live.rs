@@ -14,7 +14,7 @@ const MAX_FEEDS: usize = 64;
 const MAX_HISTORY: usize = 8;
 const HISTORY_BYTES: usize = 512 * 1024;
 const HISTORY_TTL: Duration = Duration::from_secs(90);
-const MAX_DELTA_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_DELTA_BYTES: usize = 256 * 1024;
 const MAX_WINDOW_BYTES: usize = 8 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_READ_DELAY: Duration = Duration::from_millis(100);
@@ -348,7 +348,7 @@ fn content_equal(before: &Window, after: &Window) -> bool {
 /// Sparse operations retain explicit null values (unlike JSON merge-patch).
 /// Different-length arrays are replaced atomically; equal-length arrays can
 /// update a single row/property without retransmitting maps or programs.
-fn diff(before: &Value, after: &Value, path: &mut Vec<Value>, ops: &mut Vec<Value>) {
+pub(crate) fn diff(before: &Value, after: &Value, path: &mut Vec<Value>, ops: &mut Vec<Value>) {
     if before == after {
         return;
     }

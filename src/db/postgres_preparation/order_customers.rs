@@ -100,6 +100,13 @@ fn needs_customer(map: &ProductionMapDefinition) -> bool {
             || !map.code.trim().is_empty())
 }
 
+pub(super) fn fallback_keys(map: &ProductionMapDefinition) -> BTreeSet<String> {
+    if !needs_customer(map) { return BTreeSet::new(); }
+    let mut keys = product_keys(map);
+    keys.extend(order_keys(map).into_iter().map(str::to_owned));
+    keys
+}
+
 fn order_keys(map: &ProductionMapDefinition) -> BTreeSet<&str> {
     [
         map.order_number.trim(),

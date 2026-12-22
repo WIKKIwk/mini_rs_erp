@@ -1,6 +1,10 @@
 impl PostgresPreparationStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            #[cfg(test)]
+            list_calculations: Default::default(),
+        }
     }
 
     pub async fn snapshot(&self, owner: &str) -> Result<Value, PreparationError> {

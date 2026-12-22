@@ -38,6 +38,8 @@ pub(crate) struct PreparationOrderCandidate {
     pub(crate) layers: Vec<PreparationOrderMaterialLayer>,
     pub(super) cut_targets: BTreeMap<String, String>,
     pub map: ProductionMapDefinition,
+    pub created_us: i64,
+    pub fallback_keys: BTreeSet<String>,
     pub allowed: bool,
     pub microns: BTreeSet<u32>,
     /// Executed/cooperative orders need the existing scoped visibility rules.
@@ -145,7 +147,8 @@ impl PostgresPreparationStore {
         // The indexed node projection is only a candidate filter. Shared Rust
         // topology and alternative selection still decide actual membership.
         let rows = sqlx::query(
-            "SELECT jsonb_build_object(
+            "SELECT (extract(epoch FROM m.created_at)*1000000)::bigint AS created_us,
+             jsonb_build_object(
                 'id',m.id,'product_code',COALESCE(m.map_json->>'product_code',''),
                 'title',COALESCE(m.map_json->>'title',''),'code',COALESCE(m.map_json->>'code',''),
                 'order_number',COALESCE(m.map_json->>'order_number',''),
@@ -212,8 +215,10 @@ impl PostgresPreparationStore {
         let mut candidates = Vec::with_capacity(rows.len());
         for row in rows {
             let payload: Value = row.try_get("summary")?;
-            match serde_json::from_value(payload) {
+            match serde_json::from_value::<ProductionMapDefinition>(payload) {
                 Ok(map) => candidates.push(PreparationOrderCandidate {
+                    created_us: row.try_get("created_us")?,
+                    fallback_keys: super::order_customers::fallback_keys(&map),
                     map,
                     allowed: row.try_get::<Option<bool>, _>("allowed")?.unwrap_or(false),
                     cut_targets: BTreeMap::new(),
@@ -478,4 +483,79 @@ fn planned_layers(
             Some((material.0.to_owned(), micron))
         })
         .collect()
+}
+
+pub(crate) struct OrderChanges {
+    pub snapshot: String,
+    // None replaces a cold/expired index. Some also contains deleted and newly
+    // invisible IDs, which must be retired even when the query returns no row.
+    pub changed: Option<BTreeSet<String>>,
+    pub catalog: Option<PreparationOrderCatalog>,
+    pub numbers: BTreeMap<String, String>,
+}
+
+impl PostgresPreparationStore {
+    pub(crate) async fn preparation_order_changes(
+        &self,
+        owner: &str,
+        material: Option<&str>,
+        previous: Option<&str>,
+        legacy_customers: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Result<OrderChanges, PreparationError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx).await?;
+        let (snapshot, retained, dirty): (String, Option<bool>, bool) = sqlx::query_as(
+            "SELECT pg_current_snapshot()::text,
+             pg_snapshot_xmin($1::text::pg_snapshot) >= mini_preparation_change_floor(),
+             EXISTS (SELECT 1 FROM mini_preparation_order_changes
+                WHERE writer >= pg_snapshot_xmin($1::text::pg_snapshot)
+                AND NOT pg_visible_in_snapshot(writer,$1::text::pg_snapshot))",
+        ).bind(previous).fetch_one(&mut *tx).await?;
+        let mut changed = None;
+        if retained == Some(true) {
+            let mut ids = BTreeSet::new();
+            let mut reset = false;
+            if dirty {
+                let changes = sqlx::query_as::<_, (String, Option<String>)>(
+                    include_str!("order_changes.sql"),
+                ).bind(previous).bind(owner).fetch_all(&mut *tx).await?;
+                let mut labels = BTreeSet::new();
+                for (kind, id) in changes {
+                    match kind.as_str() {
+                        "reset" => reset = true,
+                        "label" => labels.extend(id),
+                        _ => ids.extend(id.filter(|id| id.starts_with("zakaz-"))),
+                    }
+                }
+                if !labels.is_empty() {
+                    ids.extend(legacy_customers.iter().filter(|(_, keys)| !keys.is_disjoint(&labels))
+                        .map(|(id, _)| id.clone()));
+                }
+            }
+            if !reset {
+                changed = Some(ids);
+            }
+        }
+        let mut numbers = BTreeMap::new();
+        let catalog = if changed.as_ref().is_some_and(BTreeSet::is_empty) {
+            None
+        } else {
+            let ids = changed.as_ref().map(|ids| ids.iter().map(String::as_str).collect::<Vec<_>>());
+            let catalog = Self::order_list_catalog_tx(&mut tx, owner, "", true, material, true,
+                Some(Planning { excluding: None, only_ids: ids.as_deref() })).await?;
+            #[cfg(test)]
+            self.list_calculations.fetch_add(catalog.candidates.len(), std::sync::atomic::Ordering::Relaxed);
+            let visible = catalog.candidates.iter().filter(|c| c.allowed)
+                .map(|c| c.map.id.as_str()).collect::<Vec<_>>();
+            if !visible.is_empty() {
+                numbers = sqlx::query_as::<_, (String,String)>(
+                    "SELECT order_id, number FROM mini_order_document_numbers WHERE order_id=ANY($1)"
+                ).bind(&visible).fetch_all(&mut *tx).await?.into_iter().collect();
+            }
+            Some(catalog)
+        };
+        tx.commit().await?;
+        Ok(OrderChanges { snapshot, changed, catalog, numbers })
+    }
 }

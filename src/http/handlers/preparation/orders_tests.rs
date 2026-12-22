@@ -23,7 +23,6 @@ fn live_query(version: &str) -> OrderListQuery {
 fn preparation_cache_validates_metadata_and_shares_concurrent_forced_refreshes() {
     let requested = Instant::now();
     let cached = CompactRows {
-        layers: Default::default(),
         rows: Vec::new(),
         micron_counts: BTreeMap::new(),
         version: "content".into(),

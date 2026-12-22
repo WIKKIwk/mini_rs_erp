@@ -3,12 +3,15 @@ async fn read_list(
     principal: &Principal,
     query: &OrderListQuery,
 ) -> Result<Value, ApiError> {
+    if let Some(phase) = query.phase.as_deref() {
+        return read_phase_list(state, principal, query, phase, None).await;
+    }
     let requested_at = Instant::now();
     for _ in 0..3 {
         let revision = state.production_maps.snapshot_revision();
         let scope = read_scope(state, principal, query).await?;
         let epoch = state.production_maps.snapshot_epoch();
-        let entry = row_cache_entry(digest((&scope.key, epoch, revision))).await;
+        let entry = row_cache_entry(&ROW_CACHE, digest((&scope.key, epoch, revision))).await;
         // One build per exact actor/query/revision. Only compact rows survive
         // the build; topology and fallback canonical snapshots are not cached here.
         let mut cached = entry.lock().await;
@@ -16,7 +19,7 @@ async fn read_list(
         // exact revision. Cursor pages retain the same coherent baseline and
         // do not reopen map tables just to advance their display window.
         let metadata_stamp = if cached.is_none() || query.cursor.is_empty() {
-            Some(read_metadata_stamp(state, &scope, query.phase.is_some()).await?)
+            Some(read_metadata_stamp(state, &scope).await?)
         } else {
             None
         };
@@ -33,7 +36,7 @@ async fn read_list(
                     scope.all_apparatus,
                     scope.selected_material.as_deref(),
                     scope.with_cutting(),
-                    query.phase.is_some(),
+                    false,
                 )
                 .await
                 .map_err(error)?;
@@ -176,8 +179,7 @@ async fn read_list(
                 .enumerate()
                 .filter_map(|(index, id)| {
                     let candidate = by_id.get(id.as_str())?;
-                    if !candidate.allowed || query.phase.as_deref()
-                        .is_some_and(|phase| phase != candidate.progress.phase) {
+                    if !candidate.allowed {
                         return None;
                     }
                     for &micron in &candidate.microns {
@@ -190,16 +192,10 @@ async fn read_list(
                         return None;
                     }
                     let mut row = row(&candidate.map, index + 1);
-                    if query.phase.as_deref() == Some("free") {
-                        row.cut_key = candidate.cut_key();
-                    }
-                    if query.phase.is_some() {
-                        row.material_layers.clone_from(&candidate.layers);
-                    }
                     if scope.with_cutting() {
                         row.cutting = Some(CuttingDimensions {
-                            remaining_m: query.phase.as_ref().map(|_| candidate.progress.remaining.clone()),
-                            last_job: query.phase.as_ref().map(|_| candidate.progress.last_job),
+                            remaining_m: None,
+                            last_job: None,
                             width_mm: candidate.map.width_mm.filter(|v| *v > 0.0),
                             length_m: candidate.map.base_length.filter(|v| *v > 0.0),
                             microns: candidate.microns.clone(),
@@ -231,13 +227,7 @@ async fn read_list(
             // A display list only changes when its actual content changes.
             // Unrelated global writes advance rev but can keep a checkpoint.
             let version = list_version(&scope.key, epoch, &rows, &micron_counts);
-            // Keep authorized layers before phase filtering. An open order can
-            // move to another tab without leaving the master's responsibility.
-            let layers = catalog.candidates.into_iter()
-                .filter(|c| query.phase.is_some() && c.allowed)
-                .map(|c| (c.map.id, c.layers)).collect();
             *cached = Some(CompactRows {
-                layers,
                 rows,
                 micron_counts,
                 version,
@@ -270,38 +260,15 @@ async fn read_list(
         if latest.key != scope.key
             || state.production_maps.snapshot_revision() != revision
             || (metadata_stamp.is_some()
-                && read_metadata_stamp(state, &latest, query.phase.is_some()).await? != value.metadata_stamp)
+                && read_metadata_stamp(state, &latest).await? != value.metadata_stamp)
         {
             continue;
         }
-        let mut payload = json!({"ok":true,"projection":PROJECTION,"scope":scope.key,"epoch":epoch,
-            "rev":revision,"version":version,"apparatus_id":scope.apparatus_id,
-            "apparatus":scope.apparatus,"search":query.search,"limit":query.limit,
-            "rows":&rows[start..end],"total":rows.len(),
-            "next_cursor":next_cursor});
-        if let Some(id) = &query.watch_order_id {
-            payload["watch_order_id"] = json!(id);
-            payload["watched_layers"] = json!(value.layers.get(id));
-        }
-        if let Some(phase) = &query.phase {
-            payload["phase"] = json!(phase);
-        }
-        if let Some(requested) = &query.material_id {
-            payload["material_id"] = json!(requested);
-            payload["selected_material_id"] = json!(scope.selected_material);
-        }
-        if scope.mixed_cutting {
-            payload["mixed_cutting"] = true.into();
-        }
-        if scope.with_cutting() {
-            payload["micron"] = json!(query.micron);
-            payload["micron_counts"] = json!(value.micron_counts);
-        }
-        if scope.all_apparatus {
-            payload["all_apparatus"] = true.into();
-            payload["materials"] = scope.materials;
-        }
-        return Ok(payload);
+        return Ok(ListWindow {
+            rows: &rows[start..end], total: rows.len(), version, epoch, revision, next_cursor,
+            watched: None,
+            micron_counts: &value.micron_counts,
+        }.payload(&scope, query));
     }
     Err(api_error(
         StatusCode::CONFLICT,
@@ -309,7 +276,7 @@ async fn read_list(
     ))
 }
 
-async fn read_metadata_stamp(state: &AppState, scope: &ReadScope, planning: bool) -> Result<String, ApiError> {
+async fn read_metadata_stamp(state: &AppState, scope: &ReadScope) -> Result<String, ApiError> {
     if (!scope.all_apparatus && scope.selected.is_none()) || scope.responsibilities.is_empty() {
         return Ok(String::new());
     }
@@ -317,15 +284,11 @@ async fn read_metadata_stamp(state: &AppState, scope: &ReadScope, planning: bool
         .order_list_metadata_stamp(
             &scope.apparatus_id,
             scope.all_apparatus,
-            scope.with_cutting() || planning,
+            scope.with_cutting(),
         )
         .await
         .map_err(error)?;
-    if planning {
-        Ok(format!("{stamp}:{}", state.warehouse_events.worker_version(&["split".into()])))
-    } else {
-        Ok(stamp)
-    }
+    Ok(stamp)
 }
 
 fn list_version(

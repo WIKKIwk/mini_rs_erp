@@ -43,8 +43,9 @@ pub(super) async fn allocations(
     let mut result = BTreeMap::<String, Vec<Allocation>>::new();
     if !ids.is_empty() {
         let sql = format!(
-            "{} {}",
-            super::production_journal::BASE,
+            "{} {} {}",
+            include_str!("order_progress_scope.sql"),
+            super::production_journal::BASE.strip_prefix("WITH ").expect("journal CTEs"),
             include_str!("order_progress.sql")
         );
         for row in sqlx::query_as::<_, Entry>(&sql)

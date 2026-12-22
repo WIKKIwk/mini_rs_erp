@@ -130,6 +130,8 @@ pub(super) mod transfer_receipts;
 #[derive(Clone)]
 pub struct PostgresPreparationStore {
     pool: PgPool,
+    #[cfg(test)]
+    pub(crate) list_calculations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 include!("postgres_preparation_parts/stock_snapshot.rs");
