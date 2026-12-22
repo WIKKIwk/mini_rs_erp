@@ -42,6 +42,9 @@ pub(crate) struct CuttingOrderInput {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CuttingVariantInput {
+    /// One order-free stock lane. Its metres are the target, not the overrun.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hadavoy: bool,
     pub order_id: Option<String>,
     /// Zero-based occurrence within this order. Absent on legacy uniform tails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +170,18 @@ impl CuttingPlanRequest {
         let mut variant_total = 0.0;
         let mut conversions = BTreeMap::<&str, (BTreeSet<Option<u32>>, f64)>::new();
         for variant in &self.variants {
+            if variant.hadavoy {
+                if variant.order_id.is_some() || variant.lane_index.is_some() || variant.lanes != 1
+                    || positive_erp_quantity(variant.width_mm).is_none()
+                    || positive_erp_quantity(variant.metres_per_lane).is_none()
+                    || variant.metres_per_lane > self.parent_metres + EPS
+                {
+                    return Err(PreparationError::Invalid("Hadavoy kadr o‘lchamlari noto‘g‘ri"));
+                }
+                width += variant.width_mm;
+                variant_total += (self.parent_metres - variant.metres_per_lane).max(0.);
+                continue;
+            }
             variant_total += variant.metres_per_lane * f64::from(variant.lanes);
             if let Some(id) = &variant.order_id {
                 let order = self
@@ -228,6 +243,17 @@ impl CuttingPlanRequest {
         if width < min - EPS || width > max + EPS || !same(width, self.width_mm) {
             return Err(changed());
         }
+        // A longer feed is justified only by a physical lane reaching its end.
+        if self.variants.iter().any(|v| v.hadavoy)
+            && !self.variants.iter().any(|v| v.order_id.is_none() && same(v.metres_per_lane, self.parent_metres))
+            && self.orders.iter().all(|order| {
+                conversions.get(order.order_id.as_str()).is_some_and(|(indices, _)| {
+                    indices.contains(&None) || indices.len() == order.lanes as usize
+                })
+            })
+        {
+            return Err(changed());
+        }
         let guided_roll = self.guided_roll(settings, &orders, extra, previous_layout)?;
         Ok(CuttingPlan {
             material_id: self.material_id.clone(),
@@ -267,7 +293,7 @@ impl CuttingPlanRequest {
 }
 
 pub(crate) fn needs_rezka(orders: &[CuttingPlanOrder], variants: &[CuttingVariantInput]) -> bool {
-    (variants.is_empty() || variants.iter().any(|v| v.order_id.is_some()))
+    (variants.is_empty() || variants.iter().any(|v| v.order_id.is_some() || v.hadavoy))
         && lane_count(orders, variants) >= 2
 }
 
@@ -360,6 +386,12 @@ fn guided_roll_for_order(
     let mut lanes = Vec::with_capacity(lane_order.len());
     let invalid =
         || PreparationError::Invalid("Kadrlar tartibi bichimdagi buyurtma va sonlarga mos emas");
+    let parent_metres = |order: &CuttingPlanOrder| {
+        let tail = variants.iter().filter(|v| v.order_id.as_ref() == Some(&order.order_id))
+            .map(|v| v.metres_per_lane * f64::from(v.lanes)).sum::<f64>();
+        (order.dimensions.metres + tail) / f64::from(order.dimensions.lanes)
+    };
+    let parent = parent_metres(orders.first().ok_or_else(invalid)?);
     for id in lane_order {
         let (order, count) = remaining.get_mut(id).ok_or_else(invalid)?;
         let index = order.dimensions.lanes - *count;
@@ -372,9 +404,6 @@ fn guided_roll_for_order(
             astatka: variants.iter().find(|v| v.order_id.as_ref() == Some(&order.order_id)
                 && v.lane_index.is_none_or(|i| i == index))
                 .map(|v| {
-                    let total_tail = variants.iter().filter(|other| other.order_id == v.order_id)
-                        .map(|other| other.metres_per_lane * f64::from(other.lanes)).sum::<f64>();
-                    let parent = (order.dimensions.metres + total_tail) / f64::from(order.dimensions.lanes);
                     let after = parent - v.metres_per_lane;
                     Ok::<_, PreparationError>(LaneOverrun {
                         after_m: decimal_text(crate::core::quantity::erp_quantity_to_units(after).ok_or_else(invalid)?),
@@ -393,9 +422,14 @@ fn guided_roll_for_order(
         let width = crate::core::quantity::erp_quantity_to_units(v.width_mm).ok_or_else(invalid)?;
         lanes.extend(std::iter::repeat_n(RezkaLane {
             order_id: String::new(),
-            code: format!("Variant {}", index + 1),
+            code: if v.hadavoy { "Hadavoy".into() } else { format!("Variant {}", index + 1) },
             width_mm: decimal_text(width),
-            astatka: None,
+            astatka: if v.hadavoy {
+                let units = |m| crate::core::quantity::erp_quantity_to_units(m).ok_or_else(invalid);
+                LaneOverrun::segment(units(v.metres_per_lane)?, 0, units(parent)?)
+            } else {
+                None
+            },
         }, v.lanes as usize));
     }
     let maximum_trim = crate::core::quantity::erp_quantity_to_units(extra).unwrap_or_default();
@@ -610,6 +644,61 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn hadavoy_is_unassigned_stock_with_its_own_width_and_cutoff() {
+        let settings = json!({
+            "mouth_width_min_m":1.0, "mouth_width_max_m":2.5, "variant_limit_m":2000,
+            "rezka_apparatus_enabled":true,
+            "rezka_setup":{"small":{"max_width_mm":1600},"large":{"max_width_mm":2500}}
+        });
+        let candidates = BTreeMap::from([("zakaz-a".into(), CuttingCandidate {
+            code:"A".into(), title:String::new(), width_mm:800., metres:5000.,
+        })]);
+        let mut input = json!({
+            "request_id":"hadavoy-1","material_id":"film","micron":50,
+            "width_mm":1350,"parent_metres":5000,
+            "orders":[{"order_id":"zakaz-a","width_mm":800,"lanes":1,"metres":5000}],
+            "variants":[{"hadavoy":true,"width_mm":550,"lanes":1,"metres_per_lane":3000}]
+        });
+        let resolve = |value: &Value| {
+            let request: CuttingPlanRequest = serde_json::from_value(value.clone()).unwrap();
+            request.validate()?;
+            request.resolve("Film".into(), &candidates, &settings, None)
+        };
+        let plan = resolve(&input).unwrap();
+        assert_eq!(plan.orders.len(), 1);
+        let layout = plan.guided_roll.unwrap();
+        let cut = layout.cut("1350").unwrap().unwrap();
+        assert_eq!(cut.outputs[0].order_id, Some("zakaz-a"));
+        assert_eq!(cut.outputs[1].order_id, None);
+        let stock = layout.child(cut.outputs[1].lanes);
+        assert_eq!(stock.actual_astatka().unwrap()["metres"], "2000.000000");
+        assert!(stock.segment(0, 3_000_000_000).unwrap().actual_astatka().is_none());
+
+        input["variants"][0]["metres_per_lane"] = json!(5000);
+        assert!(resolve(&input).unwrap().guided_roll.is_some());
+        input["variants"][0]["hadavoy"] = json!(false);
+        assert!(resolve(&input).is_err()); // Legacy fillers still require a catalog width.
+        input["variants"][0]["hadavoy"] = json!(true);
+        for bad in [0, 2999, 5001] {
+            input["variants"][0]["metres_per_lane"] = json!(bad);
+            assert!(resolve(&input).is_err());
+        }
+        input["variants"][0]["metres_per_lane"] = json!(7000);
+        input["parent_metres"] = json!(7000);
+        input["variants"].as_array_mut().unwrap().push(json!({
+            "order_id":"zakaz-a","width_mm":800,"lanes":1,"metres_per_lane":2000
+        }));
+        let plan = resolve(&input).unwrap();
+        assert_eq!(plan.orders[0].dimensions.metres, 5000.);
+        assert_eq!(plan.guided_roll.unwrap().lanes[0].astatka.as_ref().unwrap().after_m, "5000.000000");
+        input["variants"][0]["metres_per_lane"] = json!(6999);
+        assert!(resolve(&input).is_err());
+        input["variants"][0]["metres_per_lane"] = json!(7000);
+        input["variants"][1]["hadavoy"] = json!(true);
+        assert!(resolve(&input).is_err());
+    }
+
+    #[test]
     fn physical_roll_limit_is_frozen_per_job_and_checked_per_output() {
         let mut settings = json!({"mouth_width_min_m":1.0,"mouth_width_max_m":2.5});
         let candidates = BTreeMap::from([("zakaz-1".into(), CuttingCandidate {
@@ -771,7 +860,7 @@ mod tests {
         mixed.orders[0].metres = 5000.;
         mixed.lane_order.clear();
         mixed.variants[0].lanes = 1;
-        mixed.variants.push(super::CuttingVariantInput { order_id: None, lane_index: None, lanes: 1, width_mm: 600., metres_per_lane: 10000. });
+        mixed.variants.push(super::CuttingVariantInput { hadavoy: false, order_id: None, lane_index: None, lanes: 1, width_mm: 600., metres_per_lane: 10000. });
         let mut higher_limit = settings.clone();
         higher_limit["variant_limit_m"] = json!(15000);
         let mixed = mixed.resolve("Film".into(), &candidates, &higher_limit, None).unwrap().guided_roll.unwrap();
