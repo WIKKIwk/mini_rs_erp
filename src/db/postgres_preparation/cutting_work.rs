@@ -394,6 +394,39 @@ async fn cutting_receipt_item(
     }
 }
 
+// Wide rolls advance every lane. Direct receipts belong to an order, so
+// share them across its unfinished lanes without consuming another order.
+fn advance_lanes(targets: &mut BTreeMap<String, Vec<i64>>, order: Option<&str>, mut metres: i64) {
+    if let Some(id) = order {
+        let Some(lanes) = targets.get_mut(id) else { return };
+        while metres > 0 {
+            let count = lanes.iter().filter(|m| **m > 0).count() as i64;
+            if count == 0 { break; }
+            let share = metres / count;
+            let extra = metres % count;
+            for (i, left) in lanes.iter_mut().filter(|m| **m > 0).enumerate() {
+                let take = (*left).min(share + i64::from((i as i64) < extra));
+                *left -= take;
+                metres -= take;
+            }
+        }
+    } else {
+        for left in targets.values_mut().flatten() {
+            *left = (*left - metres).max(0);
+        }
+    }
+}
+
+#[test]
+fn uneven_lane_receipts_keep_individual_limits_after_mixed_detachments() {
+    let mut targets = BTreeMap::from([("a".into(), vec![5000, 3167, 3167, 3166])]);
+    advance_lanes(&mut targets, None, 3100);
+    advance_lanes(&mut targets, Some("a"), 300);
+    assert_eq!(targets["a"], [1800, 0, 0, 0]);
+    advance_lanes(&mut targets, None, 500);
+    assert_eq!(targets["a"], [1300, 0, 0, 0]);
+}
+
 async fn post_cutting_rolls(
     tx: &mut Transaction<'_, Postgres>,
     job: &CuttingJob,
@@ -424,8 +457,20 @@ async fn post_cutting_rolls(
         .ok_or(PreparationError::Invalid("Rulon metraji noto‘g‘ri"));
     let mut feed = 0_i64;
     let mut direct = BTreeMap::<String, i64>::new();
+    let mut targets = BTreeMap::new();
+    for order in &plan.orders {
+        for variant in plan.variants.iter().filter(|v| v.order_id.as_ref() == Some(&order.order_id)) {
+            if let Some(index) = variant.lane_index {
+                let parent = units(plan.parent_metres)?;
+                let lengths = targets.entry(order.order_id.clone())
+                    .or_insert_with(|| vec![parent; order.dimensions.lanes as usize]);
+                lengths[index as usize] = units(plan.parent_metres - variant.metres_per_lane)?;
+            }
+        }
+    }
     for saved in &job.detached_rolls.0 {
         let Some(m) = saved["metres"].as_f64() else { continue };
+        advance_lanes(&mut targets, saved["order_id"].as_str(), units(m)?);
         let used = match saved["order_id"].as_str() {
             Some(id) => direct.entry(id.into()).or_default(),
             None => &mut feed,
@@ -450,7 +495,11 @@ async fn post_cutting_rolls(
             assignment["order_id"] = json!(id);
             if plan.variants.iter().any(|v| v.order_id.as_ref() == Some(id)) {
                 let issued = direct.entry(id.clone()).or_default();
-                let covered = feed.saturating_mul(i64::from(order.dimensions.lanes)).saturating_add(*issued);
+                let covered = if let Some(lanes) = targets.get(id) {
+                    units(order.dimensions.metres)? - lanes.iter().sum::<i64>()
+                } else {
+                    feed.saturating_mul(i64::from(order.dimensions.lanes)).saturating_add(*issued)
+                };
                 if let Some(tail) = crate::core::raw_material_split::guided::LaneOverrun::segment(
                     units(order.dimensions.metres)?, covered, length,
                 ) {
@@ -469,6 +518,12 @@ async fn post_cutting_rolls(
                     let count = i64::from(order.dimensions.lanes);
                     let remaining = (units(order.dimensions.metres)? - issued).max(0);
                     for (i, lane) in layout.lanes.iter_mut().filter(|l| l.order_id == order.order_id).enumerate() {
+                        if let Some(lanes) = targets.get(&order.order_id) {
+                            lane.astatka = crate::core::raw_material_split::guided::LaneOverrun::segment(
+                                feed.saturating_add(lanes[i]), 0, feed.saturating_add(length),
+                            );
+                            continue;
+                        }
                         if let Some(tail) = &mut lane.astatka {
                             let share = remaining / count + i64::from((i as i64) < remaining % count);
                             tail.after_m = crate::core::preparation::decimal_text(share);
@@ -486,6 +541,7 @@ async fn post_cutting_rolls(
             assignment["guided_roll"] = json!(physical);
             feed = feed.saturating_add(length);
         }
+        advance_lanes(&mut targets, roll.order_id.as_deref(), length);
         let actual_astatka = assignment.get("astatka").cloned();
         let barcode = epcs.next_epc();
         let input = CreateMaterialReceiptDraftInput {

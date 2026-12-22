@@ -43,6 +43,9 @@ pub(crate) struct CuttingOrderInput {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CuttingVariantInput {
     pub order_id: Option<String>,
+    /// Zero-based occurrence within this order. Absent on legacy uniform tails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_index: Option<u32>,
     pub lanes: u32,
     pub width_mm: f64,
     pub metres_per_lane: f64,
@@ -162,7 +165,7 @@ impl CuttingPlanRequest {
         }
         let mut width = extra;
         let mut variant_total = 0.0;
-        let mut conversions = BTreeMap::new();
+        let mut conversions = BTreeMap::<&str, (BTreeSet<Option<u32>>, f64)>::new();
         for variant in &self.variants {
             variant_total += variant.metres_per_lane * f64::from(variant.lanes);
             if let Some(id) = &variant.order_id {
@@ -171,15 +174,21 @@ impl CuttingPlanRequest {
                     .iter()
                     .find(|order| &order.order_id == id)
                     .ok_or_else(changed)?;
-                if !same(variant.width_mm, order.width_mm)
-                    || variant.lanes != order.lanes
-                    || variant.metres_per_lane >= self.parent_metres
-                    || conversions.insert(id, variant.metres_per_lane).is_some()
+                let (indices, tail) = conversions.entry(id.as_str()).or_default();
+                let valid_lanes = match variant.lane_index {
+                    Some(i) => i < order.lanes && order.lanes <= 100
+                        && variant.lanes == 1 && !indices.contains(&None),
+                    None => variant.lanes == order.lanes && indices.is_empty(),
+                };
+                if !same(variant.width_mm, order.width_mm) || !valid_lanes
+                    || !positive(variant.metres_per_lane) || variant.metres_per_lane >= self.parent_metres
+                    || !indices.insert(variant.lane_index)
                 {
                     return Err(changed());
                 }
+                *tail += variant.metres_per_lane * f64::from(variant.lanes);
             } else {
-                if !same(variant.metres_per_lane, self.parent_metres)
+                if variant.lane_index.is_some() || !same(variant.metres_per_lane, self.parent_metres)
                     || !candidates
                         .values()
                         .any(|order| same(order.width_mm, variant.width_mm))
@@ -196,11 +205,8 @@ impl CuttingPlanRequest {
         let mut orders = Vec::with_capacity(self.orders.len());
         for input in &self.orders {
             let candidate = candidates.get(&input.order_id).ok_or_else(changed)?;
-            let variant = conversions
-                .get(&input.order_id)
-                .copied()
-                .unwrap_or_default();
-            let expected = (self.parent_metres - variant) * f64::from(input.lanes);
+            let tail = conversions.get(input.order_id.as_str()).map_or(0., |(_, total)| *total);
+            let expected = self.parent_metres * f64::from(input.lanes) - tail;
             if !same(input.width_mm, candidate.width_mm)
                 || expected > candidate.metres + EPS
                 || !same(expected, input.metres)
@@ -356,15 +362,20 @@ fn guided_roll_for_order(
         || PreparationError::Invalid("Kadrlar tartibi bichimdagi buyurtma va sonlarga mos emas");
     for id in lane_order {
         let (order, count) = remaining.get_mut(id).ok_or_else(invalid)?;
+        let index = order.dimensions.lanes - *count;
         *count = count.checked_sub(1).ok_or_else(invalid)?;
         let width = crate::core::quantity::erp_quantity_to_units(order.dimensions.width_mm)
             .filter(|n| *n > 0)
             .ok_or_else(invalid)?;
         lanes.push(RezkaLane {
             order_id: order.order_id.clone(),
-            astatka: variants.iter().find(|v| v.order_id.as_ref() == Some(&order.order_id))
+            astatka: variants.iter().find(|v| v.order_id.as_ref() == Some(&order.order_id)
+                && v.lane_index.is_none_or(|i| i == index))
                 .map(|v| {
-                    let after = order.dimensions.metres / f64::from(order.dimensions.lanes);
+                    let total_tail = variants.iter().filter(|other| other.order_id == v.order_id)
+                        .map(|other| other.metres_per_lane * f64::from(other.lanes)).sum::<f64>();
+                    let parent = (order.dimensions.metres + total_tail) / f64::from(order.dimensions.lanes);
+                    let after = parent - v.metres_per_lane;
                     Ok::<_, PreparationError>(LaneOverrun {
                         after_m: decimal_text(crate::core::quantity::erp_quantity_to_units(after).ok_or_else(invalid)?),
                         metres: decimal_text(crate::core::quantity::erp_quantity_to_units(v.metres_per_lane).ok_or_else(invalid)?),
@@ -670,6 +681,53 @@ mod tests {
     }
 
     #[test]
+    fn individual_lane_tails_follow_order_occurrences_and_respect_demand_and_budget() {
+        let settings = json!({
+            "mouth_width_min_m":2.2, "mouth_width_max_m":2.53, "variant_limit_m":5500,
+            "rezka_apparatus_enabled":true,
+            "rezka_setup":{"small":{"max_width_mm":1600},"large":{"max_width_mm":2530}}
+        });
+        let candidates = BTreeMap::from([("zakaz-0270".into(), CuttingCandidate {
+            code:"0270".into(), title:"Film".into(), width_mm:600., metres:14500.,
+        })]);
+        let request = json!({
+            "request_id":"lane-test","material_id":"film","micron":55,
+            "width_mm":2400,"parent_metres":5000,
+            "orders":[{"order_id":"zakaz-0270","width_mm":600,"lanes":4,"metres":14500}],
+            "variants":[
+                {"order_id":"zakaz-0270","width_mm":600,"lanes":1,"lane_index":3,"metres_per_lane":1834},
+                {"order_id":"zakaz-0270","width_mm":600,"lanes":1,"lane_index":1,"metres_per_lane":1833},
+                {"order_id":"zakaz-0270","width_mm":600,"lanes":1,"lane_index":2,"metres_per_lane":1833}
+            ]
+        });
+        let resolve = |data, config: &serde_json::Value| {
+            let r: CuttingPlanRequest = serde_json::from_value(data).unwrap();
+            r.validate()?;
+            r.resolve("Film".into(), &candidates, config, None)
+        };
+        let plan = resolve(request.clone(), &settings).unwrap();
+        let layout = plan.guided_roll.unwrap();
+        assert!(layout.lanes[0].astatka.is_none());
+        assert_eq!(layout.lanes[1].astatka.as_ref().unwrap().after_m, "3167.000000");
+        assert_eq!(layout.lanes[3].astatka.as_ref().unwrap().after_m, "3166.000000");
+        let end = layout.segment(3_166_000_000, 1_834_000_000).unwrap();
+        assert_eq!(end.lanes[1].astatka.as_ref().unwrap().after_m, "1.000000");
+        assert_eq!(end.lanes[3].astatka.as_ref().unwrap().after_m, "0.000000");
+        for index in [1, 4] {
+            let mut invalid = request.clone();
+            invalid["variants"][0]["lane_index"] = json!(index);
+            assert!(resolve(invalid, &settings).is_err());
+        }
+        let mut over = request.clone();
+        over["variants"][0]["metres_per_lane"] = json!(1833);
+        over["orders"][0]["metres"] = json!(14501);
+        assert!(resolve(over, &settings).is_err());
+        let mut limited = settings.clone();
+        limited["variant_limit_m"] = json!(5499);
+        assert!(resolve(request, &limited).is_err());
+    }
+
+    #[test]
     fn order_overrun_keeps_the_same_lanes_and_allows_both_rezka_stages() {
         let settings = json!({
             "mouth_width_min_m":1.0, "mouth_width_max_m":2.52, "variant_limit_m":10000,
@@ -713,7 +771,7 @@ mod tests {
         mixed.orders[0].metres = 5000.;
         mixed.lane_order.clear();
         mixed.variants[0].lanes = 1;
-        mixed.variants.push(super::CuttingVariantInput { order_id: None, lanes: 1, width_mm: 600., metres_per_lane: 10000. });
+        mixed.variants.push(super::CuttingVariantInput { order_id: None, lane_index: None, lanes: 1, width_mm: 600., metres_per_lane: 10000. });
         let mut higher_limit = settings.clone();
         higher_limit["variant_limit_m"] = json!(15000);
         let mixed = mixed.resolve("Film".into(), &candidates, &higher_limit, None).unwrap().guided_roll.unwrap();
