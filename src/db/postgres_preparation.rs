@@ -34,6 +34,7 @@ mod history_documents;
 pub(crate) mod orders;
 pub(crate) mod order_progress;
 mod order_customers;
+mod cut_acknowledgements;
 
 impl From<sqlx::Error> for PreparationError {
     fn from(error: sqlx::Error) -> Self {

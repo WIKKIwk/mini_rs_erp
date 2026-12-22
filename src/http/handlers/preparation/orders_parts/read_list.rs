@@ -190,6 +190,9 @@ async fn read_list(
                         return None;
                     }
                     let mut row = row(&candidate.map, index + 1);
+                    if query.phase.as_deref() == Some("free") {
+                        row.cut_key = candidate.cut_key();
+                    }
                     if query.phase.is_some() {
                         row.material_layers.clone_from(&candidate.layers);
                     }

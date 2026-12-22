@@ -157,6 +157,33 @@ async fn authorize_orders(state: &AppState, headers: &HeaderMap) -> Result<Princ
     Ok(principal)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarkCut {
+    request_id: String,
+    material_id: Option<String>,
+    orders: BTreeMap<String, String>,
+}
+
+pub async fn mark_cut(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<MarkCut>,
+) -> Result<Json<Value>, ApiError> {
+    let master = authorize_orders(&state, &headers).await?;
+    if input.orders.is_empty() || input.orders.len() > 200
+        || input.orders.iter().any(|(id, key)| !id.starts_with("zakaz-") || id.len() > 256
+            || key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()))
+        || input.material_id.as_ref().is_some_and(|m| m.trim().is_empty() || m.len() > 256)
+    {
+        return Err(error(PreparationError::Invalid("Buyurtmalarni tekshiring")));
+    }
+    store(&state)?.mark_cut(&master.ref_, &input.request_id, input.material_id.as_deref(),
+        &input.orders).await.map_err(error)?;
+    Ok(Json(json!({"ok":true, "confirmed_order_ids":input.orders.keys().collect::<Vec<_>>(),
+        "confirmed_count":input.orders.len()})))
+}
+
 struct ReadScope {
     key: String,
     apparatus_id: String,
@@ -308,8 +335,10 @@ async fn read_scope(
             &picker_scope,
         ))
     };
+    // Include acknowledgements even on cursor-only requests and phase-less pickers.
+    let stamp = store(state)?.cut_ack_stamp(&principal.ref_).await.map_err(error)?;
     Ok(ReadScope {
-        key: query.phase.as_ref().map(|phase| digest((&key, phase))).unwrap_or(key),
+        key: digest((key, &query.phase, stamp)),
         apparatus_id,
         apparatus,
         selected,
@@ -345,6 +374,8 @@ struct OrderRow {
     document_order_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cutting: Option<CuttingDimensions>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    cut_key: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     material_layers: Vec<crate::db::postgres_preparation::orders::PreparationOrderMaterialLayer>,
 }
@@ -421,6 +452,7 @@ fn row(map: &ProductionMapDefinition, position: usize) -> OrderRow {
         position,
         document_order_number: None,
         cutting: None,
+        cut_key: String::new(),
         material_layers: Vec::new(),
     }
 }

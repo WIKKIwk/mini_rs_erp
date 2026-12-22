@@ -28,13 +28,15 @@ fn material_layers(
     }).collect()
 }
 
-pub(super) struct Planning {
+pub(super) struct Planning<'a> {
     pub excluding: Option<i64>,
+    pub only_ids: Option<&'a [&'a str]>,
 }
 
 pub(crate) struct PreparationOrderCandidate {
     pub(crate) progress: super::order_progress::Progress,
     pub(crate) layers: Vec<PreparationOrderMaterialLayer>,
+    pub(super) cut_targets: BTreeMap<String, String>,
     pub map: ProductionMapDefinition,
     pub allowed: bool,
     pub microns: BTreeSet<u32>,
@@ -102,7 +104,7 @@ impl PostgresPreparationStore {
             .await?;
         let catalog = Self::order_list_catalog_tx(
             &mut tx, owner, apparatus, all_apparatus, material_id, with_microns,
-            planning.then_some(Planning { excluding: None }),
+            planning.then_some(Planning { excluding: None, only_ids: None }),
         ).await?;
         tx.commit().await?;
         Ok(catalog)
@@ -115,8 +117,9 @@ impl PostgresPreparationStore {
         all_apparatus: bool,
         material_id: Option<&str>,
         with_microns: bool,
-        planning: Option<Planning>,
+        planning: Option<Planning<'_>>,
     ) -> Result<PreparationOrderCatalog, PreparationError> {
+        let only_ids = planning.as_ref().and_then(|p| p.only_ids);
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id',material_id,'material_name',material_name)
              FROM mini_preparation_material_responsibilities
@@ -149,6 +152,7 @@ impl PostgresPreparationStore {
                 'customer_name',COALESCE(m.map_json->>'customer_name',''),
                 'width_mm',CASE WHEN jsonb_typeof(m.map_json->'width_mm')='number'
                     THEN m.map_json->'width_mm' ELSE NULL END,
+                'order_kg',CASE WHEN jsonb_typeof(m.map_json->'order_kg')='number' THEN m.map_json->'order_kg' END,
                 'base_length',CASE WHEN jsonb_typeof(m.map_json->'base_length')='number'
                     THEN m.map_json->'base_length' ELSE NULL END,
                 'image_id',COALESCE(m.map_json->>'image_id',''),
@@ -200,10 +204,11 @@ impl PostgresPreparationStore {
               OR EXISTS (SELECT 1 FROM mini_progress_batches b WHERE b.order_id=m.id)) AS needs_authority
              FROM mini_production_maps m
              WHERE m.id LIKE 'zakaz-%' AND m.lifecycle_status IN ('released','in_progress')
+               AND ($5::text[] IS NULL OR m.id=ANY($5))
                AND ($3 OR m.id IN (SELECT map_id FROM mini_production_map_nodes
                    WHERE canonical_apparatus_id=$2 OR canonical_alternative_apparatus_id=$2))
              ORDER BY CASE WHEN $3 THEN m.created_at ELSE m.updated_at END DESC,m.id ASC",
-        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).fetch_all(&mut **tx).await?;
+        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).bind(only_ids).fetch_all(&mut **tx).await?;
         let mut candidates = Vec::with_capacity(rows.len());
         for row in rows {
             let payload: Value = row.try_get("summary")?;
@@ -211,6 +216,7 @@ impl PostgresPreparationStore {
                 Ok(map) => candidates.push(PreparationOrderCandidate {
                     map,
                     allowed: row.try_get::<Option<bool>, _>("allowed")?.unwrap_or(false),
+                    cut_targets: BTreeMap::new(),
                     microns: BTreeSet::new(),
                     progress: Default::default(),
                     layers: Vec::new(),
@@ -232,7 +238,15 @@ impl PostgresPreparationStore {
         {
             candidate.map = map;
         }
-        if with_microns || planning.is_some() {
+        let mut acknowledgements = BTreeMap::<String, Vec<(String, String)>>::new();
+        for (id, material, key) in sqlx::query_as::<_, (String, String, String)>(
+            "SELECT order_id,material_id,specification_key FROM mini_preparation_cut_acknowledgements
+             WHERE ($1::text[] IS NULL OR order_id=ANY($1)) AND material_id IN
+               (SELECT material_id FROM mini_preparation_material_responsibilities WHERE principal_ref=$2)"
+        ).bind(only_ids).bind(owner).fetch_all(&mut **tx).await? {
+            acknowledgements.entry(id).or_default().push((material, key));
+        }
+        if with_microns || planning.is_some() || !acknowledgements.is_empty() {
             let materials = responsibilities
                 .iter()
                 .filter_map(|row| {
@@ -263,8 +277,10 @@ impl PostgresPreparationStore {
                 BTreeMap::new()
             };
             for candidate in &mut candidates {
-                let layers = specs.remove(&candidate.map.id)
+                let mut layers = specs.remove(&candidate.map.id)
                     .map(|specs| planned_layers(specs.0, &materials)).unwrap_or_default();
+                let recorded = acknowledgements.remove(&candidate.map.id).unwrap_or_default();
+                candidate.apply_acknowledgements(&mut layers, material_id, &recorded);
                 candidate.microns = layers.iter()
                     .filter(|(id, micron)| *micron > 0 && material_id.is_none_or(|selected| selected == id))
                     .map(|(_, micron)| *micron).collect();
@@ -302,9 +318,25 @@ impl PostgresPreparationStore {
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-        let allowed = active && super::order_matches_responsibility(&mut tx, owner, id).await?;
+        let mut allowed = active && super::order_matches_responsibility(&mut tx, owner, id).await?;
+        if allowed && Self::acknowledged_layers(&mut tx, owner, id).await?.is_some_and(|c| !c.allowed) {
+            allowed = false;
+        }
         tx.commit().await?;
         Ok(allowed)
+    }
+
+    async fn acknowledged_layers(
+        tx: &mut Transaction<'_, Postgres>, owner: &str, id: &str,
+    ) -> Result<Option<PreparationOrderCandidate>, PreparationError> {
+        if !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM mini_preparation_cut_acknowledgements WHERE order_id=$1)"
+        ).bind(id).fetch_one(&mut **tx).await? {
+            return Ok(None);
+        }
+        let mut catalog = Self::order_list_catalog_tx(tx, owner, "", true, None, true,
+            Some(Planning { excluding: None, only_ids: Some(&[id]) })).await?;
+        Ok(catalog.candidates.pop())
     }
 
     pub(crate) async fn order_detail_material_layers(
@@ -354,6 +386,10 @@ impl PostgresPreparationStore {
             .map(|(id, micron)| (id, micron.unwrap_or_default()))
             .collect::<Vec<_>>();
         let mut tx = self.pool.begin().await?;
+        if let Some(candidate) = Self::acknowledged_layers(&mut tx, owner, order_id).await? {
+            tx.commit().await?;
+            return Ok(candidate.layers);
+        }
         let allocations = super::order_progress::allocations(&mut tx, owner, &[order_id], None).await?;
         tx.commit().await?;
         let progress = super::order_progress::calculate(

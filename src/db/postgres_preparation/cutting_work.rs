@@ -282,8 +282,10 @@ async fn resolve_cutting_plan(
         return Err(PreparationError::Invalid("Barchasi tabida bichish uchun CPP apparatni yoqing"));
     }
     let material = (!request.mixed_materials).then_some(request.material_id.as_str());
+    let ids = request.orders.iter().map(|o| o.order_id.as_str()).collect::<Vec<_>>();
+    super::cut_acknowledgements::lock_orders(tx, &ids).await?;
     let catalog = PostgresPreparationStore::order_list_catalog_tx(
-        tx, master, "", true, material, true, Some(super::orders::Planning { excluding }),
+        tx, master, "", true, material, true, Some(super::orders::Planning { excluding, only_ids: None }),
     ).await?;
     let material_name: String = sqlx::query_scalar(
         "SELECT material_name FROM mini_preparation_material_responsibilities

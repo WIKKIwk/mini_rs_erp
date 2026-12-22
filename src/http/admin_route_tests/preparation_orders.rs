@@ -464,6 +464,23 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     });
     let submit = format!("{CUT}/submit");
     let queue = format!("{CUT}/queue");
+    let old = fixture.seed_order("8972", "list-film", false).await;
+    sqlx::query("UPDATE mini_order_products SET layers_json=$1 WHERE order_id=$2")
+        .bind(json!([{"material_id":"list-film","micron":"30"}]))
+        .bind(&old).execute(&fixture.pool).await.unwrap();
+    let before = json_body(fixture.get(&format!("{LIST}?all_apparatus=true&phase=free&material_id=list-film"),
+        &fixture.master).await).await;
+    let key = |id: &str| before["rows"].as_array().unwrap().iter()
+        .find(|row| row["id"] == id).unwrap()["cut_key"].as_str().unwrap();
+    let mark = format!("{LIST}/mark-cut");
+    let confirm = |id: &str| json!({"request_id":format!("already-{id}"),
+        "material_id":"list-film", "orders":{(id):key(id)}});
+    assert_eq!(call("POST", &mark, &fixture.master, confirm(&old)).await.0, StatusCode::OK);
+    let mut stale = plan.clone();
+    stale["orders"][0]["order_id"] = json!(old);
+    stale["request_id"] = json!("test-already-cut");
+    stale["formula_variant_id"] = json!("fv-cutting");
+    assert_eq!(call("POST", &submit, &fixture.master, stale).await.0, StatusCode::CONFLICT);
     let mut legacy = plan.clone();
     legacy["request_id"] = json!("test-cut-legacy");
     legacy["variants"] = json!([]);
@@ -481,6 +498,8 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     .fetch_one(&fixture.pool)
     .await
     .unwrap();
+    // The list was free before another device submitted its plan.
+    assert_eq!(call("POST", &mark, &fixture.master, confirm(&first)).await.0, StatusCode::CONFLICT);
     let legacy_action = format!("{queue}/{legacy_id}/action");
     let blocked = call("POST", &legacy_action, &workers[0].0,
         json!({"request_id":"legacy-start","revision":0,"action":"start"})).await;
@@ -556,7 +575,15 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     let sequence = format!("{work_map}/sequence");
     let (status, master_view) = call("GET", &work_map, &fixture.master, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{master_view}");
-    assert_eq!(master_view["jobs"], queued["jobs"]);
+    // The worker queue adds start permissions. An occupied machine blocks every new start.
+    let occupied_queue = |jobs: &Value| {
+        let mut jobs = jobs.clone();
+        for job in jobs.as_array_mut().unwrap() {
+            job["queue_allowed"] = json!(false);
+        }
+        jobs
+    };
+    assert_eq!(occupied_queue(&master_view["jobs"]), queued["jobs"]);
     assert_eq!(call("GET", &work_map, token, Value::Null).await.0, StatusCode::FORBIDDEN);
     let (status, other_view) = call("GET", &work_map, &fixture.other, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{other_view}");
@@ -583,7 +610,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     assert_eq!(moved["jobs"][2]["id"], legacy_id);
     assert_eq!(call("POST", &sequence, &fixture.master, command).await.0, StatusCode::CONFLICT);
     let (_, worker_view) = call("GET", &queue, token, Value::Null).await;
-    assert_eq!(worker_view["jobs"], moved["jobs"]);
+    assert_eq!(worker_view["jobs"], occupied_queue(&moved["jobs"]));
 
     let edit_route = format!("{work_map}/{second_id}/edit");
     let (status, source) = call("GET", &edit_route, &fixture.master, Value::Null).await;
@@ -619,7 +646,7 @@ async fn preparation_cutting_handoff_serializes_claims_and_records_actual_rolls(
     ).bind(second_id).fetch_one(&fixture.pool).await.unwrap();
     assert_eq!(audit, (MASTER.into(), source["job"]["plan"].clone(), edited["job"]["plan"].clone()));
     let (_, worker_view) = call("GET", &queue, token, Value::Null).await;
-    assert_eq!(worker_view["jobs"][1], edited["job"]);
+    assert_eq!(worker_view["jobs"][1], occupied_queue(&json!([edited["job"]]))[0]);
 
     let (code, paused) = call("POST", &action, token,
         json!({"request_id":"test-pause-1","revision":1,"action":"pause"})).await;
@@ -1000,6 +1027,7 @@ async fn preparation_cpp_apparatus_combines_orders_only_in_the_all_tab() {
 }
 
 fn assert_compact(page: &Value) {
+    assert_eq!(page["materials"].is_array(), page["all_apparatus"] == true);
     for excluded in [
         "maps",
         "program",
@@ -1008,7 +1036,6 @@ fn assert_compact(page: &Value) {
         "stage_states",
         "order_controls",
         "calculation_templates",
-        "materials",
         "warehouses",
         "history",
     ] {
@@ -1658,18 +1685,22 @@ async fn preparation_order_detail_returns_only_assigned_planned_material_layers(
     let status = response.status();
     let detail = json_body(response).await;
     assert_eq!(status, StatusCode::OK, "{detail}");
+    let free_layer = |name: &str, micron: Option<u32>| json!({
+        "material_name":name, "micron":micron, "status":"free",
+        "queued_m":0.0, "ready_m":0.0, "remaining_m":66000.0
+    });
     assert_eq!(
         detail["preparation_material_layers"],
         json!([
-            {"material_name":"List film","micron":12},
-            {"material_name":"List film","micron":14},
-            {"material_name":"List film","micron":null}
+            free_layer("List film", Some(12)),
+            free_layer("List film", Some(14)),
+            free_layer("List film", None)
         ])
     );
     let detail = json_body(fixture.get(&path, &fixture.other).await).await;
     assert_eq!(
         detail["preparation_material_layers"],
-        json!([{"material_name":"List foil","micron":18}])
+        json!([free_layer("List foil", Some(18))])
     );
 
     sqlx::query("UPDATE mini_orders SET calculation_json = $2 WHERE id = $1")
@@ -1682,7 +1713,7 @@ async fn preparation_order_detail_returns_only_assigned_planned_material_layers(
     let detail = json_body(fixture.get(&path, &fixture.master).await).await;
     assert_eq!(
         detail["preparation_material_layers"],
-        json!([{"material_name":"List film","micron":16}])
+        json!([free_layer("List film", Some(16))])
     );
 
     let legacy = fixture.seed_order("8403", "list-film", false).await;
@@ -1705,7 +1736,7 @@ async fn preparation_order_detail_returns_only_assigned_planned_material_layers(
     let detail = json_body(fixture.get(&format!("{LIST}/{legacy}"), &fixture.master).await).await;
     assert_eq!(
         detail["preparation_material_layers"],
-        json!([{"material_name":"List film","micron":25}])
+        json!([free_layer("List film", Some(25))])
     );
     fixture.close().await;
 }
@@ -1839,4 +1870,80 @@ async fn preparation_orders_detail_and_reassignment_recheck_current_master_scope
         StatusCode::NOT_FOUND
     );
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn mark_cut_denies_non_masters_and_empty_selections() {
+    let state = test_state();
+    let app = build_router(state.clone());
+    for role in [PrincipalRole::Admin, PrincipalRole::TayyorlovIshchisi, PrincipalRole::TayyorlovMasteri] {
+        let token = session_for(&state, role, "master").await;
+        let response = app.clone().oneshot(request_with_body("POST", &format!("{LIST}/mark-cut"),
+            &token, r#"{"orders":{},"request_id":"empty-selection"}"#)).await.unwrap();
+        assert_eq!(response.status(), if role == PrincipalRole::TayyorlovMasteri {
+            StatusCode::BAD_REQUEST
+        } else { StatusCode::FORBIDDEN });
+    }
+}
+
+#[tokio::test]
+async fn mark_cut_is_atomic_scoped_replayable_and_preserves_other_materials() {
+    let _serial = DATABASE_GATE.lock().await;
+    let f = Fixture::create().await;
+    let first = f.seed_order("9901", "list-film", false).await;
+    let second = f.seed_order("9902", "list-film", false).await;
+    let other = f.seed_order("9903", "list-foil", false).await;
+    sqlx::query("UPDATE mini_order_products SET layers_json=layers_json || $2::jsonb WHERE order_id=$1")
+        .bind(&first).bind(json!([{"material_id":"list-foil","micron":"22"}])).execute(&f.pool).await.unwrap();
+    let list = format!("{LIST}?all_apparatus=true&phase=free");
+    let read = |token| f.get(&list, token);
+    let page = json_body(read(&f.master).await).await;
+    let keys: std::collections::BTreeMap<_,_> = page["rows"].as_array().unwrap().iter()
+        .map(|r| (r["id"].as_str().unwrap(), r["cut_key"].as_str().unwrap())).collect();
+    assert_eq!(keys.len(), 2);
+    let post = |value: Value| build_router(f.state.clone()).oneshot(request_with_body(
+        "POST", &format!("{LIST}/mark-cut"), &f.master, &value.to_string()));
+    let bad = json!({"request_id":"wrong-scope","orders":{(first.clone()):keys[first.as_str()],(other.clone()):keys[second.as_str()]}});
+    assert_eq!(post(bad).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(read(&f.master).await).await["total"], 2);
+    let body = json!({"request_id":"confirm-9901","orders":keys});
+    for _ in 0..2 {
+        let response = post(body.clone()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(json_body(response).await["confirmed_order_ids"], json!([first,second]));
+    }
+    assert_eq!(json_body(read(&f.master).await).await["total"], 0);
+    assert_eq!(json_body(read(&f.other).await).await["total"], 2);
+    assert_eq!(f.get(&format!("{LIST}/{first}"), &f.master).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.get(&format!("{LIST}/{first}"), &f.other).await.status(), StatusCode::OK);
+    assert_eq!(json_body(f.get(&format!("{LIST}?all_apparatus=true&material_id=list-film"), &f.master).await).await["total"], 0);
+    for table in ["mini_preparation_cutting_jobs","mini_preparation_operations","mini_gscale_receipts"] {
+        assert_eq!(sqlx::query_scalar::<_,i64>(&format!("SELECT count(*) FROM {table}")).fetch_one(&f.pool).await.unwrap(),0);
+    }
+    f.state.preparation.as_ref().unwrap().assign_responsibility(MaterialResponsibilityAssign {
+        principal_ref: OTHER_MASTER.into(), material_id: "list-film".into(),
+    }).await.unwrap();
+    assert_eq!(json_body(read(&f.other).await).await["total"], 2);
+    sqlx::query("UPDATE mini_production_maps SET map_json=jsonb_set(map_json,'{base_length}','77000') WHERE id=$1")
+        .bind(&second).execute(&f.pool).await.unwrap();
+    assert_eq!(json_body(read(&f.master).await).await["total"], 1);
+    let stale = json!({"request_id":"outdated-9902","orders":{(second.clone()):keys[second.as_str()]}});
+    assert_eq!(post(stale).await.unwrap().status(), StatusCode::CONFLICT);
+
+    // A single tab confirms only that material, even for a master responsible for both.
+    f.state.preparation.as_ref().unwrap().assign_responsibility(MaterialResponsibilityAssign {
+        principal_ref: MASTER.into(), material_id: "list-foil".into(),
+    }).await.unwrap();
+    sqlx::query("UPDATE mini_order_products SET layers_json=layers_json || $2::jsonb WHERE order_id=$1")
+        .bind(&second).bind(json!([{"material_id":"list-foil","micron":"22"}])).execute(&f.pool).await.unwrap();
+    let film = json_body(f.get(&format!("{list}&material_id=list-film"), &f.master).await).await;
+    let single = json!({"request_id":"only-film","material_id":"list-film",
+        "orders":{(second.clone()):film["rows"][0]["cut_key"]}});
+    assert_eq!(post(single).await.unwrap().status(), StatusCode::OK);
+    let remaining = json_body(read(&f.master).await).await;
+    let row = remaining["rows"].as_array().unwrap().iter().find(|r| r["id"] == second).unwrap();
+    assert_eq!(row["material_layers"].as_array().unwrap().len(), 1);
+    assert_eq!(row["material_layers"][0]["micron"], 22);
+    assert_eq!(json_body(f.get(&format!("{list}&material_id=list-film"), &f.master).await).await["total"], 0);
+    f.close().await;
 }
