@@ -58,6 +58,8 @@ pub(crate) struct CuttingVariantInput {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(crate) struct CuttingPlan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lane_order: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_cut: bool,
     pub material_id: String,
@@ -263,6 +265,7 @@ impl CuttingPlanRequest {
         }
         let guided_roll = self.guided_roll(settings, &orders, extra, previous_layout)?;
         Ok(CuttingPlan {
+            lane_order: self.lane_order.clone(),
             manual_cut: self.manual_cut,
             material_id: self.material_id.clone(),
             material_name,
@@ -288,9 +291,13 @@ impl CuttingPlanRequest {
         previous_layout: Option<&GuidedRoll>,
     ) -> Result<Option<GuidedRoll>, PreparationError> {
         if !self.lane_order.is_empty() {
-            return build_guided_roll(
-                settings, orders, &self.variants, &self.lane_order, extra, self.width_mm,
-            ).map(Some);
+            let ids: Vec<_> = self.lane_order.iter().map(String::as_str).collect();
+            if settings["rezka_apparatus_enabled"] != true {
+                lane_permutation(orders, &self.variants, &ids)?;
+                return Ok(None);
+            }
+            return guided_roll_for_order(rezka_setup(settings)?, orders, &self.variants,
+                &ids, extra, self.width_mm).map(Some);
         }
         if settings["rezka_apparatus_enabled"] != true || !needs_rezka(orders, &self.variants) {
             return Ok(None);
@@ -374,7 +381,39 @@ fn rezka_setup(settings: &Value) -> Result<RezkaSetup, PreparationError> {
     Ok(setup)
 }
 
-fn guided_roll_for_order(
+// Repeated order IDs consume their indexed lanes from left to right. @N is
+// the zero-based physical stock lane, independent of the number of order tails.
+fn lane_permutation(
+    orders: &[CuttingPlanOrder],
+    variants: &[CuttingVariantInput],
+    lane_order: &[&str],
+) -> Result<Vec<usize>, PreparationError> {
+    let count = lane_count(orders, variants);
+    if !(2..=100).contains(&count) {
+        return Err(PreparationError::Invalid("Rezka sxemasida 2–100 ta kadr bo‘lishi kerak"));
+    }
+    let invalid = || PreparationError::Invalid("Kadrlar tartibi bichimdagi buyurtma va sonlarga mos emas");
+    let mut keys = Vec::with_capacity(count as usize);
+    for order in orders {
+        keys.extend(std::iter::repeat_n(order.order_id.clone(), order.dimensions.lanes as usize));
+    }
+    let stock = count as usize - keys.len();
+    keys.extend((0..stock).map(|i| format!("@{i}")));
+    let mut available: Vec<_> = keys.into_iter().enumerate().collect();
+    let mut indices = Vec::with_capacity(count as usize);
+    for &id in lane_order {
+        let i = available.iter().position(|(_, key)| key == id).ok_or_else(invalid)?;
+        indices.push(available.remove(i).0);
+    }
+    // Older clients sent order lanes only, followed implicitly by all stock.
+    if !available.is_empty() && (available.len() != stock || available.iter().any(|(_, key)| !key.starts_with('@'))) {
+        return Err(invalid());
+    }
+    indices.extend(available.into_iter().map(|(i, _)| i));
+    Ok(indices)
+}
+
+pub(crate) fn guided_roll_for_order(
     setup: RezkaSetup,
     orders: &[CuttingPlanOrder],
     variants: &[CuttingVariantInput],
@@ -382,16 +421,8 @@ fn guided_roll_for_order(
     extra: f64,
     width: f64,
 ) -> Result<GuidedRoll, PreparationError> {
-    if !(2..=100).contains(&lane_count(orders, variants)) {
-        return Err(PreparationError::Invalid(
-            "Rezka sxemasida 2–100 ta kadr bo‘lishi kerak",
-        ));
-    }
-    let mut remaining: BTreeMap<_, _> = orders
-        .iter()
-        .map(|order| (order.order_id.as_str(), (order, order.dimensions.lanes)))
-        .collect();
-    let mut lanes = Vec::with_capacity(lane_order.len());
+    let positions = lane_permutation(orders, variants, lane_order)?;
+    let mut lanes = Vec::with_capacity(positions.len());
     let invalid =
         || PreparationError::Invalid("Kadrlar tartibi bichimdagi buyurtma va sonlarga mos emas");
     let parent_metres = |order: &CuttingPlanOrder| {
@@ -400,10 +431,9 @@ fn guided_roll_for_order(
         (order.dimensions.metres + tail) / f64::from(order.dimensions.lanes)
     };
     let parent = parent_metres(orders.first().ok_or_else(invalid)?);
-    for id in lane_order {
-        let (order, count) = remaining.get_mut(id).ok_or_else(invalid)?;
-        let index = order.dimensions.lanes - *count;
-        *count = count.checked_sub(1).ok_or_else(invalid)?;
+    for (order, index) in orders.iter().flat_map(|order|
+        (0..order.dimensions.lanes).map(move |index| (order, index)))
+    {
         let width = crate::core::quantity::erp_quantity_to_units(order.dimensions.width_mm)
             .filter(|n| *n > 0)
             .ok_or_else(invalid)?;
@@ -421,9 +451,6 @@ fn guided_roll_for_order(
             code: order.code.clone(),
             width_mm: decimal_text(width),
         });
-    }
-    if remaining.values().any(|(_, count)| *count != 0) {
-        return Err(invalid());
     }
     // A filler is a real lane, unlike the excess tail of an existing order lane.
     for (index, v) in variants.iter().enumerate().filter(|(_, v)| v.order_id.is_none()) {
@@ -444,7 +471,7 @@ fn guided_roll_for_order(
     let raw_width = crate::core::quantity::erp_quantity_to_units(width).ok_or_else(invalid)?;
     let roll = GuidedRoll {
         setup,
-        lanes,
+        lanes: positions.into_iter().map(|i| lanes[i].clone()).collect(),
         max_trim_mm: decimal_text(maximum_trim),
     };
     roll.cut(&decimal_text(raw_width))
@@ -681,6 +708,19 @@ mod tests {
         let stock = layout.child(cut.outputs[1].lanes);
         assert_eq!(stock.actual_astatka().unwrap()["metres"], "2000.000000");
         assert!(stock.segment(0, 3_000_000_000).unwrap().actual_astatka().is_none());
+
+        input["lane_order"] = json!(["@0", "zakaz-a"]);
+        let moved = resolve(&input).unwrap();
+        assert_eq!(moved.lane_order, ["@0", "zakaz-a"]);
+        let layout = moved.guided_roll.unwrap();
+        assert_eq!(layout.lanes[0].code, "Hadavoy");
+        assert_eq!(layout.lanes[0].astatka.as_ref().unwrap().metres, "2000.000000");
+        assert_eq!(layout.lanes[1].order_id, "zakaz-a");
+        for invalid in [json!(["@1", "zakaz-a"]), json!(["@0", "@0"]), json!(["zakaz-a", "zakaz-a"])] {
+            input["lane_order"] = invalid;
+            assert!(resolve(&input).is_err());
+        }
+        input.as_object_mut().unwrap().remove("lane_order");
 
         input["variants"][0]["metres_per_lane"] = json!(5000);
         assert!(resolve(&input).unwrap().guided_roll.is_some());

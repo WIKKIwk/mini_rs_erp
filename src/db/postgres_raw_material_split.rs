@@ -7,7 +7,7 @@ use crate::core::{
     auth::models::{Principal, PrincipalRole},
     gscale::{epc::GscaleEpcGenerator, ports::EpcSource},
     inventory_movements::inventory_role_code,
-    preparation::{PreparationError, cutting_work::{CuttingPlan, automatic_guided_roll}},
+    preparation::{PreparationError, cutting_work::{CuttingPlan, automatic_guided_roll, guided_roll_for_order}},
     raw_material_split::*,
 };
 use crate::db::postgres_preparation::paddons::issue_prepared_roll_for_split;
@@ -163,8 +163,14 @@ impl PreparationRezkaScope {
             None => {
                 let width = source["width_mm"].as_str().and_then(|value| value.parse().ok())
                     .ok_or(SplitError::StoreFailed)?;
-                automatic_guided_roll(self.setup.clone(), &plan.orders, &plan.variants,
-                    plan.extra_width_mm, width, None)
+                if plan.lane_order.is_empty() {
+                    automatic_guided_roll(self.setup.clone(), &plan.orders, &plan.variants,
+                        plan.extra_width_mm, width, None)
+                } else {
+                    let ids: Vec<_> = plan.lane_order.iter().map(String::as_str).collect();
+                    guided_roll_for_order(self.setup.clone(), &plan.orders, &plan.variants,
+                        &ids, plan.extra_width_mm, width).map(Some)
+                }
                     .map_err(|error| match error {
                         PreparationError::Invalid(message) => SplitError::Invalid(message),
                         _ => SplitError::StoreFailed,
@@ -1149,6 +1155,35 @@ fn warehouse_scope<'a>(owner: &'a str, scope: Option<&'a PreparationRezkaScope>)
 #[cfg(test)]
 mod preparation_rezka_tests {
     use super::*;
+
+    #[test]
+    fn worker_queue_and_rezka_preserve_interleaved_lane_positions() {
+        let settings = json!({"rezka_apparatus_enabled":true,"rezka_setup":{
+            "large":{"max_width_mm":2500},"small":{"max_width_mm":1600}
+        }});
+        let setup = configured_rezka(&settings).unwrap();
+        let machines = machines::machines(&settings, &setup);
+        let large = PreparationRezkaScope::for_machine("m", &setup, &machines[0], true);
+        let mut source = json!({"width_mm":"2400","length_m":"5000","stock_id":"s","revision":"1"});
+        let plan = serde_json::from_value(json!({
+            "material_id":"film","material_name":"Film","micron":20,
+            "parent_metres":5000,"width_mm":2400,"extra_width_mm":0,
+            "orders":[{"order_id":"zakaz-a","code":"A","title":"A","lanes":2,"width_mm":750,"metres":9000},
+                      {"order_id":"zakaz-b","code":"B","title":"B","lanes":1,"width_mm":900,"metres":5000}],
+            "variants":[{"order_id":"zakaz-a","lanes":1,"lane_index":1,"width_mm":750,"metres_per_lane":1000}],
+            "lane_order":["zakaz-a","zakaz-b","zakaz-a"]
+        })).unwrap();
+        large.restore_layout(&mut source, Some(plan), None).unwrap();
+        let row = large.queue_item(source.clone()).unwrap();
+        let lanes = row["lanes"].as_array().unwrap();
+        assert_eq!(lanes.iter().map(|l| l["code"].as_str().unwrap()).collect::<Vec<_>>(), ["A","B","A"]);
+        assert!(lanes[0]["astatka"].is_null());
+        assert_eq!(lanes[2]["astatka"]["metres"], "1000.000000");
+        let roll = large.layout(&source).unwrap().unwrap();
+        let cut = roll.cut("2400").unwrap().unwrap();
+        assert_eq!(cut.cut_positions_mm, ["750.000000", "1650.000000"]);
+        assert_eq!(cut.outputs[1].order_id, Some("zakaz-b"));
+    }
 
     #[test]
     fn astatka_follows_the_physical_feed_and_posts_only_on_finished_lanes() {
