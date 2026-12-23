@@ -8,7 +8,7 @@ use crate::core::gscale::{
     },
     ports::EpcSource,
 };
-use crate::core::quantity::{erp_quantity_to_units, positive_erp_quantity};
+use crate::core::quantity::{ERP_QUANTITY_FACTOR, erp_quantity_to_units, positive_erp_quantity};
 use crate::db::postgres_gscale_receipt as receipts;
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,7 @@ struct Target {
 }
 
 impl OpeningRoll {
-    fn validate(&self, remaining: f64) -> Result<(), PreparationError> {
+    fn validate(&self, remaining: f64, order_width_mm: f64) -> Result<(), PreparationError> {
         if [self.metres, self.width_mm, self.kg]
             .iter()
             .any(|&v| positive_erp_quantity(v) != Some(v))
@@ -52,6 +52,14 @@ impl OpeningRoll {
         {
             return Err(PreparationError::Invalid(
                 "Rulon o‘lchamlari yoki vazni noto‘g‘ri",
+            ));
+        }
+        // Match the order-linked material receipt, independent of the next machine.
+        let delta = erp_quantity_to_units(self.width_mm - order_width_mm)
+            .ok_or(PreparationError::Invalid("Buyurtma eni noto‘g‘ri"))?;
+        if !(-10 * ERP_QUANTITY_FACTOR..=40 * ERP_QUANTITY_FACTOR).contains(&delta) {
+            return Err(PreparationError::Invalid(
+                "Rulon eni buyurtmadan 10 mm dan ortiq tor yoki 40 mm dan ortiq keng",
             ));
         }
         if erp_quantity_to_units(self.metres) > erp_quantity_to_units(remaining) {
@@ -256,15 +264,11 @@ impl PostgresPreparationStore {
         let target = targets(&mut tx, owner, Some(&roll.order_id))
             .await?
             .into_iter()
-            .find(|t| {
-                t.material_id == roll.material_id
-                    && t.micron == roll.micron
-                    && t.width_mm == roll.width_mm
-            })
+            .find(|t| t.material_id == roll.material_id && t.micron == roll.micron)
             .ok_or(PreparationError::Conflict(
                 "Buyurtma o‘zgargan yoki metraj to‘liq qoplangan",
             ))?;
-        roll.validate(target.remaining_m)?;
+        roll.validate(target.remaining_m, target.width_mm)?;
         let (item_code, item_name) =
             roll_item(&mut tx, &roll.material_id, &target.material).await?;
         let barcode = GscaleEpcGenerator::new().next_epc();
@@ -360,6 +364,31 @@ impl PostgresPreparationStore {
 mod tests {
     use super::*;
     #[test]
+    fn opening_roll_uses_the_material_receipt_width_range() {
+        let mut roll = OpeningRoll {
+            request_id: "request-1".into(),
+            order_id: "zakaz-1".into(),
+            material_id: "film".into(),
+            micron: 50,
+            width_mm: 490.,
+            metres: 3000.,
+            kg: 90.,
+            warehouse: "A".into(),
+        };
+        for width in [480., 490., 510.5, 530.] {
+            roll.width_mm = width;
+            assert!(roll.validate(12000., 490.).is_ok(), "{width}");
+            assert!(roll.validate(2999., 490.).is_err());
+        }
+        for width in [479.999999, 530.000001, 0., f64::NAN] {
+            roll.width_mm = width;
+            assert!(roll.validate(12000., 490.).is_err(), "{width}");
+        }
+        roll.width_mm = 530.2;
+        assert!(roll.validate(12000., 490.2).is_ok());
+    }
+
+    #[test]
     fn opening_roll_rejects_excess_and_invalid_quantities() {
         let mut roll = OpeningRoll {
             request_id: "request-1".into(),
@@ -371,12 +400,12 @@ mod tests {
             kg: 90.,
             warehouse: "A".into(),
         };
-        assert!(roll.validate(12000.).is_err());
+        assert!(roll.validate(12000., 600.).is_err());
         roll.metres = 3000.;
-        assert!(roll.validate(12000.).is_ok());
-        assert!(roll.validate(3000.).is_ok());
-        assert!(roll.validate(2999.999999).is_err());
+        assert!(roll.validate(12000., 600.).is_ok());
+        assert!(roll.validate(3000., 600.).is_ok());
+        assert!(roll.validate(2999.999999, 600.).is_err());
         roll.metres = 0.;
-        assert!(roll.validate(12000.).is_err());
+        assert!(roll.validate(12000., 600.).is_err());
     }
 }
