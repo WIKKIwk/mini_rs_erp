@@ -404,6 +404,11 @@ pub async fn order_detail(
                 .order_detail_material_layers(&principal.ref_, &id, layers, saved.map.base_length)
                 .await
                 .map_err(error)?;
+            let creation = state
+                .production_orders
+                .order_creation_metadata(&id)
+                .await
+                .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "preparation_order_read"))?;
             let numbers = state.production_orders.order_document_numbers(std::slice::from_ref(&id)).await
                 .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "preparation_order_read"))?;
             if state.production_maps.snapshot_revision() != revision {
@@ -417,6 +422,7 @@ pub async fn order_detail(
                 ..Default::default()
             })
             .expect("preparation order detail");
+            payload["maps"][0]["created_at_unix"] = json!(creation.created_at_unix);
             if let Some(number) = numbers.get(&id) {
                 payload["maps"][0]["document_order_number"] = json!(number);
             }

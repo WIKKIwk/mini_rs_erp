@@ -1764,7 +1764,10 @@ async fn preparation_order_detail_returns_only_assigned_planned_material_layers(
 #[tokio::test]
 async fn preparation_orders_detail_and_reassignment_recheck_current_master_scope() {
     let _serial = DATABASE_GATE.lock().await;
-    let fixture = Fixture::create().await;
+    let mut fixture = Fixture::create().await;
+    fixture.state.production_orders = Arc::new(
+        crate::db::postgres_mini_order::PostgresMiniOrderSink::new(fixture.pool.clone()),
+    );
     let own = fixture.seed_order("8201", "list-film", true).await;
     let unrelated = fixture.seed_order("8202", "list-foil", false).await;
     let own_second = fixture.seed_order("8203", "list-film", false).await;
@@ -1777,6 +1780,11 @@ async fn preparation_orders_detail_and_reassignment_recheck_current_master_scope
     let first = fixture.page("limit=1").await;
     let stale_cursor = first["next_cursor"].as_str().unwrap().to_string();
 
+    sqlx::query("UPDATE mini_production_maps SET created_at = to_timestamp(1793083020) WHERE id = $1")
+        .bind(&own)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
     let detail_path = format!("{LIST}/{own}");
     let response = fixture.get(&detail_path, &fixture.master).await;
     let status = response.status();
@@ -1785,6 +1793,8 @@ async fn preparation_orders_detail_and_reassignment_recheck_current_master_scope
     assert_eq!(detail["projection"], "order_detail_v1");
     assert_eq!(detail["maps"].as_array().unwrap().len(), 1);
     assert_eq!(detail["maps"][0]["map"]["id"], own);
+    assert_eq!(detail["maps"][0]["created_at_unix"], 1_793_083_020_i64);
+    assert!(detail["maps"][0].get("created_by").is_none());
     assert_eq!(detail["maps"][0]["map"]["order_kg"], 120.0);
     let apparatus_ids = detail["maps"][0]["map"]["nodes"]
         .as_array()
