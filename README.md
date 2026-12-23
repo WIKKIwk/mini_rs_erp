@@ -252,3 +252,20 @@ their own warehouse grants and paginated history.
 
 The master work map keeps its existing protocol. Migration 0247 adds
 commit topics to distinguish warehouse stock and unrelated inventory changes.
+
+### Preparation master Opening WIP
+
+Apply migration 0261 before enabling the new feed. A master with preparation
+access reads `GET /v1/mobile/preparation/opening-wip` for a snapshot. Connect
+with a private ticket to `/v1/mobile/preparation/opening-wip/live`. Both reads
+accept the last applied `cursor`. Store the cursor and page together, scoped
+to the server, account and permissions.
+
+PostgreSQL records changes in the writing transaction. After a disconnect the
+server replays committed changes since the cursor and merges repeated edits
+into the final visible state. A known cursor yields `unchanged` or a `delta`
+with `base_cursor`. For each changed list, merge `upserts` by `sync_id` and
+retain the sequence given by `ids` or the DeltaSync `edit`. Replace warehouses
+when present. Ignore duplicate cursors. If the base or sequence mismatches,
+reconnect without a cursor. Server restarts, eviction and expired journal
+history also cause a fresh snapshot. A cached page cannot authorize a receipt.

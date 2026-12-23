@@ -247,19 +247,25 @@ async fn lock_assignment(
 }
 
 impl PostgresPreparationStore {
-    pub(crate) async fn opening_page(&self, owner: &str) -> Result<Value, PreparationError> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *tx)
-            .await?;
+    pub(super) async fn opening_page_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+        read_orders: bool,
+        read_rolls: bool,
+    ) -> Result<Value, PreparationError> {
         let warehouses: Vec<String> = sqlx::query_scalar(&format!(
             "SELECT w.name {CUTTING_WAREHOUSE_SCOPE} ORDER BY w.name"
         ))
         .bind(owner)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
-        let orders = targets(&mut tx, owner, None).await?;
-        let rolls: Vec<Value> = sqlx::query_scalar(&format!(
+        let orders = if read_orders {
+            targets(tx, owner, None).await?
+        } else {
+            Vec::new()
+        };
+        let rolls: Vec<Value> = if read_rolls {
+            sqlx::query_scalar(&format!(
             "SELECT jsonb_build_object('barcode',r.barcode,'warehouse',r.warehouse,
              'code',r.payload_json#>>'{{opening_wip,code}}','title',r.payload_json#>>'{{opening_wip,title}}',
              'material',r.payload_json->>'item_name','micron',r.micron,'width_mm',r.width_mm,'metres',r.length_m,'kg',r.qty,
@@ -274,8 +280,10 @@ impl PostgresPreparationStore {
                  WHERE mr.principal_role='tayyorlov_masteri' AND mr.principal_ref=$1
                    AND mr.material_id=r.payload_json#>>'{{opening_wip,material_id}}')
              AND r.warehouse=ANY($2::text[]) ORDER BY r.created_at DESC,r.barcode"
-        )).bind(owner).bind(&warehouses).fetch_all(&mut *tx).await?;
-        tx.commit().await?;
+        )).bind(owner).bind(&warehouses).fetch_all(&mut **tx).await?
+        } else {
+            Vec::new()
+        };
         Ok(
             json!({"orders":orders,"warehouses":warehouses,"rolls":rolls,"astatka_limit_m":MAX_OPENING_ASTATKA_M}),
         )

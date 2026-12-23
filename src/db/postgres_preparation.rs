@@ -64,6 +64,7 @@ macro_rules! free_in_warehouse {
 const AVAILABLE_STOCK: &str = concat!("s.status = 'available' AND ", free_in_warehouse!());
 const PADDON_STOCK: &str = concat!("s.status = 'on_paddon' AND ", free_in_warehouse!());
 
+mod opening_sync;
 pub(crate) mod opening_wip;
 mod output_notes;
 pub use output_notes::InventoryRollNotesUpdate;
@@ -131,6 +132,7 @@ pub(super) mod transfer_receipts;
 #[derive(Clone)]
 pub struct PostgresPreparationStore {
     pool: PgPool,
+    opening_cursors: opening_sync::Cursors,
     #[cfg(test)]
     pub(crate) list_calculations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }

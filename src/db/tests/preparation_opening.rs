@@ -100,6 +100,16 @@ async fn check_opening(pool: sqlx::PgPool) {
         .await
         .unwrap();
     assert!(!visible().await.unwrap().candidates[0].allowed);
+    let baseline = store.opening_page("wm1").await.unwrap();
+    let cursor = baseline["cursor"].as_str().unwrap();
+    assert_eq!(baseline["type"], "snapshot");
+    assert_eq!(
+        store.opening_frame("wm1", Some(cursor)).await.unwrap()["type"],
+        "unchanged"
+    );
+    let other = store.opening_frame("wm2", Some(cursor)).await.unwrap();
+    assert_eq!(other["type"], "snapshot");
+    assert_ne!(other["cursor"], baseline["cursor"]);
     let first = store.receive_opening(&a, input(1, 1, 3000.)).await.unwrap();
     assert_eq!(
         store.receive_opening(&a, input(1, 1, 3000.)).await.unwrap(),
@@ -107,6 +117,37 @@ async fn check_opening(pool: sqlx::PgPool) {
     );
     assert!(store.receive_opening(&a, input(1, 1, 2000.)).await.is_err());
     let qr = first["barcode"].as_str().unwrap();
+    let delta = store.opening_frame("wm1", Some(cursor)).await.unwrap();
+    assert_eq!(delta["type"], "delta");
+    assert_eq!(delta["base_cursor"], cursor);
+    assert_eq!(delta["orders"]["upserts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        delta["orders"]["upserts"][0]["remaining_m"].as_f64(),
+        Some(9000.)
+    );
+    assert_eq!(delta["rolls"]["upserts"][0]["barcode"], qr);
+    let shared = store
+        .opening_frame("wm2", other["cursor"].as_str())
+        .await
+        .unwrap();
+    assert_eq!(
+        shared["orders"]["upserts"][0]["remaining_m"].as_f64(),
+        Some(9000.)
+    );
+    assert!(shared.get("rolls").is_none());
+    let mut rolled_back = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='wm1'")
+        .execute(&mut *rolled_back)
+        .await
+        .unwrap();
+    rolled_back.rollback().await.unwrap();
+    assert_eq!(
+        store
+            .opening_frame("wm1", delta["cursor"].as_str())
+            .await
+            .unwrap()["type"],
+        "unchanged"
+    );
     assert!(store.opening_label("wm1", qr).await.is_ok());
     assert!(store.cancel_opening(&b, qr).await.is_err());
     assert!(store.opening_label("wm2", qr).await.is_err());
@@ -135,6 +176,15 @@ async fn check_opening(pool: sqlx::PgPool) {
             .allowed
     );
     assert!(store.receive_opening(&a, input(1, 9, 1.)).await.is_err());
+    // Reconnect after several commits. Retire the filled order, keep the closed one.
+    let replay = store.opening_frame("wm1", Some(cursor)).await.unwrap();
+    assert_eq!(replay["type"], "delta");
+    assert_eq!(replay["orders"]["upserts"], json!([]));
+    assert_eq!(replay["orders"]["ids"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        store.opening_frame("wm1", Some("expired")).await.unwrap()["type"],
+        "snapshot"
+    );
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(DISTINCT barcode) FROM mini_raw_material_stock WHERE status='available'"
@@ -231,8 +281,22 @@ async fn check_opening(pool: sqlx::PgPool) {
         closed(&store.opening_page("wm1").await.unwrap()).unwrap()["remaining_m"].as_f64(),
         Some(6000.)
     );
+    let before_limit = store.opening_page("wm1").await.unwrap();
     sqlx::query("INSERT INTO mini_preparation_apparatus_settings(owner_ref,settings_json) VALUES ('wm1',$1)")
         .bind(json!({"roll_limits":[{"micron":50,"max_metres":4500}]})).execute(&pool).await.unwrap();
+    let limits = store
+        .opening_frame("wm1", before_limit["cursor"].as_str())
+        .await
+        .unwrap();
+    assert_eq!(limits["type"], "delta");
+    assert!(limits.get("rolls").is_none());
+    assert!(
+        limits["orders"]["upserts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["roll_limit_m"].as_f64() == Some(4500.))
+    );
     assert_eq!(
         closed(&store.opening_page("wm1").await.unwrap()).unwrap()["roll_limit_m"].as_f64(),
         Some(4500.)
@@ -251,6 +315,7 @@ async fn check_opening(pool: sqlx::PgPool) {
             .await
             .is_err()
     );
+    let before_revoke = store.opening_page("wm1").await.unwrap();
     sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='wm1'")
         .execute(&pool)
         .await
@@ -262,5 +327,11 @@ async fn check_opening(pool: sqlx::PgPool) {
             .is_err()
     );
     assert!(store.receive_opening(&a, input(1, 10, 1.)).await.is_err());
+    let removed = store
+        .opening_frame("wm1", before_revoke["cursor"].as_str())
+        .await
+        .unwrap();
+    assert_eq!(removed["orders"]["ids"], json!([]));
+    assert_eq!(removed["rolls"]["ids"], json!([]));
     assert_eq!(store.opening_page("wm1").await.unwrap()["rolls"], json!([]));
 }

@@ -50,7 +50,7 @@ pub(super) async fn cutting_master(state: &AppState, headers: &HeaderMap) -> Res
     require_active_master(state, authorize(state, headers).await?).await
 }
 
-async fn require_active_master(state: &AppState, master: Principal) -> Result<Principal, ApiError> {
+pub(super) async fn require_active_master(state: &AppState, master: Principal) -> Result<Principal, ApiError> {
     if !state
         .admin
         .principal_is_active(&master)

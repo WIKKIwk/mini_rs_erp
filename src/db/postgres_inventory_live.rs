@@ -46,11 +46,13 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
     let mut listener = PgListener::connect_with(pool).await?;
     listener.listen_all(["mini_inventory_live", CUTTING_CHANNEL, ORDER_CHANNEL]).await?;
     hub.invalidate_inventory();
+    hub.invalidate_workers("preparation_orders");
     hub.invalidate_preparation_cutting(None);
     loop {
         // try_recv reports the reconnect boundary; recv would hide a gap.
         let Some(first) = listener.try_recv().await? else {
             hub.invalidate_inventory();
+            hub.invalidate_workers("preparation_orders");
             hub.invalidate_preparation_cutting(None);
             continue;
         };
@@ -60,7 +62,12 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
         let mut cutting = BTreeSet::new();
         let mut accept = |notification: sqlx::postgres::PgNotification| {
             if notification.channel() == ORDER_CHANNEL {
-                worker_topics.insert("preparation_orders".to_owned());
+                let topic = if notification.payload() == "opening" {
+                    "preparation_opening"
+                } else {
+                    "preparation_orders"
+                };
+                worker_topics.insert(topic.to_owned());
             } else if notification.channel() == CUTTING_CHANNEL {
                 if let Ok(team) = notification.payload().parse::<i64>() {
                     cutting.insert(team);
@@ -89,6 +96,7 @@ async fn listen(pool: &PgPool, hub: &WarehouseEventHub) -> Result<(), sqlx::Erro
             hub.invalidate_inventory();
         }
         if gap {
+            hub.invalidate_workers("preparation_orders");
             hub.invalidate_preparation_cutting(None);
         } else {
             for team in cutting {

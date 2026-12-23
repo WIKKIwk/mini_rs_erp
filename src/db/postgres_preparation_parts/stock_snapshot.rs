@@ -2,6 +2,7 @@ impl PostgresPreparationStore {
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
+            opening_cursors: Default::default(),
             #[cfg(test)]
             list_calculations: Default::default(),
         }

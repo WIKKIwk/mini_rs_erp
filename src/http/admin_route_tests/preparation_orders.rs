@@ -2073,3 +2073,46 @@ async fn preparation_orders_restore_only_own_marked_material_and_keep_history() 
     assert_eq!(json_body(f.get(&page("marked",""),&f.master).await).await["total"],0);
     f.close().await;
 }
+
+#[tokio::test]
+async fn preparation_opening_live_ticket_and_committed_limit_wakeup() {
+    let _serial = DATABASE_GATE.lock().await;
+    let fixture = Fixture::create().await;
+    let path = "/v1/mobile/preparation/opening-wip/live";
+    let app = build_router(fixture.state.clone());
+    let worker = session_for(&fixture.state, PrincipalRole::TayyorlovIshchisi, "opening-worker").await;
+    for (token, status) in [(&fixture.master, StatusCode::OK), (&worker, StatusCode::FORBIDDEN)] {
+        let response = app.clone().oneshot(request_with_body(
+            "POST", "/v1/mobile/auth/live-ticket", token, &json!({"path":path}).to_string(),
+        )).await.unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let order = fixture.seed_order("8493", "list-film", false).await;
+    sqlx::query("UPDATE mini_order_products SET layers_json=$2 WHERE order_id=$1")
+        .bind(order).bind(json!([{"material_id":"list-film","micron":50}]))
+        .execute(&fixture.pool).await.unwrap();
+    let rest = fixture.get("/v1/mobile/preparation/opening-wip", &fixture.master).await;
+    assert_eq!(rest.status(),StatusCode::OK);
+    let first = json_body(rest).await;
+    assert_eq!(first["type"],"snapshot");
+    let hub = &fixture.state.warehouse_events;
+    let mut events = hub.subscribe_workers();
+    let feed = crate::db::postgres_inventory_live::start_listener(fixture.pool.clone(),hub.clone()).unwrap();
+    let wait = Duration::from_secs(5);
+    tokio::time::timeout(wait,events.recv()).await.unwrap().unwrap();
+    let topics = ["preparation_opening".to_owned()];
+    let initial = hub.worker_version(&topics);
+    sqlx::query("INSERT INTO mini_preparation_apparatus_settings(owner_ref,settings_json) VALUES ($1,$2)")
+        .bind(MASTER).bind(json!({"roll_limits":[{"micron":50,"max_metres":4321}]}))
+        .execute(&fixture.pool).await.unwrap();
+    tokio::time::timeout(wait,async {
+        while hub.worker_version(&topics)==initial { events.recv().await.unwrap(); }
+    }).await.unwrap();
+    let resume = format!("/v1/mobile/preparation/opening-wip?cursor={}",first["cursor"].as_str().unwrap());
+    let frame = json_body(fixture.get(&resume, &fixture.master).await).await;
+    assert_eq!(frame["type"],"delta");
+    assert_eq!(frame["base_cursor"],first["cursor"]);
+    assert_eq!(frame["orders"]["upserts"][0]["roll_limit_m"].as_f64(),Some(4321.),"{frame}");
+    feed.abort();
+    fixture.close().await;
+}

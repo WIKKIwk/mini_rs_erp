@@ -93,6 +93,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/preparation/orders", get(crate::http::handlers::preparation::order_list))
         .route("/v1/mobile/preparation/opening-wip", get(crate::http::handlers::preparation::opening_wip::page)
             .post(crate::http::handlers::preparation::opening_wip::receive))
+        .route("/v1/mobile/preparation/opening-wip/live", get(crate::http::handlers::preparation::opening_wip::live))
         .route("/v1/mobile/preparation/opening-wip/cancel", post(crate::http::handlers::preparation::opening_wip::cancel))
         .route("/v1/mobile/preparation/opening-wip/label", post(crate::http::handlers::preparation::opening_wip::label))
         .route("/v1/mobile/preparation/cutting/submit", post(crate::http::handlers::preparation::submit_cutting_job))
