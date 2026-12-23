@@ -435,6 +435,65 @@ fn uneven_lane_receipts_keep_individual_limits_after_mixed_detachments() {
     assert_eq!(targets["a"], [1300, 0, 0, 0]);
 }
 
+// Keep the measured web intact. These lane amounts describe its contents,
+// not additional receipts or finished output from the downstream split.
+fn manual_roll_tails(
+    plan: &CuttingPlan,
+    feed: i64,
+    length: i64,
+    direct: &BTreeMap<String, i64>,
+    targets: &BTreeMap<String, Vec<i64>>,
+) -> Result<Vec<Value>, PreparationError> {
+    use crate::core::raw_material_split::guided::LaneOverrun;
+    let mut tails = Vec::new();
+    for variant in &plan.variants {
+        let Some(id) = &variant.order_id else { continue };
+        let order = plan.orders.iter().find(|o| &o.order_id == id)
+            .ok_or(PreparationError::StoreFailed)?;
+        let remaining = if let Some(i) = variant.lane_index {
+            *targets.get(id).and_then(|lanes| lanes.get(i as usize))
+                .ok_or(PreparationError::StoreFailed)?
+        } else {
+            let start = crate::core::quantity::erp_quantity_to_units(
+                plan.parent_metres - variant.metres_per_lane,
+            ).ok_or(PreparationError::StoreFailed)?;
+            let issued = direct.get(id).copied().unwrap_or(0) / i64::from(variant.lanes);
+            start.saturating_sub(feed).saturating_sub(issued).max(0)
+        };
+        if let Some(tail) = LaneOverrun::segment(remaining, 0, length) {
+            tails.push(json!({
+                "order_id": id, "code": order.code, "lane_index": variant.lane_index,
+                "lanes": variant.lanes, "metres": tail.metres, "after_m": tail.after_m,
+            }));
+        }
+    }
+    Ok(tails)
+}
+
+#[test]
+fn manual_roll_tails_use_the_actual_feed_of_each_roll() {
+    let plan: CuttingPlan = serde_json::from_value(json!({
+        "manual_cut":true,"material_id":"film","material_name":"Film","micron":12,
+        "parent_metres":20000,"width_mm":2400,"extra_width_mm":0,"roll_limit_m":5000,
+        "orders":[{"order_id":"zakaz-a","code":"A","title":"Film A","lanes":1,"width_mm":1200,"metres":14000},
+                  {"order_id":"zakaz-b","code":"B","title":"Film B","lanes":1,"width_mm":1200,"metres":20000}],
+        "variants":[{"order_id":"zakaz-a","lanes":1,"width_mm":1200,"metres_per_lane":6000}]
+    })).unwrap();
+    let m = 1_000_000;
+    let roll = |offset: i64, length: i64| manual_roll_tails(&plan, offset*m, length*m,
+        &BTreeMap::new(), &BTreeMap::new()).unwrap();
+    assert!(roll(0, 5000).is_empty());
+    assert!(roll(5000, 5000).is_empty());
+    let third = roll(10000, 5000);
+    assert_eq!(third.len(), 1);
+    assert_eq!(third[0]["order_id"], "zakaz-a");
+    assert_eq!(third[0]["after_m"], "4000.000000");
+    assert_eq!(third[0]["metres"], "1000.000000");
+    assert_eq!(roll(15000, 5000)[0]["metres"], "5000.000000");
+    assert!(roll(9000, 5000).is_empty());
+    assert_eq!(roll(9500, 5000)[0]["metres"], "500.000000");
+}
+
 async fn post_cutting_rolls(
     tx: &mut Transaction<'_, Postgres>,
     job: &CuttingJob,
@@ -547,10 +606,16 @@ async fn post_cutting_rolls(
                 })?;
             }
             assignment["guided_roll"] = json!(physical);
+        }
+        if roll.order_id.is_none() && (plan.manual_cut || plan.guided_roll.is_some()) {
+            if plan.manual_cut {
+                assignment["lane_astatka"] = json!(manual_roll_tails(plan, feed, length, &direct, &targets)?);
+            }
             feed = feed.saturating_add(length);
         }
         advance_lanes(&mut targets, roll.order_id.as_deref(), length);
         let actual_astatka = assignment.get("astatka").cloned();
+        let lane_astatka = assignment.get("lane_astatka").cloned();
         let barcode = epcs.next_epc();
         let input = CreateMaterialReceiptDraftInput {
             order_assignment: Some(assignment),
@@ -576,6 +641,9 @@ async fn post_cutting_rolls(
         });
         if let Some(tail) = actual_astatka {
             actual["astatka"] = tail;
+        }
+        if let Some(tails) = lane_astatka {
+            actual["lane_astatka"] = tails;
         }
         recorded.push(actual);
     }
@@ -739,7 +807,9 @@ impl PostgresPreparationStore {
         if job.revision != edit.revision {
             return Err(PreparationError::Conflict("Bichim yangilangan. Tahrirlashni qayta oching."));
         }
-        if job.plan.mixed_materials != edit.plan.mixed_materials {
+        if job.plan.mixed_materials != edit.plan.mixed_materials
+            || job.plan.manual_cut != edit.plan.manual_cut
+        {
             return Err(changed());
         }
         let mut plan = resolve_cutting_plan(&mut tx, master, &edit.plan, job.plan.guided_roll.as_ref(), Some(id)).await?;

@@ -10,6 +10,8 @@ const EPS: f64 = 1e-7;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CuttingPlanRequest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_cut: bool,
     pub request_id: String,
     pub material_id: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -56,6 +58,8 @@ pub(crate) struct CuttingVariantInput {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(crate) struct CuttingPlan {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_cut: bool,
     pub material_id: String,
     pub material_name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -182,7 +186,10 @@ impl CuttingPlanRequest {
                 variant_total += (self.parent_metres - variant.metres_per_lane).max(0.);
                 continue;
             }
-            variant_total += variant.metres_per_lane * f64::from(variant.lanes);
+            // A manual order tail describes part of an existing physical roll.
+            if !self.manual_cut || variant.order_id.is_none() {
+                variant_total += variant.metres_per_lane * f64::from(variant.lanes);
+            }
             if let Some(id) = &variant.order_id {
                 let order = self
                     .orders
@@ -244,7 +251,7 @@ impl CuttingPlanRequest {
             return Err(changed());
         }
         // A longer feed is justified only by a physical lane reaching its end.
-        if self.variants.iter().any(|v| v.hadavoy)
+        if (self.manual_cut || self.variants.iter().any(|v| v.hadavoy))
             && !self.variants.iter().any(|v| v.order_id.is_none() && same(v.metres_per_lane, self.parent_metres))
             && self.orders.iter().all(|order| {
                 conversions.get(order.order_id.as_str()).is_some_and(|(indices, _)| {
@@ -256,6 +263,7 @@ impl CuttingPlanRequest {
         }
         let guided_roll = self.guided_roll(settings, &orders, extra, previous_layout)?;
         Ok(CuttingPlan {
+            manual_cut: self.manual_cut,
             material_id: self.material_id.clone(),
             material_name,
             mixed_materials: self.mixed_materials,
@@ -767,6 +775,84 @@ mod tests {
         assert!(matches!(plan(&[1020, 750, 750], true),
             Err(PreparationError::Invalid("Rulon Katta Rezkaning kirish enidan oshadi"))));
         assert!(plan(&[700, 900], false).unwrap().guided_roll.is_none());
+    }
+
+    #[test]
+    fn manual_cut_keeps_order_tails_out_of_the_filler_budget() {
+        let settings = json!({
+            "mouth_width_min_m":2.2, "mouth_width_max_m":2.53, "variant_limit_m":0,
+            "rezka_apparatus_enabled":true,
+            "rezka_setup":{"small":{"max_width_mm":1600},"large":{"max_width_mm":2530}}
+        });
+        let candidates = [("zakaz-a",7500.),("zakaz-b",5000.),("zakaz-c",2500.)].into_iter()
+            .map(|(id,metres)| (id.to_owned(), CuttingCandidate {
+                code:id.into(), title:id.into(), width_mm:775., metres,
+            })).collect();
+        let mut r: CuttingPlanRequest = serde_json::from_value(json!({
+            "request_id":"manual-1","material_id":"film","micron":65,
+            "manual_cut":true,"width_mm":2325,"parent_metres":7500,
+            "orders":[{"order_id":"zakaz-a","width_mm":775,"lanes":1,"metres":7500},
+                      {"order_id":"zakaz-b","width_mm":775,"lanes":1,"metres":5000},
+                      {"order_id":"zakaz-c","width_mm":775,"lanes":1,"metres":2500}],
+            "variants":[{"order_id":"zakaz-b","width_mm":775,"lanes":1,"metres_per_lane":2500},
+                        {"order_id":"zakaz-c","width_mm":775,"lanes":1,"metres_per_lane":5000}]
+        })).unwrap();
+        let resolve = |r: &CuttingPlanRequest| r.resolve("Film".into(), &candidates, &settings, None);
+        r.validate().unwrap();
+        let plan = resolve(&r).unwrap();
+        assert!(plan.manual_cut);
+        let layout = plan.guided_roll.unwrap();
+        assert_eq!(layout.lanes.iter().filter(|lane| lane.astatka.is_some()).count(), 2);
+        r.manual_cut = false;
+        assert!(resolve(&r).is_err());
+        r.manual_cut = true;
+        r.orders[2].metres = 2501.;
+        assert!(resolve(&r).is_err());
+        r.orders.pop();
+        r.variants.pop();
+        r.variants.push(super::CuttingVariantInput { hadavoy:false, order_id:None,
+            lane_index:None, lanes:1, width_mm:775., metres_per_lane:7500. });
+        assert!(resolve(&r).is_err());
+    }
+
+    #[test]
+    fn manual_rolls_keep_each_order_tail_on_its_physical_lane() {
+        let settings = json!({
+            "mouth_width_min_m":2.2, "mouth_width_max_m":2.53, "variant_limit_m":0,
+            "roll_limits":[{"micron":12,"max_metres":5000}],
+            "rezka_apparatus_enabled":true,
+            "rezka_setup":{"small":{"max_width_mm":1600},"large":{"max_width_mm":2530}}
+        });
+        let candidates = [("zakaz-a",14000.),("zakaz-b",20000.)].into_iter()
+            .map(|(id,metres)| (id.to_owned(), CuttingCandidate {
+                code:id.into(), title:id.into(), width_mm:1200., metres,
+            })).collect();
+        let r: CuttingPlanRequest = serde_json::from_value(json!({
+            "request_id":"manual-2","material_id":"film","manual_cut":true,"micron":12,
+            "width_mm":2400,"parent_metres":20000,"roll_limit_m":5000,
+            "orders":[{"order_id":"zakaz-a","width_mm":1200,"lanes":1,"metres":14000},
+                      {"order_id":"zakaz-b","width_mm":1200,"lanes":1,"metres":20000}],
+            "variants":[{"order_id":"zakaz-a","width_mm":1200,"lanes":1,"metres_per_lane":6000}]
+        })).unwrap();
+        r.validate().unwrap();
+        let plan = r.resolve("Film".into(), &candidates, &settings, None).unwrap();
+        assert_eq!(plan.roll_limit_m, Some(5000.));
+        let layout = plan.guided_roll.unwrap();
+        for (n, expected) in [None,None,Some("1000.000000"),Some("5000.000000")].into_iter().enumerate() {
+            let roll = layout.clone().segment(n as i64 * 5_000_000_000, 5_000_000_000).unwrap();
+            let cut = roll.direct("2400").unwrap().unwrap();
+            assert_eq!(cut.outputs.len(), 2);
+            for out in cut.outputs {
+                let actual = roll.child(out.lanes).actual_astatka();
+                if out.order_id == Some("zakaz-a") {
+                    assert_eq!(actual, expected.map(|metres| json!({
+                        "order_id":"zakaz-a","code":"zakaz-a","metres":metres
+                    })));
+                } else {
+                    assert!(actual.is_none());
+                }
+            }
+        }
     }
 
     #[test]
