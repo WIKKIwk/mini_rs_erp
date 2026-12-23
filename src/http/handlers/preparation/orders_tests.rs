@@ -241,16 +241,28 @@ fn preparation_partial_order_is_selectable_in_free_and_still_tracked_in_active()
         "id":"zakaz-partial","title":"Order","product_code":"PRODUCT-42",
         "nodes":[{"id":"end","kind":"end","title":"Film"}],"edges":[]
     })).unwrap();
-    let mut entry = IndexedOrder {
+    let mut index = PhaseIndex::default();
+    index.orders.insert((std::cmp::Reverse(1), map.id.clone()), IndexedOrder {
         row: row(&map, 1), fingerprint: String::new(), visible: None,
-        phase: "active", search: String::new(),
-        microns: [20, 30].into(), partial_microns: [20].into(),
-    };
-    assert_eq!(entry.phase_microns("free"), Some(&[20].into()));
-    assert_eq!(entry.phase_microns("active"), Some(&[20, 30].into()));
-    assert_eq!(entry.phase_microns("ready"), None);
-    entry.partial_microns.clear();
-    assert_eq!(entry.phase_microns("free"), None);
+        search: String::new(),
+        phase_microns: BTreeMap::from([
+            ("free", [20].into()), ("active", [20, 30].into()), ("ready", [20].into()),
+        ]),
+    });
+    for (phase, micron, count) in [
+        ("free", 20, 1), ("active", 20, 1), ("ready", 20, 1),
+        ("free", 30, 0), ("active", 30, 1), ("ready", 30, 0),
+    ] {
+        let scope = ReadScope {
+            key: format!("{phase}|{micron}"), apparatus_id: String::new(),
+            apparatus: json!([]), selected: None, responsibilities: vec![],
+            all_apparatus: true, materials: json!([]), selected_material: None,
+            mixed_cutting: true,
+        };
+        let query = OrderListQuery { micron: Some(micron), ..Default::default() };
+        index.filter(&scope, &query, phase, "epoch");
+        assert_eq!(index.view.as_ref().unwrap().positions.len(), count);
+    }
 }
 
 #[test]

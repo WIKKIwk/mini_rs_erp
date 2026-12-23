@@ -60,23 +60,8 @@ struct IndexedOrder {
     row: OrderRow,
     fingerprint: String,
     visible: Option<bool>,
-    phase: &'static str,
     search: String,
-    microns: BTreeSet<u32>,
-    partial_microns: BTreeSet<u32>,
-}
-
-impl IndexedOrder {
-    // A partial order retains its production status and cannot be marked as cut.
-    fn phase_microns(&self, phase: &str) -> Option<&BTreeSet<u32>> {
-        if self.phase == phase {
-            Some(&self.microns)
-        } else if phase == "free" && self.phase == "active" && !self.partial_microns.is_empty() {
-            Some(&self.partial_microns)
-        } else {
-            None
-        }
-    }
+    phase_microns: BTreeMap<&'static str, BTreeSet<u32>>,
 }
 
 #[derive(Default)]
@@ -113,7 +98,7 @@ impl PhaseIndex {
                         && let Some(view) = &mut self.view
                     {
                         view.version.clear();
-                        if let Some(microns) = old.phase_microns(&view.phase) {
+                        if let Some(microns) = old.phase_microns.get(view.phase.as_str()) {
                             for &micron in microns {
                                 if let Some(count) = view.counts.get_mut(&micron) {
                                     *count -= 1;
@@ -158,9 +143,13 @@ impl PhaseIndex {
                     visible: None,
                     search: row.search_text(&candidate.map.product_code),
                     row,
-                    phase: candidate.progress.phase,
-                    microns: candidate.microns,
-                    partial_microns: candidate.progress.partial_microns,
+                    phase_microns: if candidate.progress.phase == "marked"
+                        || candidate.progress.layers.is_empty()
+                    {
+                        BTreeMap::from([(candidate.progress.phase, candidate.microns)])
+                    } else {
+                        candidate.progress.phase_microns
+                    },
                 },
             );
             if let Some(view) = &mut self.view {
@@ -194,7 +183,7 @@ impl PhaseIndex {
         let mut hash = Sha256::new();
         for (index, (rank, entry)) in self.orders.iter_mut().enumerate() {
             if reset || entry.visible.is_none() {
-                let in_phase = entry.phase_microns(phase);
+                let in_phase = entry.phase_microns.get(phase);
                 if let Some(microns) = in_phase {
                     for micron in microns {
                         *view.counts.entry(*micron).or_default() += 1;
@@ -301,10 +290,8 @@ async fn read_phase_list(
             .iter()
             .map(|(position, key)| {
                 let mut row = index.orders[key].row.clone();
-                if phase == "free" && index.orders[key].phase == "active"
-                    && let Some(cutting) = &mut row.cutting
-                {
-                    cutting.microns.clone_from(&index.orders[key].partial_microns);
+                if let Some(cutting) = &mut row.cutting {
+                    cutting.microns.clone_from(&index.orders[key].phase_microns[phase]);
                 }
                 row.position = *position;
                 row

@@ -26,7 +26,7 @@ pub(crate) struct Progress {
     pub layers: Vec<LayerProgress>,
     pub phase: &'static str,
     pub remaining: BTreeMap<u32, f64>,
-    pub partial_microns: std::collections::BTreeSet<u32>,
+    pub phase_microns: BTreeMap<&'static str, std::collections::BTreeSet<u32>>,
     pub last_job: i64,
     pub filled_by_opening: bool,
 }
@@ -164,16 +164,12 @@ pub(super) fn calculate(
     }
     let mut complete = !demand.is_empty() && base > 0.;
     let mut remaining = BTreeMap::<u32, f64>::new();
-    let mut partial_microns = std::collections::BTreeSet::new();
     for (layer, total) in &demand {
         complete &= ready.get(layer).copied().unwrap_or_default() + 1e-7 >= *total;
         if selected.is_some_and(|id| id != layer.0) {
             continue;
         }
         let left = total - covered.get(layer).copied().unwrap_or_default();
-        if layer.1 > 0 && left > 1e-7 && left < *total {
-            partial_microns.insert(layer.1);
-        }
         // A mixed plan has one order entry per micron. Do not merge distinct
         // materials into a single film run.
         let value = remaining.entry(layer.1).or_default();
@@ -182,6 +178,7 @@ pub(super) fn calculate(
     // Identical films share a cutting budget. Consume each metre just once,
     // in specification order, showing finished metres before pending ones.
     let mut details = Vec::new();
+    let mut phase_microns = BTreeMap::<_, std::collections::BTreeSet<u32>>::new();
     if base > 0. {
         for layer in layers {
             let finished = ready.entry(layer.clone()).or_default();
@@ -201,6 +198,17 @@ pub(super) fn calculate(
             } else {
                 "free"
             };
+            // A single film can have metres in several tabs at once.
+            if selected.is_none_or(|id| id == layer.0) {
+                for (phase, metres) in [("free", remaining_m), ("active", queued_m), ("ready", ready_m)] {
+                    if metres > 1e-7 {
+                        let microns = phase_microns.entry(phase).or_default();
+                        if layer.1 > 0 {
+                            microns.insert(layer.1);
+                        }
+                    }
+                }
+            }
             details.push(LayerProgress {
                 status,
                 ready_m,
@@ -222,7 +230,7 @@ pub(super) fn calculate(
             "free"
         },
         remaining,
-        partial_microns,
+        phase_microns,
         filled_by_opening: jobs.iter().any(|j| j.opening && demand.keys().any(|(id, micron)|
             id.eq_ignore_ascii_case(&j.material) && *micron == j.micron as u32 && selected.is_none_or(|s| s == id)))
             && details_complete,
@@ -287,16 +295,23 @@ mod tests {
     }
 
     #[test]
-    fn order_progress_keeps_only_partially_allocated_microns_available_for_replanning() {
+    fn tab_microns_follow_each_material_balance_without_changing_order_phase() {
         let layers = [("pe".into(), 20), ("cpp".into(), 30)];
-        let partial = [job("pe", 1200., 0., 0.)];
-        let progress = calculate(&layers, Some(2000.), &partial, None);
+        let partial = [job("pe", 34_100., 26_100., 0.)];
+        let progress = calculate(&layers, Some(42_500.), &partial, None);
         assert_eq!(progress.phase, "active");
-        assert_eq!(progress.remaining[&20], 800.);
-        assert_eq!(progress.partial_microns, [20].into());
-        assert!(calculate(&layers, Some(2000.), &partial, Some("cpp")).partial_microns.is_empty());
-        let full = [job("pe", 1200., 0., 0.), job("pe", 800., 0., 0.)];
-        assert!(calculate(&layers, Some(2000.), &full, None).partial_microns.is_empty());
+        assert_eq!(progress.remaining[&20], 8_400.);
+        assert_eq!(progress.layers[0].queued_m, 8_000.);
+        assert_eq!(progress.layers[0].ready_m, 26_100.);
+        assert_eq!(progress.phase_microns["free"], [20, 30].into());
+        assert_eq!(progress.phase_microns["active"], [20].into());
+        assert_eq!(progress.phase_microns["ready"], [20].into());
+        let cpp = calculate(&layers, Some(42_500.), &partial, Some("cpp"));
+        assert_eq!(cpp.phase_microns, BTreeMap::from([("free", [30].into())]));
+
+        let done = [job("pe", 42_500., 42_500., 0.)];
+        let pe = calculate(&layers, Some(42_500.), &done, Some("pe"));
+        assert_eq!(pe.phase_microns, BTreeMap::from([("ready", [20].into())]));
     }
 
     #[test]
