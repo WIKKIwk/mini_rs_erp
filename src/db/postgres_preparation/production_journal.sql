@@ -52,7 +52,8 @@ WITH raw_batches AS (
         AND r.payload_json->>'actor_ref'=$1
         AND NOT (r.payload_json ? 'opening_wip' AND r.payload_json ? 'stock_soft_deleted')
 ), rolls AS MATERIALIZED (
-    SELECT *,COALESCE(recorded_batch_id,'receipt:'||epc) AS batch_id,
+    SELECT *,COALESCE(length_m,0) - CASE WHEN opening_material IS NOT NULL THEN astatka_m ELSE 0 END AS order_length_m,
+        COALESCE(recorded_batch_id,'receipt:'||epc) AS batch_id,
         CASE WHEN recorded_batch_id IS NOT NULL AND batch_order_id=order_id
             THEN recorded_batch_id ELSE 'receipt:'||epc END AS order_batch_id
     FROM confirmed
@@ -79,7 +80,7 @@ WITH raw_batches AS (
     LEFT JOIN roll_stats s ON s.display_batch_id=b.batch_id AND s.order_view=mode.order_view
     UNION ALL
     SELECT r.order_view,r.display_batch_id,r.order_id,CASE WHEN r.opening_material IS NOT NULL THEN 'Opening WIP' ELSE '' END,r.item_code,r.item_name,r.warehouse,false,r.printed_at,r.printed_at,
-        r.printed_at,1,r.net_kg,COALESCE(r.length_m,0),r.preparation_formula
+        r.printed_at,1,r.net_kg,CASE WHEN r.order_view THEN r.order_length_m ELSE COALESCE(r.length_m,0) END,r.preparation_formula
     FROM batch_rolls r WHERE r.display_batch_id='receipt:'||r.epc
 ), cutting_plans AS MATERIALIZED (
     SELECT j.id AS job_id, o->>'order_id' AS order_id, o AS allocation,

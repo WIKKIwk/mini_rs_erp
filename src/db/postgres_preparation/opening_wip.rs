@@ -8,9 +8,13 @@ use crate::core::gscale::{
     },
     ports::EpcSource,
 };
+use crate::core::preparation::{decimal_text, roll_limit};
 use crate::core::quantity::{ERP_QUANTITY_FACTOR, erp_quantity_to_units, positive_erp_quantity};
 use crate::db::postgres_gscale_receipt as receipts;
 use serde::{Deserialize, Serialize};
+
+// Opening stock is not part of a cutting plan's filler budget.
+const MAX_OPENING_ASTATKA_M: i64 = 40_000;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +25,8 @@ pub(crate) struct OpeningRoll {
     micron: u32,
     width_mm: f64,
     metres: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_remaining_m: Option<f64>,
     kg: f64,
     warehouse: String,
 }
@@ -35,6 +41,7 @@ struct Target {
     material: String,
     micron: u32,
     width_mm: f64,
+    roll_limit_m: Option<f64>,
     total_m: f64,
     remaining_m: f64,
     #[serde(skip)]
@@ -42,7 +49,12 @@ struct Target {
 }
 
 impl OpeningRoll {
-    fn validate(&self, remaining: f64, order_width_mm: f64) -> Result<(), PreparationError> {
+    fn astatka_units(
+        &self,
+        remaining: f64,
+        order_width_mm: f64,
+        limit: Option<f64>,
+    ) -> Result<i64, PreparationError> {
         if [self.metres, self.width_mm, self.kg]
             .iter()
             .any(|&v| positive_erp_quantity(v) != Some(v))
@@ -62,12 +74,31 @@ impl OpeningRoll {
                 "Rulon eni buyurtmadan 10 mm dan ortiq tor yoki 40 mm dan ortiq keng",
             ));
         }
-        if erp_quantity_to_units(self.metres) > erp_quantity_to_units(remaining) {
-            return Err(PreparationError::Conflict(
-                "Rulon buyurtmaning qolgan metrajidan oshadi",
+        if limit.is_some_and(|max| self.metres > max) {
+            return Err(PreparationError::Invalid(
+                "Rulon metraji mikron bo‘yicha apparat limitidan oshdi",
             ));
         }
-        Ok(())
+        let left = erp_quantity_to_units(remaining).filter(|v| *v > 0).ok_or(
+            PreparationError::Conflict("Buyurtma metraji to‘liq qoplangan"),
+        )?;
+        if self
+            .expected_remaining_m
+            .is_some_and(|v| erp_quantity_to_units(v) != Some(left))
+        {
+            return Err(PreparationError::Conflict(
+                "Qolgan metraj o‘zgardi. Sahifani yangilang",
+            ));
+        }
+        let length = erp_quantity_to_units(self.metres)
+            .ok_or(PreparationError::Invalid("Rulon metraji noto‘g‘ri"))?;
+        let tail = (length - left).max(0);
+        if tail > MAX_OPENING_ASTATKA_M * ERP_QUANTITY_FACTOR {
+            return Err(PreparationError::Invalid(
+                "Astatka 40 000 m dan oshmasligi kerak",
+            ));
+        }
+        Ok(tail)
     }
 }
 
@@ -89,6 +120,15 @@ async fn targets(
     if assigned.is_empty() {
         return Ok(vec![]);
     }
+    let settings: Value = sqlx::query_scalar(if order.is_some() {
+        "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1 FOR SHARE"
+    } else {
+        "SELECT settings_json FROM mini_preparation_apparatus_settings WHERE owner_ref=$1"
+    })
+    .bind(owner)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or_default();
     let keys = assigned
         .iter()
         .map(|(id, name)| {
@@ -176,6 +216,7 @@ async fn targets(
                 material_id,
                 micron,
                 width_mm: width,
+                roll_limit_m: roll_limit(&settings, micron),
                 total_m,
                 remaining_m,
             });
@@ -222,6 +263,7 @@ impl PostgresPreparationStore {
             "SELECT jsonb_build_object('barcode',r.barcode,'warehouse',r.warehouse,
              'code',r.payload_json#>>'{{opening_wip,code}}','title',r.payload_json#>>'{{opening_wip,title}}',
              'material',r.payload_json->>'item_name','micron',r.micron,'width_mm',r.width_mm,'metres',r.length_m,'kg',r.qty,
+             'astatka_m',COALESCE((r.payload_json#>>'{{order_assignment,astatka,metres}}')::numeric,0),
              'can_cancel',({AVAILABLE_STOCK} AND s.qty=r.qty AND s.warehouse=r.warehouse
                 AND NOT EXISTS(SELECT 1 FROM mini_raw_material_events e
                     WHERE e.barcode_key=lower(r.barcode) AND e.event_type<>'receipt_posted')))
@@ -234,7 +276,9 @@ impl PostgresPreparationStore {
              AND r.warehouse=ANY($2::text[]) ORDER BY r.created_at DESC,r.barcode"
         )).bind(owner).bind(&warehouses).fetch_all(&mut *tx).await?;
         tx.commit().await?;
-        Ok(json!({"orders":orders,"warehouses":warehouses,"rolls":rolls}))
+        Ok(
+            json!({"orders":orders,"warehouses":warehouses,"rolls":rolls,"astatka_limit_m":MAX_OPENING_ASTATKA_M}),
+        )
     }
 
     pub(crate) async fn receive_opening(
@@ -268,7 +312,12 @@ impl PostgresPreparationStore {
             .ok_or(PreparationError::Conflict(
                 "Buyurtma o‘zgargan yoki metraj to‘liq qoplangan",
             ))?;
-        roll.validate(target.remaining_m, target.width_mm)?;
+        let tail = roll.astatka_units(target.remaining_m, target.width_mm, target.roll_limit_m)?;
+        let mut assignment = json!({"order_id":roll.order_id,"order_code":target.code,"material_id":roll.material_id});
+        if tail > 0 {
+            assignment["astatka"] =
+                json!({"order_id":roll.order_id,"code":target.code,"metres":decimal_text(tail)});
+        }
         let (item_code, item_name) =
             roll_item(&mut tx, &roll.material_id, &target.material).await?;
         let barcode = GscaleEpcGenerator::new().next_epc();
@@ -284,9 +333,7 @@ impl PostgresPreparationStore {
             actor_role: "tayyorlov_masteri".into(),
             actor_ref: owner.clone(),
             actor_display_name: actor.display_name.clone(),
-            order_assignment: Some(
-                json!({"order_id":roll.order_id,"order_code":target.code,"material_id":roll.material_id}),
-            ),
+            order_assignment: Some(assignment),
         };
         let payload = json!({"item_name":input.item_name,"actor_role":input.actor_role,"actor_ref":owner,
             "actor_display_name":actor.display_name,"order_assignment":input.order_assignment,
@@ -367,6 +414,7 @@ mod tests {
     fn opening_roll_uses_the_material_receipt_width_range() {
         let mut roll = OpeningRoll {
             request_id: "request-1".into(),
+            expected_remaining_m: None,
             order_id: "zakaz-1".into(),
             material_id: "film".into(),
             micron: 50,
@@ -377,21 +425,27 @@ mod tests {
         };
         for width in [480., 490., 510.5, 530.] {
             roll.width_mm = width;
-            assert!(roll.validate(12000., 490.).is_ok(), "{width}");
-            assert!(roll.validate(2999., 490.).is_err());
+            assert!(
+                roll.astatka_units(12000., 490., Some(6000.)).is_ok(),
+                "{width}"
+            );
         }
         for width in [479.999999, 530.000001, 0., f64::NAN] {
             roll.width_mm = width;
-            assert!(roll.validate(12000., 490.).is_err(), "{width}");
+            assert!(
+                roll.astatka_units(12000., 490., Some(6000.)).is_err(),
+                "{width}"
+            );
         }
         roll.width_mm = 530.2;
-        assert!(roll.validate(12000., 490.2).is_ok());
+        assert!(roll.astatka_units(12000., 490.2, Some(6000.)).is_ok());
     }
 
     #[test]
-    fn opening_roll_rejects_excess_and_invalid_quantities() {
+    fn opening_roll_limits_physical_metres_and_only_credits_remaining() {
         let mut roll = OpeningRoll {
             request_id: "request-1".into(),
+            expected_remaining_m: None,
             order_id: "zakaz-1".into(),
             material_id: "film".into(),
             micron: 20,
@@ -400,12 +454,24 @@ mod tests {
             kg: 90.,
             warehouse: "A".into(),
         };
-        assert!(roll.validate(12000., 600.).is_err());
+        let limit = roll_limit(&Value::Null, roll.micron);
+        assert_eq!(
+            roll.astatka_units(12000., 600., limit).unwrap(),
+            1000 * ERP_QUANTITY_FACTOR
+        );
+        assert!(roll.astatka_units(20000., 600., Some(12999.)).is_err());
+        assert!(roll.astatka_units(0., 600., limit).is_err());
         roll.metres = 3000.;
-        assert!(roll.validate(12000., 600.).is_ok());
-        assert!(roll.validate(3000., 600.).is_ok());
-        assert!(roll.validate(2999.999999, 600.).is_err());
+        assert_eq!(roll.astatka_units(12000., 600., limit).unwrap(), 0);
+        assert_eq!(roll.astatka_units(3000., 600., limit).unwrap(), 0);
+        assert_eq!(roll.astatka_units(2999.999999, 600., limit).unwrap(), 1);
+        roll.metres = 40001.;
+        assert_eq!(
+            roll.astatka_units(1., 600., None).unwrap(),
+            40000 * ERP_QUANTITY_FACTOR
+        );
+        assert!(roll.astatka_units(0.999999, 600., None).is_err());
         roll.metres = 0.;
-        assert!(roll.validate(12000., 600.).is_err());
+        assert!(roll.astatka_units(12000., 600., limit).is_err());
     }
 }

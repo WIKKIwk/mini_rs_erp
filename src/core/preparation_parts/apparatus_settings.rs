@@ -36,7 +36,7 @@ pub(crate) fn default_roll_limits() -> Value {
     }).collect())
 }
 
-pub(super) fn roll_limit(settings: &Value, micron: u32) -> Option<f64> {
+pub(crate) fn roll_limit(settings: &Value, micron: u32) -> Option<f64> {
     match settings.get("roll_limits") {
         Some(table) => table.as_array()?.iter()
             .find(|row| row["micron"] == micron)?["max_metres"].as_f64(),

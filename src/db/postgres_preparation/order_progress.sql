@@ -27,5 +27,5 @@ LEFT JOIN pending_stock p USING(batch_id)
 WHERE c.order_id=ANY($2::text[]) AND c.job_id IS DISTINCT FROM $3::bigint
 UNION ALL
 SELECT r.order_id, COALESCE(r.opening_material,NULLIF(r.preparation_formula->>'material_id',''),r.item_code),
-    COALESCE(r.micron,0)::int,false,0::float8,false,COALESCE(r.length_m,0)::float8,0::float8,0::bigint,r.opening_material IS NOT NULL
+    COALESCE(r.micron,0)::int,false,0::float8,false,r.order_length_m::float8,0::float8,0::bigint,r.opening_material IS NOT NULL
 FROM rolls r WHERE r.order_id=ANY($2::text[]) AND COALESCE(r.cutting_job_id,'')=''
