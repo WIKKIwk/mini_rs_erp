@@ -201,29 +201,18 @@ async fn read_list(
                             microns: candidate.microns.clone(),
                         });
                     }
-                    (query.search.is_empty()
-                        || [
-                            &row.id,
-                            &row.code,
-                            &row.order_number,
-                            &row.title,
-                            &row.customer_name,
-                            &candidate.map.product_code,
-                        ]
-                        .into_iter()
-                        .map(|s| s.to_lowercase())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .contains(&query.search))
-                    .then_some(row)
+                    Some(row)
                 })
                 .collect::<Vec<_>>();
             let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
             let mut numbers = state.production_orders.order_document_numbers(&ids).await
                 .map_err(|_| api_error(StatusCode::INTERNAL_SERVER_ERROR, "preparation_orders_read"))?;
-            for row in &mut rows {
+            rows.retain_mut(|row| {
                 row.document_order_number = numbers.remove(&row.id);
-            }
+                query.search.is_empty()
+                    || row.search_text(&by_id[row.id.as_str()].map.product_code)
+                        .contains(&query.search)
+            });
             // A display list only changes when its actual content changes.
             // Unrelated global writes advance rev but can keep a checkpoint.
             let version = list_version(&scope.key, epoch, &rows, &micron_counts);

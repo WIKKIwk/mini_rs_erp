@@ -75,6 +75,8 @@ impl PostgresPreparationStore {
              ) SELECT md5(jsonb_build_array(
                 (SELECT COALESCE(string_agg(id||':'||version||':'||location,',' ORDER BY id),'')
                  FROM candidates),
+                (SELECT COALESCE(string_agg(d.order_id||':'||d.xmin::text||':'||d.ctid::text,',' ORDER BY d.order_id),'')
+                 FROM mini_order_document_numbers d WHERE d.order_id IN (SELECT id FROM candidates)),
                 (SELECT COALESCE(string_agg(p.id||':'||p.xmin::text||':'||p.ctid::text,',' ORDER BY p.id),'')
                  FROM mini_order_products p WHERE p.order_id IN (SELECT id FROM candidates)),
                 (SELECT COALESCE(string_agg(o.id||':'||o.xmin::text||':'||o.ctid::text,',' ORDER BY o.id),'')

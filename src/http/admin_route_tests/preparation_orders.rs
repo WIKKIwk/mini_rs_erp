@@ -1981,6 +1981,40 @@ async fn mark_cut_is_atomic_scoped_replayable_and_preserves_other_materials() {
 }
 
 #[tokio::test]
+async fn preparation_search_finds_assigned_document_numbers_and_refreshes_after_edits() {
+    let _serial = DATABASE_GATE.lock().await;
+    let mut f = Fixture::create().await;
+    f.state.production_orders = Arc::new(
+        crate::db::postgres_mini_order::PostgresMiniOrderSink::new(f.pool.clone()),
+    );
+    let own = f.seed_order("0276", "list-film", false).await;
+    let other = f.seed_order("0277", "list-foil", false).await;
+    for id in [&own, &other] {
+        sqlx::query(
+            "INSERT INTO mini_order_document_numbers(order_id,number,updated_by_role,updated_by_ref)
+             VALUES ($1,'12334','admin','admin')",
+        ).bind(id).execute(&f.pool).await.unwrap();
+    }
+    for phase in ["&phase=free", ""] {
+        let path = format!("{LIST}?all_apparatus=true{phase}&search=12334");
+        let page = json_body(f.get(&path, &f.master).await).await;
+        assert_eq!(ids(&page), vec![own.as_str()]);
+        assert_eq!(page["rows"][0]["document_order_number"], "12334");
+        assert_eq!(ids(&json_body(f.get(&path, &f.other).await).await), vec![other.as_str()]);
+    }
+    sqlx::query("UPDATE mini_order_document_numbers SET number='AB-0042' WHERE order_id=$1")
+        .bind(&own).execute(&f.pool).await.unwrap();
+    for phase in ["&phase=free", ""] {
+        let path = format!("{LIST}?all_apparatus=true{phase}&search=");
+        let old = json_body(f.get(&format!("{path}12334"), &f.master).await).await;
+        assert_eq!(old["total"], 0);
+        let new = json_body(f.get(&format!("{path}ab-004"), &f.master).await).await;
+        assert_eq!(ids(&new), vec![own.as_str()]);
+    }
+    f.close().await;
+}
+
+#[tokio::test]
 async fn preparation_orders_incremental_refresh_is_scoped_and_handles_removal() {
     let _serial = DATABASE_GATE.lock().await;
     let f = Fixture::create().await;

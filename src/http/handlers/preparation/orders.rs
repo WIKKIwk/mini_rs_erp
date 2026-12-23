@@ -406,6 +406,22 @@ struct OrderRow {
     material_layers: Vec<crate::db::postgres_preparation::orders::PreparationOrderMaterialLayer>,
 }
 
+impl OrderRow {
+    fn search_text(&self, product_code: &str) -> String {
+        [
+            self.id.as_str(),
+            &self.code,
+            &self.order_number,
+            &self.title,
+            &self.customer_name,
+            product_code,
+            self.document_order_number.as_deref().unwrap_or_default(),
+        ]
+        .join(" ")
+        .to_lowercase()
+    }
+}
+
 struct CompactRows {
     rows: Vec<OrderRow>,
     micron_counts: BTreeMap<u32, usize>,

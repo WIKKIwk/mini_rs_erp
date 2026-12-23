@@ -161,6 +161,27 @@ fn preparation_order_row_does_not_replace_missing_customer_with_product_code() {
 }
 
 #[test]
+fn preparation_search_includes_the_displayed_document_number_and_existing_fields() {
+    let map: ProductionMapDefinition = serde_json::from_value(json!({
+        "id":"zakaz-0276", "code":"0276", "title":"Ramazan makaron",
+        "customer_name":"Ramazan", "product_code":"SKU-42",
+        "nodes":[{"id":"end","kind":"end","title":"Product"}], "edges":[]
+    })).unwrap();
+    let mut order = row(&map, 7);
+    assert!(!order.search_text(&map.product_code).contains("12334"));
+    order.document_order_number = Some("12334".into());
+    let search = order.search_text(&map.product_code);
+    for term in ["12334", "233", "0276", "ramazan makaron", "sku-42"] {
+        assert!(search.contains(term), "missing {term}");
+    }
+    assert!(!search.contains("12335"));
+    order.document_order_number = Some("AB-0042".into());
+    let search = order.search_text(&map.product_code);
+    assert!(search.contains("ab-0042"));
+    assert!(!search.contains("12334"));
+}
+
+#[test]
 fn preparation_order_cursor_rejects_scope_and_revision_reuse() {
     let cursor = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&("version-a", 30usize)).unwrap());
     assert_eq!(offset(&cursor, "version-a").unwrap(), 30);

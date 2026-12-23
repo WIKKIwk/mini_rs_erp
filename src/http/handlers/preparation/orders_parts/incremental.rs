@@ -156,16 +156,7 @@ impl PhaseIndex {
                 IndexedOrder {
                     fingerprint: digest(&row),
                     visible: None,
-                    search: [
-                        &row.id,
-                        &row.code,
-                        &row.order_number,
-                        &row.title,
-                        &row.customer_name,
-                        &candidate.map.product_code,
-                    ]
-                    .map(|s| s.to_lowercase())
-                    .join(" "),
+                    search: row.search_text(&candidate.map.product_code),
                     row,
                     phase: candidate.progress.phase,
                     microns: candidate.microns,
