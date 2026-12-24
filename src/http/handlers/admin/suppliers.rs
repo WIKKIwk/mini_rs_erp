@@ -183,6 +183,9 @@ pub async fn user_list(
         .as_deref()
         .map(str::trim)
         .map(str::to_ascii_lowercase);
+    if role.as_deref() == Some("director") && principal.role != PrincipalRole::Admin {
+        return Err(forbidden());
+    }
     let mut page = match role.as_deref() {
         Some(
             "qolipchi" | "boyoqchi" | "tayyorlov_masteri" | "homashyo_rezkachi" | "sales_manager" | "brigader" | "rezka_master" | "metalayzer" | "director" | "chiqindi_qabulchi",

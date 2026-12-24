@@ -19,6 +19,9 @@ pub async fn system_users(
     match method {
         Method::GET => {
             let role = required_system_role(query.role.as_deref())?;
+            if role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+                return Err(forbidden());
+            }
             state
                 .system_users
                 .users(
@@ -32,7 +35,8 @@ pub async fn system_users(
         }
         Method::POST | Method::PUT => {
             let input: SystemUserUpsert = parse_json(&body)?;
-            if input.role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+            if input.role == PrincipalRole::Director && (principal.role != PrincipalRole::Admin
+                || (!input.id.trim().is_empty() && !input.id.trim().starts_with("director_"))) {
                 return Err(forbidden());
             }
             require_brigader_identity_target(&principal, Some(&input.id))?;
@@ -59,6 +63,9 @@ pub async fn system_user_detail(
         return Err(method_not_allowed());
     }
     let user = required_system_user(&state, query.id.as_deref()).await?;
+    if user.role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+        return Err(forbidden());
+    }
     let mut detail = state
         .admin
         .system_user_detail(user)
@@ -90,6 +97,9 @@ pub async fn system_user_code_regenerate(
         return Err(method_not_allowed());
     }
     let user = required_system_user(&state, query.id.as_deref()).await?;
+    if user.role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+        return Err(forbidden());
+    }
     state
         .admin
         .regenerate_system_user_code(user)
@@ -197,9 +207,10 @@ pub(super) fn require_brigader_identity_target(
 ) -> Result<(), AdminError> {
     let target = target.unwrap_or_default().trim();
     if principal.role == PrincipalRole::Brigader
-        && ["admin", "werka", "material_taminotchi"]
-            .iter()
-            .any(|reserved| target.eq_ignore_ascii_case(reserved))
+        && (target.to_ascii_lowercase().starts_with("director_")
+            || ["admin", "werka", "material_taminotchi"]
+                .iter()
+                .any(|reserved| target.eq_ignore_ascii_case(reserved)))
     {
         return Err(forbidden());
     }
