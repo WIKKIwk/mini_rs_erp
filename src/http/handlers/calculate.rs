@@ -321,7 +321,7 @@ async fn authorize_calculate_admin(
 }
 
 fn principal_owner_key(principal: &Principal) -> String {
-    let role = match principal.role {
+    let role = match principal.workspace_role() {
         PrincipalRole::Supplier => "supplier",
         PrincipalRole::Werka => "werka",
         PrincipalRole::Customer => "customer",

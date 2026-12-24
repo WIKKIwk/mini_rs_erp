@@ -303,6 +303,7 @@ async fn private_live_streams_enforce_the_same_scope_for_headers_and_path_ticket
     const ISSUE: &str = "/v1/mobile/auth/live-ticket";
     let state = test_state();
     let sales = session_for(&state, PrincipalRole::SalesManager, "sales-live").await;
+    let director = session_for(&state, PrincipalRole::Director, "director-live").await;
     let admin = session(&state, PrincipalRole::Admin).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -315,6 +316,18 @@ async fn private_live_streams_enforce_the_same_scope_for_headers_and_path_ticket
         .header("Connection", "Upgrade").header("Upgrade", "websocket")
         .header("Sec-WebSocket-Version", "13")
         .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+
+    let scoped = issue(&director, WAREHOUSE).header("x-director-workspace", "qadoq")
+        .send().await.unwrap();
+    assert_eq!(scoped.status(), StatusCode::OK);
+    let scoped: serde_json::Value = scoped.json().await.unwrap();
+    let ticket = urlencoding::encode(scoped["ticket"].as_str().unwrap());
+    let path = format!("{WAREHOUSE}?ticket={ticket}");
+    assert_eq!(connect(&path).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    let path = format!("{path}&workspace_qadoq=true");
+    assert_eq!(connect(&path).send().await.unwrap().status(), StatusCode::SWITCHING_PROTOCOLS);
+    state.sessions.delete(&director).await.unwrap();
+    assert_eq!(connect(&path).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
 
     assert_eq!(connect(WAREHOUSE).bearer_auth(&sales).send().await.unwrap().status(), StatusCode::FORBIDDEN);
     assert_eq!(issue(&sales, WAREHOUSE).send().await.unwrap().status(), StatusCode::FORBIDDEN);

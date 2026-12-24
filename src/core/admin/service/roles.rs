@@ -94,7 +94,7 @@ impl AdminService {
     pub async fn principal_has_admin_workspace_access(&self, principal: &Principal) -> bool {
         self.principal_has_capability(principal, Capability::AdminAccess)
             .await
-            || (principal.role == PrincipalRole::Brigader
+            || (principal.workspace_role() == PrincipalRole::Brigader
                 && self
                     .principal_has_capability(principal, Capability::BrigaderAccess)
                     .await)
@@ -128,6 +128,10 @@ impl AdminService {
         }
         if !matches!(self.principal_is_active(principal).await, Ok(true)) {
             return false;
+        }
+        if principal.workspace_role() != principal.role && capability != Capability::DirectorAccess {
+            return crate::core::authz::capability_catalog().iter().any(|entry|
+                entry.capability == capability && entry.default_roles.contains(&principal.workspace_role()));
         }
         // Fixed system workspaces cannot gain powers outside their catalog
         // through a custom role assignment.
@@ -168,6 +172,9 @@ impl AdminService {
         }
         if !matches!(self.principal_is_active(principal).await, Ok(true)) {
             return Vec::new();
+        }
+        if principal.workspace_role() != principal.role {
+            return crate::core::authz::capability_codes_for_role(principal.workspace_role());
         }
         match self.principal_assigned_role(principal).await {
             Ok(Some(role))

@@ -152,7 +152,7 @@ pub async fn production_map_sequence(
                     let view = live_delta::read_view(
                         &state,
                         &principal,
-                        principal.role.is_admin_workspace_manager(),
+                        principal.workspace_role().is_admin_workspace_manager(),
                         query.worker_scope,
                         None,
                         &window,

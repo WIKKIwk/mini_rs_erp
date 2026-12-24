@@ -340,3 +340,116 @@ async fn admin_material_responsibilities_are_read_only() {
     )).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn director_qadoq_reuses_brigader_without_changing_identity() {
+    use serde_json::json;
+    let state = test_state();
+    let token = session_for(&state, PrincipalRole::Director, "director_1").await;
+    let worker = session_for(&state, PrincipalRole::Aparatchi, "worker_1").await;
+    let app = build_router(state.clone());
+    let profile = app
+        .clone()
+        .oneshot(request("GET", "/v1/mobile/director/qadoq", &token))
+        .await
+        .unwrap();
+    assert_eq!(profile.status(), StatusCode::OK);
+    let data = json_body(profile).await;
+    assert_eq!(data["ref"], "director_1");
+    assert_eq!(
+        data["capabilities"],
+        json!(crate::core::authz::capability_codes_for_role(
+            PrincipalRole::Brigader
+        ))
+    );
+
+    let path = "/v1/mobile/admin/production-maps/paddons/management-settings";
+    let put = |actor: &str| {
+        request_with_body(
+            "PUT",
+            path,
+            actor,
+            r#"{"free_movement_enabled":true,"worker_visibility_enabled":true}"#,
+        )
+    };
+    let scoped = |mut req: axum::extract::Request| {
+        req.headers_mut()
+            .insert("x-director-workspace", "qadoq".parse().unwrap());
+        app.clone().oneshot(req)
+    };
+    assert_eq!(
+        app.clone().oneshot(put(&token)).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        scoped(put(&worker)).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let mut mixed = put(&token);
+    mixed
+        .headers_mut()
+        .insert("x-preparation-master", "m".parse().unwrap());
+    assert_eq!(scoped(mixed).await.unwrap().status(), StatusCode::FORBIDDEN);
+    for path in [
+        "admin/system/monitor",
+        "admin/push-config",
+        "preparation/orders",
+        "director/sections",
+    ] {
+        let response = scoped(request("GET", &format!("/v1/mobile/{path}"), &token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(scoped(put(&token)).await.unwrap().status(), StatusCode::OK);
+    for path in [
+        "admin/users/list?role=customer",
+        "admin/apparatus/options",
+        "admin/suppliers/summary",
+        "admin/production-maps/sequence",
+        "admin/production-maps/wip-batches",
+        "admin/production-maps/completion-requests",
+        "admin/calculate-materials",
+        "admin/roles",
+        "admin/capabilities",
+        "admin/role-assignments",
+        "admin/workers",
+        "admin/factory-locations",
+        "admin/item-groups",
+        "admin/items/uoms",
+        "admin/warehouses",
+        "admin/production-maps/order-page?view=orders&limit=20",
+    ] {
+        let response = scoped(request("GET", &format!("/v1/mobile/{path}"), &token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let map: serde_json::Value = serde_json::from_str(&pechat_order_map_json(
+        "zakaz-7791",
+        "Qadoq order",
+        "7791",
+        "apparatus:default:bosma_8",
+    ))
+    .unwrap();
+    let body = json!({"map":map,"template":{
+        "name":"Qadoq product","product":"Qadoq product","customer":"Customer One",
+        "frame_product_size_mm":635,"frame_count":1,"first_layer_material":"pet","first_layer_micron":"12"
+    }}).to_string();
+    let saved = scoped(request_with_body(
+        "PUT",
+        "/v1/mobile/admin/production-maps/with-order",
+        &token,
+        &body,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK, "{}", json_body(saved).await);
+    assert_eq!(
+        app.clone().oneshot(put(&token)).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let owner = state.sessions.get(&token).await.unwrap();
+    assert_eq!(owner.role, PrincipalRole::Director);
+    assert_eq!(owner.ref_, "director_1");
+}

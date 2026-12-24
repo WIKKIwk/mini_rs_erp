@@ -15,7 +15,7 @@ pub async fn worker_profile_detail(
         .worker_detail(worker.clone())
         .await
         .map_err(|_| server_error("worker detail failed"))?;
-    if principal.role == PrincipalRole::Director {
+    if principal.workspace_role() == PrincipalRole::Director {
         detail.code.clear();
         detail.code_locked = true;
         detail.code_retry_after_sec = 0;
@@ -98,7 +98,7 @@ pub async fn worker_detail(
         .worker_detail(worker)
         .await
         .map_err(|_| server_error("worker detail failed"))?;
-    if principal.role == PrincipalRole::Director {
+    if principal.workspace_role() == PrincipalRole::Director {
         detail.code.clear();
         detail.code_locked = true;
         detail.code_retry_after_sec = 0;

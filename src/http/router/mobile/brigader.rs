@@ -21,6 +21,30 @@ pub(super) async fn enforce_scope(
     if request.extensions().get::<super::LiveSession>().is_some() {
         return next.run(request).await;
     }
+    let qadoq = request.headers().get("x-director-workspace");
+    if let Some(value) = qadoq {
+        let Some(token) = bearer_token(request.headers()) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        let Ok(actor) = state.sessions.get(&token).await else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        let path = request.uri().path();
+        if value != "qadoq" || request.headers().get_all("x-director-workspace").iter().count() != 1
+            || crate::http::handlers::preparation::workspace::Workspace::requested(request.headers())
+            || actor.role != PrincipalRole::Director || actor.ref_.is_empty()
+            || !allows(request.method(), path)
+            || (path.starts_with("/v1/mobile/auth/") && path != "/v1/mobile/auth/live-ticket")
+            || matches!(path, "/v1/mobile/me" | "/v1/mobile/profile" | "/v1/mobile/profile/avatar")
+            || !state.admin.principal_has_capability(&actor, Capability::DirectorAccess).await
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if request.method() != Method::GET && path != "/v1/mobile/auth/live-ticket" {
+            tracing::info!(director = %actor.ref_, path, "Director Qadoq operation");
+        }
+        return crate::core::auth::models::QADOQ_DIRECTOR.scope(actor.ref_, next.run(request)).await;
+    }
     if let Some(token) = bearer_token(request.headers())
         && let Ok(principal) = state.sessions.get(&token).await
     {

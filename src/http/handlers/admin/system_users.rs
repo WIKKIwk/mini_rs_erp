@@ -71,7 +71,7 @@ pub async fn system_user_detail(
         .system_user_detail(user)
         .await
         .map_err(|_| server_error("system user detail failed"))?;
-    if principal.role == PrincipalRole::Director {
+    if principal.workspace_role() == PrincipalRole::Director {
         detail.code.clear();
         detail.code_locked = true;
         detail.code_retry_after_sec = 0;
@@ -208,7 +208,7 @@ pub(super) fn require_brigader_identity_target(
     target: Option<&str>,
 ) -> Result<(), AdminError> {
     let target = target.unwrap_or_default().trim();
-    if principal.role == PrincipalRole::Brigader
+    if principal.workspace_role() == PrincipalRole::Brigader
         && (target.to_ascii_lowercase().starts_with("director_")
             || target.to_ascii_lowercase().starts_with("hr_")
             || ["admin", "werka", "material_taminotchi"]

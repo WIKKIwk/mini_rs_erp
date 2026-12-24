@@ -144,7 +144,7 @@ pub async fn user_list(
     if method != Method::GET {
         return Err(method_not_allowed());
     }
-    if principal.role == PrincipalRole::Director {
+    if principal.workspace_role() == PrincipalRole::Director {
         let mut page = match query.role.as_deref() {
             Some("worker" | "aparatchi") => workers::worker_user_list_page(&state, &query).await?,
             Some("qolipchi" | "boyoqchi" | "tayyorlov_masteri" | "homashyo_rezkachi"
@@ -265,7 +265,7 @@ pub async fn admin_profile_avatar_view(
     let Ok(principal) = state.sessions.get(&token).await else {
         return unauthorized().into_response();
     };
-    if principal.role == PrincipalRole::Director {
+    if principal.workspace_role() == PrincipalRole::Director {
         if !matches!(query.role.as_deref(), Some("worker" | "aparatchi" | "qolipchi" | "boyoqchi"
             | "tayyorlov_masteri" | "homashyo_rezkachi" | "sales_manager" | "brigader"
             | "rezka_master" | "metalayzer" | "chiqindi_qabulchi"))

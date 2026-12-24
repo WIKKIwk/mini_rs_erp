@@ -26,6 +26,11 @@ impl LiveSession {
     pub(crate) async fn current_actor(&self, state: &AppState) -> Result<Principal, AccessDenial> {
         let actor = state.sessions.get_by_digest(&self.digest).await
             .map_err(|_| AccessDenial::Unauthorized)?;
+        if actor.workspace_role() != actor.role
+            && !state.admin.principal_has_capability(&actor, Capability::DirectorAccess).await
+        {
+            return Err(AccessDenial::Forbidden);
+        }
         match &self.workspace {
             Some(target) => target.resolve(state, &actor).await.map_err(|_| AccessDenial::Forbidden),
             None => Ok(actor),
@@ -80,6 +85,11 @@ struct Credentials {
     token: Option<String>,
     workspace_section: Option<String>,
     workspace_master: Option<String>,
+    workspace_qadoq: Option<bool>,
+}
+
+fn qadoq_scope(path: &str) -> String {
+    serde_json::json!(["qadoq", path]).to_string()
 }
 
 fn live_scope(path: &str, target: &Workspace) -> String {
@@ -130,7 +140,12 @@ pub(super) async fn issue(
     if actor.role == PrincipalRole::TayyorlovIshchisi && !matches!(input.path.as_str(), SPLIT_LIVE | "/v1/mobile/preparation/cutting/live") {
         return Err(StatusCode::FORBIDDEN);
     }
-    let path = if Workspace::requested(&headers) {
+    let path = if actor.workspace_role() != actor.role {
+        if !brigader::allows(&Method::GET, &input.path) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        qadoq_scope(&input.path)
+    } else if Workspace::requested(&headers) {
         let target = Workspace::from_headers(&headers).ok_or(StatusCode::FORBIDDEN)?;
         if !super::director::preparation_operation(&Method::GET, &input.path) {
             return Err(StatusCode::FORBIDDEN);
@@ -171,13 +186,18 @@ pub(super) async fn authenticate(
             Some(Workspace { section_id, master_ref }),
         _ => return StatusCode::FORBIDDEN.into_response(),
     };
+    let qadoq = query.workspace_qadoq.unwrap_or(false);
+    if qadoq && (workspace.is_some() || query.ticket.is_none() || !brigader::allows(req.method(), path)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut session = if let Some(token) = &token {
         let Ok(principal) = state.sessions.get(token).await else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
         LiveSession { principal, workspace: None, digest: crate::core::session::session_digest(token) }
     } else if let Some(ticket) = query.ticket {
-        let scope = workspace.as_ref().map(|target| live_scope(path, target));
+        let scope = if qadoq { Some(qadoq_scope(path)) }
+            else { workspace.as_ref().map(|target| live_scope(path, target)) };
         let Ok((digest, principal)) = state.sessions
             .resolve_ticket(&ticket, TicketScope::Live { path: scope.as_deref().unwrap_or(path) }).await else {
             return StatusCode::UNAUTHORIZED.into_response();
@@ -192,7 +212,13 @@ pub(super) async fn authenticate(
         };
         session.principal = master;
     }
-    if !role_allows(&state, &session.principal, req.method(), path).await {
+    if qadoq {
+        if session.principal.role != PrincipalRole::Director
+            || !state.admin.principal_has_capability(&session.principal, Capability::DirectorAccess).await
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    } else if !role_allows(&state, &session.principal, req.method(), path).await {
         return StatusCode::FORBIDDEN.into_response();
     }
     let migration = legacy.then(|| {
@@ -205,11 +231,15 @@ pub(super) async fn authenticate(
         (path.to_owned(), session.principal.role, version)
     });
     let section = session.workspace.as_ref().map(|target| target.section_id.clone());
+    let owner = qadoq.then(|| session.principal.ref_.clone());
     req.extensions_mut().insert(session);
     let response = match section {
         Some(id) => crate::db::postgres_preparation::sections::DIRECTOR_SECTION
             .scope(id, next.run(req)).await,
-        None => next.run(req).await,
+        None => match owner {
+            Some(id) => crate::core::auth::models::QADOQ_DIRECTOR.scope(id, next.run(req)).await,
+            None => next.run(req).await,
+        },
     };
     if response.status() == StatusCode::SWITCHING_PROTOCOLS
         && let Some((route, role, app_version)) = migration

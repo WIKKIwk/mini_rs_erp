@@ -57,7 +57,7 @@ fn insert_cors_headers(headers: &mut HeaderMap, origin: HeaderValue) {
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static(
-            "authorization,content-length,content-range,content-type,idempotency-key,x-file-name,x-preparation-section,x-preparation-master,range,if-none-match,prefer",
+            "authorization,content-length,content-range,content-type,idempotency-key,x-file-name,x-preparation-section,x-preparation-master,x-director-workspace,range,if-none-match,prefer",
         ),
     );
     headers.insert(

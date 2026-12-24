@@ -22,6 +22,17 @@ pub(super) async fn require_director(
     Ok(viewer.ref_)
 }
 
+pub(crate) async fn qadoq(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let owner = require_director(&state, &headers).await?;
+    Ok(Json(json!({
+        "ref": owner,
+        "capabilities": crate::core::authz::capability_codes_for_role(PrincipalRole::Brigader),
+    })))
+}
+
 // The master's identity only selects the existing warehouse and journal scopes.
 pub(super) async fn director_master(
     state: &AppState,

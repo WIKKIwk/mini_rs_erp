@@ -47,7 +47,7 @@ pub async fn production_map_live(
         return Err(forbidden());
     }
     let worker_scope = query.worker_scope || principal.role == PrincipalRole::RezkaMaster;
-    let include_completion_requests = principal.role.is_admin_workspace_manager();
+    let include_completion_requests = principal.workspace_role().is_admin_workspace_manager();
     let delta_enabled = query.protocol.as_deref() == Some("delta");
     let compact_state_delta = query.protocol.as_deref() == Some("state_delta_v2");
     let state_delta_enabled =

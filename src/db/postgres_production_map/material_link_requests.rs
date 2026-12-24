@@ -65,7 +65,7 @@ pub struct LinkRequest {
 
 impl LinkRequest {
     pub fn can_decide(&self, principal: &Principal) -> bool {
-        principal.role.is_admin_workspace_manager()
+        principal.workspace_role().is_admin_workspace_manager()
             || (principal.role == PrincipalRole::MaterialTaminotchi
                 && principal.ref_ == self.mover_ref)
     }

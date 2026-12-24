@@ -293,6 +293,7 @@ impl WebSocketUpgrade {
     {
         // Upgrades run in a new task, outside the HTTP middleware's scope.
         let section = crate::db::postgres_preparation::sections::current_section();
+        let owner = crate::core::auth::models::qadoq_owner();
         self.inner.on_upgrade(move |inner| async move {
             let socket = WebSocket {
                 inner: Some(inner),
@@ -303,7 +304,11 @@ impl WebSocketUpgrade {
             match section {
                 Some(id) => crate::db::postgres_preparation::sections::DIRECTOR_SECTION
                     .scope(id, async move { handler(socket).await }).await,
-                None => handler(socket).await,
+                None => match owner {
+                    Some(id) => crate::core::auth::models::QADOQ_DIRECTOR
+                        .scope(id, async move { handler(socket).await }).await,
+                    None => handler(socket).await,
+                },
             }
         })
     }

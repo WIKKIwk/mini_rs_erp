@@ -105,7 +105,7 @@ async fn require_material_reprint_capabilities(
     state: &AppState,
     principal: &Principal,
 ) -> Result<(), AdminError> {
-    if principal.role.is_admin_workspace_manager() {
+    if principal.workspace_role().is_admin_workspace_manager() {
         return Ok(());
     }
     if principal.role == PrincipalRole::TayyorlovMasteri {
@@ -175,7 +175,7 @@ async fn material_stock_in_scope(
             .await.map_err(|_| server_error("preparation receipt lookup failed"))? {
             return Err(forbidden());
         }
-    } else if !principal.role.is_admin_workspace_manager() {
+    } else if !principal.workspace_role().is_admin_workspace_manager() {
         let warehouses = material_warehouse_scope(state, principal).await?;
         if !warehouse_in_scope(&warehouses, &stock.warehouse) {
             return Err(forbidden());

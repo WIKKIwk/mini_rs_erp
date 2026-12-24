@@ -111,7 +111,7 @@ fn progress_history_scope(
     query: &ProgressQrHistoryQuery,
 ) -> Result<(Vec<String>, String), AdminError> {
     if matches!(
-        principal.role,
+        principal.workspace_role(),
         PrincipalRole::Admin | PrincipalRole::Brigader | PrincipalRole::SalesManager
     ) {
         let refs = query
@@ -137,7 +137,7 @@ fn principal_can_reprint_progress_batch(
     batch: &crate::core::production_map::OrderProgressBatch,
 ) -> bool {
     let principal_ref = principal.ref_.trim();
-    principal.role.is_admin_workspace_manager()
+    principal.workspace_role().is_admin_workspace_manager()
         || principal.role == PrincipalRole::Werka
         || principal.role == PrincipalRole::Aparatchi
         || (!principal_ref.is_empty() && batch.worker_ref.trim() == principal_ref)

@@ -32,6 +32,7 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
         | "qolip/products"
         | "people/staff"
         | "people/incidents"
+        | "director/qadoq"
         | "director/metrics"
         | "director/molds"
         | "director/stock"

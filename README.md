@@ -253,6 +253,19 @@ their own warehouse grants and paginated history.
 The master work map keeps its existing protocol. Migration 0247 adds
 commit topics to distinguish warehouse stock and unrelated inventory changes.
 
+### Director Qadoq
+
+A Director with `director.access` loads the Brigader workspace grants from
+`GET /v1/mobile/director/qadoq`. Send `x-director-workspace: qadoq` with
+Brigader requests using the Director's bearer token. Director pages and
+account requests keep their ordinary headers. The server checks the Director
+grant and the Brigader route and capability rules on each scoped request.
+Preparation workspace headers cannot be combined with Qadoq.
+
+For live updates, send the same header to `POST /v1/mobile/auth/live-ticket`
+and include `workspace_qadoq=true` on the WebSocket URL. Tickets are bound
+to the path, workspace and issuing session.
+
 ### Preparation material assignments
 
 Deploy migration 0265 with this ERP version. It archives legacy manual links

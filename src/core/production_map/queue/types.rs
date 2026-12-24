@@ -193,6 +193,16 @@ pub struct QueueActionActor {
     pub display_name: String,
 }
 
+impl QueueActionActor {
+    pub(crate) fn workspace_role(&self) -> &str {
+        if self.role == "director" && crate::core::auth::models::in_qadoq(&self.ref_) {
+            "brigader"
+        } else {
+            self.role.as_str()
+        }
+    }
+}
+
 /// Durable receipt of an emergency apparatus transfer. The full post-transfer
 /// snapshot is kept in the receipt so an idempotent retry can return exactly
 /// the same result without guessing from mutable queue state.

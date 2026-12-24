@@ -38,6 +38,7 @@
 
 - **Ishtirokchilar** [`brigader`](../roles/brigader.md), [`admin`](../roles/admin.md)
 - **Kirish** [`GET /v1/mobile/admin/production-maps/order-page`](../http/part-05.md#api-109) · [`GET /v1/mobile/admin/production-maps/wip-batches`](../http/part-07.md#api-161) · [`PUT /v1/mobile/admin/production-maps/with-order`](../http/part-07.md#api-162)
+- **Director uchun Qadoq** Faol Director `director.access` bilan `GET /v1/mobile/director/qadoq` orqali Brigader huquqlarini oladi. Server `x-director-workspace: qadoq` berilgan so‘rovlarda Brigader yo‘llari va huquqlarini tekshiradi. Ijrochi Director bo‘lib qoladi. Tayyorlov bo‘limi bilan birga ishlatilmaydi. [API testi](../../../src/http/admin_route_tests/director.rs) · [V2 testi](../../../../accord_mobile_v2/test/director_role_test.dart)
 - **Shart va natija** brigader.access va brigaderRoutes → umumiy sahifalar. HTTP admin/production-maps ostini o‘tkazadi, handler o‘z huquqini tekshiradi.
 - **Rad va istisno** admin/roles uchun GET yoki HEAD, role-assignments uchun GET yoki PUT. Ochiq ro‘yxatga tushmagan yo‘l yopiq. LiveSession middleware’dan alohida o‘tadi.
 - **Ta’sir va saqlanadigan holat** Admin handlerlaridagi workspace yordamchisi AdminAccess tekshiruviga BrigaderAccess ni ham kiritadi. Bu router ro‘yxatini kengaytirmaydi va admin rolini tayinlamaydi.

@@ -26,6 +26,30 @@ pub enum PrincipalRole {
     Director,
 }
 
+// Only the authenticated Director entering the Qadoq workspace receives the
+// Brigader policy. Never write the effective role to a session or an audit log.
+tokio::task_local! {
+    pub(crate) static QADOQ_DIRECTOR: String;
+}
+
+pub(crate) fn qadoq_owner() -> Option<String> {
+    QADOQ_DIRECTOR.try_with(Clone::clone).ok()
+}
+
+pub(crate) fn in_qadoq(id: &str) -> bool {
+    !id.is_empty() && QADOQ_DIRECTOR.try_with(|owner| owner == id).unwrap_or(false)
+}
+
+impl Principal {
+    pub(crate) fn workspace_role(&self) -> PrincipalRole {
+        if self.role == PrincipalRole::Director && in_qadoq(&self.ref_) {
+            PrincipalRole::Brigader
+        } else {
+            self.role
+        }
+    }
+}
+
 impl PrincipalRole {
     pub fn is_apparatus_operator(self) -> bool {
         matches!(self, Self::Aparatchi | Self::RezkaMaster)

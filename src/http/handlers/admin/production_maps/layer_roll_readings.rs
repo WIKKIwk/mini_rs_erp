@@ -37,7 +37,7 @@ pub async fn layer_roll_readings(
         {
             return Err(forbidden());
         }
-    } else if method == Method::POST || !principal.role.is_admin_workspace_manager() {
+    } else if method == Method::POST || !principal.workspace_role().is_admin_workspace_manager() {
         return Err(forbidden());
     }
     let mark: Option<Mark> = if method == Method::POST {

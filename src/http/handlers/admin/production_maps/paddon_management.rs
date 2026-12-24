@@ -32,7 +32,7 @@ pub async fn production_map_paddon_management_settings(
             let principal = authorize_any_capability(
                 &state, &headers, &[Capability::AdminAccess, Capability::RezkaMasterAccess],
             ).await?;
-            if !principal.role.is_admin_workspace_manager()
+            if !principal.workspace_role().is_admin_workspace_manager()
                 && principal.role != PrincipalRole::RezkaMaster {
                 return Err(forbidden());
             }

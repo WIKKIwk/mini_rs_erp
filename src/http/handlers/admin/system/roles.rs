@@ -86,7 +86,7 @@ pub async fn role_assignments(
         }
         Method::PUT => {
             let input: RoleAssignmentUpsert = parse_json(&body)?;
-            if principal.role == crate::core::auth::models::PrincipalRole::Brigader {
+            if principal.workspace_role() == crate::core::auth::models::PrincipalRole::Brigader {
                 require_capability(&state, &principal, Capability::BrigaderAccess).await?;
                 let roles = state
                     .admin

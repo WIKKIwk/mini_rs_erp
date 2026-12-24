@@ -56,6 +56,6 @@ fn principal_role_code(role: &PrincipalRole) -> &'static str {
 }
 
 pub(super) fn principal_owner_key(principal: &Principal) -> String {
-    let role = principal_role_code(&principal.role);
+    let role = principal_role_code(&principal.workspace_role());
     owner_key(role, &principal.ref_)
 }

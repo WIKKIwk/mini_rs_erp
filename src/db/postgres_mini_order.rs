@@ -67,10 +67,10 @@ async fn legacy_order_creator(
                          NULLIF(btrim(builtin.display_name), ''), actor.principal_ref)
          FROM actor
          LEFT JOIN mini_system_users directory_user
-           ON actor.role IN ('brigader', 'sales_manager') AND directory_user.id = actor.principal_ref
+           ON actor.role IN ('brigader', 'director', 'sales_manager') AND directory_user.id = actor.principal_ref
          LEFT JOIN mini_auth_builtin_identities builtin
            ON actor.role = 'admin' AND builtin.principal_ref = actor.principal_ref
-         WHERE actor.role IN ('admin', 'brigader', 'sales_manager')
+         WHERE actor.role IN ('admin', 'brigader', 'director', 'sales_manager')
            AND actor.principal_ref <> ''",
     )
     .bind(order_id.trim())

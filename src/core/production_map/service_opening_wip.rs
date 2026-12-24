@@ -225,7 +225,7 @@ impl ProductionMapService {
             return Err(ProductionMapError::OpeningWipInvalidInput);
         }
         if !actor.role.trim().eq_ignore_ascii_case("admin")
-            && !actor.role.trim().eq_ignore_ascii_case("brigader")
+            && !actor.workspace_role().trim().eq_ignore_ascii_case("brigader")
         {
             return Err(ProductionMapError::OpeningWipDeleteForbidden);
         }
