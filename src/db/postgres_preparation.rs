@@ -13,6 +13,7 @@ mod worker_credentials;
 pub(crate) use worker_credentials::WorkerLoginChange;
 mod warehouses;
 mod materials;
+mod people;
 mod formula_orders;
 mod formula_catalog;
 pub(crate) mod formula_live;

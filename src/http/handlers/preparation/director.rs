@@ -1,6 +1,6 @@
 use super::*;
 
-async fn require_director(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+pub(super) async fn require_director(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
     let token = super::super::auth::bearer_token(headers).unwrap_or_default();
     let viewer = state.sessions.get(&token).await.map_err(|_| {
         (StatusCode::UNAUTHORIZED, Json(json!({"error":"unauthorized"})))

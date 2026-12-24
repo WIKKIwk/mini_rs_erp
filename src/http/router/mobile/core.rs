@@ -10,7 +10,14 @@ use crate::http::handlers::{
 };
 
 pub(super) fn routes() -> Router<AppState> {
+    use crate::http::handlers::preparation::people;
     Router::new()
+        .route("/v1/mobile/people/staff", get(people::staff))
+        .route("/v1/mobile/people/card", post(people::save_card))
+        .route("/v1/mobile/people/incident", post(people::record_incident))
+        .route("/v1/mobile/people/incidents", get(people::incidents))
+        .route("/v1/mobile/director/metrics", get(people::metrics))
+        .route("/v1/mobile/director/molds", get(people::molds))
         .route("/v1/mobile/director/stock", get(crate::http::handlers::preparation::director_stock))
         .route("/v1/mobile/director/preparation", get(crate::http::handlers::preparation::director_preparation))
         .route("/v1/mobile/metalayzer/material", get(crate::http::handlers::metalayzer::material))
