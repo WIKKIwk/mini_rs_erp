@@ -135,6 +135,7 @@ fn encode_role(role: &PrincipalRole) -> u8 {
         PrincipalRole::Brigader => 12,
         PrincipalRole::RezkaMaster => 13,
         PrincipalRole::Metalayzer => 14,
+        PrincipalRole::Director => 17,
         PrincipalRole::ChiqindiQabulchi => 15,
         PrincipalRole::TayyorlovIshchisi => 16,
     }
@@ -156,10 +157,18 @@ fn decode_role(role: u8) -> Result<PrincipalRole, BoxedError> {
         12 => Ok(PrincipalRole::Brigader),
         13 => Ok(PrincipalRole::RezkaMaster),
         14 => Ok(PrincipalRole::Metalayzer),
+        17 => Ok(PrincipalRole::Director),
         15 => Ok(PrincipalRole::ChiqindiQabulchi),
         16 => Ok(PrincipalRole::TayyorlovIshchisi),
         _ => Err("invalid stored session principal role".into()),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn director_session_preserves_preparation_worker_code() {
+    assert_eq!(decode_role(16).unwrap(), PrincipalRole::TayyorlovIshchisi);
+    assert_eq!(decode_role(encode_role(&PrincipalRole::Director)).unwrap(), PrincipalRole::Director);
 }
 
 #[cfg(test)]

@@ -83,6 +83,7 @@ pub(super) fn requires_numeric_access_code(role: &PrincipalRole) -> bool {
             | PrincipalRole::Brigader
             | PrincipalRole::RezkaMaster
             | PrincipalRole::Metalayzer
+            | PrincipalRole::Director
             | PrincipalRole::ChiqindiQabulchi
     )
 }

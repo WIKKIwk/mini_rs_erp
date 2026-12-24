@@ -89,6 +89,7 @@ impl ProfileService {
             | PrincipalRole::Brigader
             | PrincipalRole::RezkaMaster
             | PrincipalRole::Metalayzer
+            | PrincipalRole::Director
             | PrincipalRole::ChiqindiQabulchi
             | PrincipalRole::MaterialTaminotchi
             | PrincipalRole::Admin => {}

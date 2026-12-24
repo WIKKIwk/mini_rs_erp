@@ -90,6 +90,11 @@ pub async fn login(
     {
         return Err(login_error(AuthError::InvalidCredentials));
     }
+    if principal.role == PrincipalRole::Director
+        && !state.admin.principal_has_capability(&principal, Capability::DirectorAccess).await
+    {
+        return Err(login_error(AuthError::InvalidCredentials));
+    }
     if principal.role == PrincipalRole::ChiqindiQabulchi
         && !state.admin.principal_has_capability(&principal, Capability::WasteReceive).await
     {

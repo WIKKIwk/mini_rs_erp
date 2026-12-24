@@ -32,6 +32,9 @@ pub async fn system_users(
         }
         Method::POST | Method::PUT => {
             let input: SystemUserUpsert = parse_json(&body)?;
+            if input.role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+                return Err(forbidden());
+            }
             require_brigader_identity_target(&principal, Some(&input.id))?;
             state
                 .system_users
@@ -130,6 +133,7 @@ fn required_system_role(value: Option<&str>) -> Result<PrincipalRole, AdminError
         "brigader" => Ok(PrincipalRole::Brigader),
         "rezka_master" => Ok(PrincipalRole::RezkaMaster),
         "metalayzer" => Ok(PrincipalRole::Metalayzer),
+        "director" => Ok(PrincipalRole::Director),
         "chiqindi_qabulchi" => Ok(PrincipalRole::ChiqindiQabulchi),
         _ => Err(bad_request("system user role is invalid")),
     }
@@ -145,6 +149,7 @@ fn system_role_key(role: &PrincipalRole) -> &'static str {
         PrincipalRole::Brigader => "brigader",
         PrincipalRole::RezkaMaster => "rezka_master",
         PrincipalRole::Metalayzer => "metalayzer",
+        PrincipalRole::Director => "director",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         _ => "system_user",
     }

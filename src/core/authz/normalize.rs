@@ -117,6 +117,7 @@ fn role_key(role: &PrincipalRole) -> &'static str {
         PrincipalRole::Brigader => "brigader",
         PrincipalRole::RezkaMaster => "rezka_master",
         PrincipalRole::Metalayzer => "metalayzer",
+        PrincipalRole::Director => "director",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         PrincipalRole::MaterialTaminotchi => "material_taminotchi",
         PrincipalRole::Admin => "admin",
@@ -138,6 +139,7 @@ fn system_role_ids() -> BTreeSet<&'static str> {
         "brigader",
         "rezka_master",
         "metalayzer",
+        "director",
         "chiqindi_qabulchi",
     ]
     .into_iter()

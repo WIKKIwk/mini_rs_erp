@@ -39,6 +39,12 @@ const INVENTORY_MOVEMENT_ROLES: &[PrincipalRole] = &[
 
 pub(super) const CAPABILITY_CATALOG: &[CapabilityDefinition] = &[
     CapabilityDefinition {
+        capability: Capability::DirectorAccess,
+        code: "director.access",
+        label: "Director",
+        default_roles: &[PrincipalRole::Director],
+    },
+    CapabilityDefinition {
         capability: Capability::WasteReceive,
         code: "waste.receive",
         label: "Chiqindi qabul qiluvchi",
@@ -175,6 +181,7 @@ pub(super) const CAPABILITY_CATALOG: &[CapabilityDefinition] = &[
         code: "push.token.manage",
         label: "Push token manage",
         default_roles: &[
+            PrincipalRole::Director,
             PrincipalRole::Brigader,
             PrincipalRole::Supplier,
             PrincipalRole::Werka,

@@ -25,6 +25,9 @@ pub(super) async fn enforce_scope(
         && let Ok(principal) = state.sessions.get(&token).await
     {
         let allowed = match principal.role {
+            PrincipalRole::Director => super::director::allows(request.method(), request.uri().path())
+                && (request.uri().path() == "/v1/mobile/auth/logout"
+                    || state.admin.principal_has_capability(&principal, Capability::DirectorAccess).await),
             PrincipalRole::Brigader => allows(request.method(), request.uri().path()),
             PrincipalRole::TayyorlovIshchisi => matches!(
                 request.uri().path(),

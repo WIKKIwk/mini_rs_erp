@@ -131,6 +131,7 @@ impl AdminService {
                 | PrincipalRole::Brigader
                 | PrincipalRole::RezkaMaster
                 | PrincipalRole::Metalayzer
+                | PrincipalRole::Director
                 | PrincipalRole::ChiqindiQabulchi
         ) && !has_capability(principal, capability)
         {
@@ -169,6 +170,7 @@ impl AdminService {
                         | PrincipalRole::Brigader
                         | PrincipalRole::RezkaMaster
                         | PrincipalRole::Metalayzer
+                        | PrincipalRole::Director
                         | PrincipalRole::ChiqindiQabulchi
                 ) =>
             {

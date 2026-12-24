@@ -259,3 +259,13 @@ fn sales_manager_system_role_has_only_sales_planning_and_catalog_capabilities() 
     });
     assert_eq!(custom, Err(RoleDefinitionError::ReservedId));
 }
+
+#[test]
+fn director_system_role_cannot_manage_business_data() {
+    let role = system_role_definitions().into_iter().find(|r| r.id == "director").unwrap();
+    assert!(role.system);
+    assert_eq!(role.base_role, Some(PrincipalRole::Director));
+    assert!(role.capability_codes.iter().any(|code| code == "director.access"));
+    assert!(role.capability_codes.iter().all(|code| matches!(code.as_str(),
+        "director.access" | "push.token.manage" | "production.map.read")));
+}
