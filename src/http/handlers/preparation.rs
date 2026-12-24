@@ -37,6 +37,7 @@ mod orders;
 mod formula_library;
 mod production_journal;
 pub(crate) mod director;
+pub(crate) mod workspace;
 pub(crate) mod people;
 pub(crate) use director::{director_preparation, director_stock};
 use director::director_master;
@@ -65,6 +66,7 @@ pub(super) async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<P
             Json(json!({"error":"unauthorized"})),
         )
     })?;
+    let principal = workspace::operational_actor(state, headers, principal).await?;
     require_preparation_access(state, principal).await
 }
 

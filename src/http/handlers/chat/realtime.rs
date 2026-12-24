@@ -110,7 +110,7 @@ pub async fn live(
     {
         return Err(invalid());
     }
-    let session = LiveSession { digest, principal };
+    let session = LiveSession { digest, principal, workspace: None };
     let ws = session.protect(ws, &state, |state, actor| async move {
         crate::core::chat::can_participate_in_chat(&actor.role)
             && matches!(state.admin.principal_is_active(&actor).await, Ok(true))

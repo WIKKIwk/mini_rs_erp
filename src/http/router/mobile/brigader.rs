@@ -24,6 +24,20 @@ pub(super) async fn enforce_scope(
     if let Some(token) = bearer_token(request.headers())
         && let Ok(principal) = state.sessions.get(&token).await
     {
+        if crate::http::handlers::preparation::workspace::Workspace::requested(request.headers()) {
+            let path = request.uri().path();
+            if principal.role != PrincipalRole::Director
+                || !(super::director::preparation_operation(request.method(), path)
+                    || path == "/v1/mobile/auth/live-ticket")
+                || !state.admin.principal_has_capability(&principal, Capability::DirectorAccess).await
+            {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            if request.method() != Method::GET && path != "/v1/mobile/auth/live-ticket" {
+                tracing::info!(director = %principal.ref_, path, "director preparation request");
+            }
+            return next.run(request).await;
+        }
         let allowed = match principal.role {
             PrincipalRole::Hr => super::hr::allows(request.method(), request.uri().path())
                 && (request.uri().path() == "/v1/mobile/auth/logout"

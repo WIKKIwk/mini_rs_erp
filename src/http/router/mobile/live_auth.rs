@@ -4,6 +4,7 @@ use crate::core::auth::models::{Principal, PrincipalRole};
 use crate::core::authz::Capability;
 use crate::core::session::scoped_ticket::{issue_ticket, TicketScope};
 use crate::http::handlers::auth::bearer_token;
+use crate::http::handlers::preparation::workspace::Workspace;
 use crate::http::ws::AccessDenial;
 use axum::{
     extract::{Query, Request, State},
@@ -18,9 +19,19 @@ use serde::Deserialize;
 pub struct LiveSession {
     pub(crate) principal: Principal,
     pub(crate) digest: [u8; 32],
+    pub(crate) workspace: Option<Workspace>,
 }
 
 impl LiveSession {
+    pub(crate) async fn current_actor(&self, state: &AppState) -> Result<Principal, AccessDenial> {
+        let actor = state.sessions.get_by_digest(&self.digest).await
+            .map_err(|_| AccessDenial::Unauthorized)?;
+        match &self.workspace {
+            Some(target) => target.resolve(state, &actor).await.map_err(|_| AccessDenial::Forbidden),
+            None => Ok(actor),
+        }
+    }
+
     /// Revalidate the exact issuing session and route privilege before data
     /// leaves this connection and while the connection is idle.
     pub(crate) fn protect<F, Fut>(
@@ -36,14 +47,14 @@ impl LiveSession {
         let state = std::sync::Arc::new(state.clone());
         let role = self.principal.role;
         let principal_ref: std::sync::Arc<str> = self.principal.ref_.as_str().into();
-        let digest = self.digest;
+        let session = self.clone();
         ws.with_authorization(move || {
             let state = state.clone();
             let principal_ref = principal_ref.clone();
             let check = check.clone();
+            let session = session.clone();
             async move {
-                let actor = state.sessions.get_by_digest(&digest).await
-                    .map_err(|_| AccessDenial::Unauthorized)?;
+                let actor = session.current_actor(&state).await?;
                 if actor.role != role || actor.ref_ != principal_ref.as_ref() {
                     return Err(AccessDenial::Unauthorized);
                 }
@@ -67,6 +78,12 @@ pub(super) struct LiveTicketRequest {
 struct Credentials {
     ticket: Option<String>,
     token: Option<String>,
+    workspace_section: Option<String>,
+    workspace_master: Option<String>,
+}
+
+fn live_scope(path: &str, target: &Workspace) -> String {
+    serde_json::json!([path, target.section_id, target.master_ref]).to_string()
 }
 
 const SPLIT_LIVE: &str = "/v1/mobile/raw-material-split/live";
@@ -113,10 +130,17 @@ pub(super) async fn issue(
     if actor.role == PrincipalRole::TayyorlovIshchisi && !matches!(input.path.as_str(), SPLIT_LIVE | "/v1/mobile/preparation/cutting/live") {
         return Err(StatusCode::FORBIDDEN);
     }
-    if !role_allows(&state, &actor, &Method::GET, &input.path).await {
+    let path = if Workspace::requested(&headers) {
+        let target = Workspace::from_headers(&headers).ok_or(StatusCode::FORBIDDEN)?;
+        if !super::director::preparation_operation(&Method::GET, &input.path) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        target.resolve(&state, &actor).await.map_err(|_| StatusCode::FORBIDDEN)?;
+        live_scope(&input.path, &target)
+    } else if !role_allows(&state, &actor, &Method::GET, &input.path).await {
         return Err(StatusCode::FORBIDDEN);
-    }
-    let ticket = issue_ticket(&token, TicketScope::Live { path: &input.path });
+    } else { input.path };
+    let ticket = issue_ticket(&token, TicketScope::Live { path: &path });
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({ "ticket": ticket }))))
 }
 
@@ -140,20 +164,34 @@ pub(super) async fn authenticate(
         (false, None, Some(_)) => None,
         _ => return StatusCode::UNAUTHORIZED.into_response(),
     };
-    let session = if let Some(token) = &token {
+    let workspace = match (query.workspace_section, query.workspace_master) {
+        (None, None) => None,
+        (Some(section_id), Some(master_ref)) if query.ticket.is_some()
+            && super::director::preparation_operation(req.method(), path) =>
+            Some(Workspace { section_id, master_ref }),
+        _ => return StatusCode::FORBIDDEN.into_response(),
+    };
+    let mut session = if let Some(token) = &token {
         let Ok(principal) = state.sessions.get(token).await else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
-        LiveSession { principal, digest: crate::core::session::session_digest(token) }
+        LiveSession { principal, workspace: None, digest: crate::core::session::session_digest(token) }
     } else if let Some(ticket) = query.ticket {
+        let scope = workspace.as_ref().map(|target| live_scope(path, target));
         let Ok((digest, principal)) = state.sessions
-            .resolve_ticket(&ticket, TicketScope::Live { path }).await else {
+            .resolve_ticket(&ticket, TicketScope::Live { path: scope.as_deref().unwrap_or(path) }).await else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
-        LiveSession { principal, digest }
+        LiveSession { principal, digest, workspace }
     } else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    if let Some(target) = &session.workspace {
+        let Ok(master) = target.resolve(&state, &session.principal).await else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        session.principal = master;
+    }
     if !role_allows(&state, &session.principal, req.method(), path).await {
         return StatusCode::FORBIDDEN.into_response();
     }

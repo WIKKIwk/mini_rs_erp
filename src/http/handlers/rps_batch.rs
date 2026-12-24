@@ -383,6 +383,8 @@ async fn authenticated_principal(
         .get(&token)
         .await
         .map_err(|_| unauthorized())?;
+    let principal = super::preparation::workspace::operational_actor(state, headers, principal)
+        .await.map_err(|_| forbidden())?;
     if !state
         .admin
         .principal_has_capability(&principal, Capability::RpsBatchManage)

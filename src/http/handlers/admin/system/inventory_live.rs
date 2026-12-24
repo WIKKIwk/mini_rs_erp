@@ -91,7 +91,7 @@ pub async fn inventory_live(
     }).with_denial_notices(
         Some(RESET), Some(RESET),
     );
-    inventory_actor_for_principal(&state, session.principal).await?;
+    inventory_actor_for_principal(&state, session.principal.clone()).await?;
     if query.subscriptions.len() > MAX_MESSAGE_BYTES {
         return Err(bad_request("inventory_live_subscriptions_invalid"));
     }
@@ -104,7 +104,7 @@ pub async fn inventory_live(
     validate_subscriptions(&subscriptions)
         .map_err(|_| bad_request("inventory_live_subscriptions_invalid"))?;
     Ok(ws
-        .on_upgrade(move |socket| live_socket(state, socket, session.digest, subscriptions))
+        .on_upgrade(move |socket| live_socket(state, socket, session, subscriptions))
         .into_response())
 }
 
@@ -164,18 +164,18 @@ fn validate_subscriptions(subscriptions: &[Subscription]) -> Result<(), ()> {
 
 async fn scope(
     state: &AppState,
-    digest: &[u8; 32],
+    session: &crate::http::router::LiveSession,
 ) -> Result<(InventoryActor, Value), AdminError> {
-    tokio::time::timeout(Duration::from_secs(10), read_scope(state, digest))
+    tokio::time::timeout(Duration::from_secs(10), read_scope(state, session))
         .await
         .map_err(|_| server_error("inventory live authorization timed out"))?
 }
 
 async fn read_scope(
     state: &AppState,
-    digest: &[u8; 32],
+    session: &crate::http::router::LiveSession,
 ) -> Result<(InventoryActor, Value), AdminError> {
-    let principal = state.sessions.get_by_digest(digest).await.map_err(|_| unauthorized())?;
+    let principal = session.current_actor(state).await.map_err(|_| unauthorized())?;
     let actor = inventory_actor_for_principal(state, principal).await?;
     let mut capabilities = state
         .admin
@@ -329,13 +329,13 @@ async fn reset(socket: &mut WebSocket) {
 
 async fn initial_views(
     state: &AppState,
-    digest: &[u8; 32],
+    session: &crate::http::router::LiveSession,
     socket: &mut WebSocket,
     epoch: &str,
     expected_scope: &Value,
     subscriptions: Vec<Subscription>,
 ) -> Result<Vec<View>, LiveError> {
-    let (actor, current_scope) = scope(state, digest).await.map_err(LiveError::from)?;
+    let (actor, current_scope) = scope(state, session).await.map_err(LiveError::from)?;
     if &current_scope != expected_scope {
         return Err(LiveError::Scope);
     }
@@ -353,7 +353,7 @@ async fn initial_views(
         });
     }
     // A permissions edit racing a database read must not publish old scope.
-    if scope(state, digest).await.map_err(LiveError::from)?.1 != *expected_scope {
+    if scope(state, session).await.map_err(LiveError::from)?.1 != *expected_scope {
         return Err(LiveError::Scope);
     }
     for view in &loaded {
@@ -372,13 +372,13 @@ async fn initial_views(
 
 async fn refresh_views(
     state: &AppState,
-    digest: &[u8; 32],
+    session: &crate::http::router::LiveSession,
     socket: &mut WebSocket,
     epoch: &str,
     expected_scope: &Value,
     views: &mut [View],
 ) -> Result<(), LiveError> {
-    let (actor, current_scope) = scope(state, digest).await.map_err(LiveError::from)?;
+    let (actor, current_scope) = scope(state, session).await.map_err(LiveError::from)?;
     if &current_scope != expected_scope {
         return Err(LiveError::Scope);
     }
@@ -390,7 +390,7 @@ async fn refresh_views(
                 .map_err(LiveError::from)?,
         );
     }
-    if scope(state, digest).await.map_err(LiveError::from)?.1 != *expected_scope {
+    if scope(state, session).await.map_err(LiveError::from)?.1 != *expected_scope {
         return Err(LiveError::Scope);
     }
     for (view, rows) in views.iter_mut().zip(loaded) {

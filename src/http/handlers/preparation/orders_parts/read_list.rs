@@ -467,10 +467,10 @@ pub async fn order_list_live(
         Some(r#"{"type":"error","status":401,"error":{"error":"unauthorized"}}"#),
         Some(r#"{"type":"error","status":403,"error":{"error":"forbidden"}}"#),
     );
-    let principal = require_preparation_access(&state, session.principal).await?;
+    let principal = require_preparation_access(&state, session.principal.clone()).await?;
     read_scope(&state, &principal, &query).await?;
     Ok(ws
-        .on_upgrade(move |socket| socket_loop(state, socket, session.digest, principal, query))
+        .on_upgrade(move |socket| socket_loop(state, socket, session, principal, query))
         .into_response())
 }
 
@@ -485,8 +485,8 @@ async fn send(socket: &mut WebSocket, value: Value) -> bool {
     .is_ok_and(|result| result.is_ok())
 }
 
-async fn authorize_live_orders(state: &AppState, digest: &[u8; 32]) -> Result<Principal, ApiError> {
-    let principal = state.sessions.get_by_digest(digest).await
+async fn authorize_live_orders(state: &AppState, session: &crate::http::router::LiveSession) -> Result<Principal, ApiError> {
+    let principal = session.current_actor(state).await
         .map_err(|_| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
     require_preparation_access(state, principal).await
 }

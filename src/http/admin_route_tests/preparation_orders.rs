@@ -2160,3 +2160,57 @@ async fn preparation_opening_live_ticket_and_committed_limit_wakeup() {
     feed.abort();
     fixture.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL for a disposable database"]
+async fn director_assigned_master_operations_and_revocation() {
+    let _serial = DATABASE_GATE.lock().await;
+    let mut fixture = Fixture::create().await;
+    fixture.state.system_users = crate::core::system_users::SystemUserService::new(Arc::new(
+        crate::db::postgres_system_user::PostgresSystemUserStore::new(fixture.pool.clone()),
+    ));
+    let token = session_for(&fixture.state, PrincipalRole::Director, "director_1").await;
+    sqlx::query(
+        "INSERT INTO mini_production_sections(id,name,masters,materials,editor)
+         VALUES ('s','Test',jsonb_build_array($1::text),'{\"list-film\":\"Film\"}','director_1')",
+    )
+    .bind(MASTER)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let app = build_router(fixture.state.clone());
+    let call = |master: &str, name: &str| {
+        let mut req = request_with_body(
+            "POST",
+            "/v1/mobile/preparation/formula-variants",
+            &token,
+            &json!({"product_code":"@preparation/material/list-film",
+                "material_id":"list-film","request_id":name,"name":name}).to_string(),
+        );
+        req.headers_mut().insert("x-preparation-section", "s".parse().unwrap());
+        req.headers_mut().insert("x-preparation-master", master.parse().unwrap());
+        app.clone().oneshot(req)
+    };
+    let profile = fixture.get(&format!(
+        "/v1/mobile/director/preparation/workspace?section_id=s&master_ref={MASTER}"), &token).await;
+    assert_eq!(profile.status(), StatusCode::OK);
+    assert_eq!(json_body(profile).await["ref"], MASTER);
+    assert_eq!(call(OTHER_MASTER, "wrong").await.unwrap().status(), StatusCode::FORBIDDEN);
+    let saved = call(MASTER, "first").await.unwrap();
+    assert_eq!(saved.status(), StatusCode::OK, "{}", json_body(saved).await);
+    let ticket = || {
+        let mut req = request_with_body("POST", "/v1/mobile/auth/live-ticket", &token,
+            r#"{"path":"/v1/mobile/preparation/formulas/live"}"#);
+        req.headers_mut().insert("x-preparation-section", "s".parse().unwrap());
+        req.headers_mut().insert("x-preparation-master", MASTER.parse().unwrap());
+        app.clone().oneshot(req)
+    };
+    assert_eq!(ticket().await.unwrap().status(), StatusCode::OK);
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE id='s'")
+        .execute(&fixture.pool).await.unwrap();
+    assert_eq!(call(MASTER, "revoked").await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(ticket().await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(fixture.state.sessions.get(&token).await.unwrap().role, PrincipalRole::Director);
+    drop(app);
+    fixture.close().await;
+}

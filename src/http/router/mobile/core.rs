@@ -16,6 +16,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/people/card", post(people::save_card))
         .route("/v1/mobile/people/incident", post(people::record_incident))
         .route("/v1/mobile/people/incidents", get(people::incidents))
+        .route("/v1/mobile/director/preparation/workspace", get(crate::http::handlers::preparation::workspace::profile))
         .route("/v1/mobile/director/sections", get(director::sections).post(director::save_section))
         .route("/v1/mobile/director/metrics", get(people::metrics))
         .route("/v1/mobile/director/molds", get(people::molds))

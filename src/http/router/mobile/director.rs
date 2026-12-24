@@ -36,6 +36,7 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
         | "director/molds"
         | "director/stock"
         | "director/preparation"
+        | "director/preparation/workspace"
         | "preparation/production/orders"
         | "preparation/production/order"
         | "preparation/production/batch"
@@ -64,4 +65,48 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
         | "admin/production-maps/progress-qr/report"
         | "admin/production-maps/progress-qr/history"
         | "admin/production-maps/queue-policies" | "profile/avatar/view" | "server/handshake" | "iroh-ticket" | "push-config")
+}
+
+// Only the eight master modules and their supporting reads/printing. The
+// normal handlers still enforce the selected master's capabilities and scope.
+pub(super) fn preparation_operation(method: &Method, path: &str) -> bool {
+    let Some(path) = path.strip_prefix("/v1/mobile/") else { return false };
+    if let Some(op) = path.strip_prefix("preparation/") {
+        return match op.split('/').next().unwrap_or_default() {
+            "apparatus-settings" => method == Method::GET,
+            "snapshot" | "history" | "material-stock" | "production" | "orders" |
+            "formula-orders" | "formula-catalog" | "formula-sets" | "formula-variants" |
+            "formulas" | "materials" | "order-materials" | "warehouses" | "receipts" |
+            "receipt-reversals" | "consumptions" | "transfers" | "cutting" |
+            "rezka-sequence" | "rezka-plan" | "rezka-machines" | "rezka-layout" => true,
+            _ => false,
+        };
+    }
+    matches!(path, "raw-material-paddons" | "gscale/items" | "gscale/material-receipt/print"
+        | "gscale/material-receipt/simple" | "admin/raw-material-stock" |
+        "admin/raw-material-assignments" | "admin/raw-material-history")
+        || path.starts_with("raw-material-paddons/")
+        || path.starts_with("admin/inventory/")
+        || path.starts_with("admin/raw-material-stock/reprint/")
+        || path.starts_with("admin/raw-material-assignments/")
+        || path.starts_with("rps/batch/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn director_workspace_is_limited_to_master_modules() {
+        for path in ["preparation/orders/mark-cut", "preparation/cutting/work-map/sequence",
+            "preparation/production/notes", "preparation/receipts", "admin/inventory/transfers",
+            "raw-material-paddons", "preparation/materials", "preparation/formula-variants"] {
+            let route = format!("/v1/mobile/{path}");
+            assert!(preparation_operation(&Method::POST, &route));
+            assert!(!allows(&Method::POST, &route));
+        }
+        for path in ["me", "profile", "auth/logout", "admin/system-users", "preparation/workers",
+            "preparation/opening-wip", "preparation/opening-wip/cancel", "preparation/apparatus-settings"] {
+            assert!(!preparation_operation(&Method::POST, &format!("/v1/mobile/{path}")));
+        }
+    }
 }

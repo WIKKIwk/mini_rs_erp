@@ -18,6 +18,7 @@ async fn paddon_actor(
             Json(json!({"error": "unauthorized"})),
         )
     })?;
+    let actor = workspace::operational_actor(state, headers, actor).await?;
     let required = match actor.role {
         PrincipalRole::TayyorlovMasteri => Capability::PreparationAccess,
         PrincipalRole::MaterialTaminotchi if write => Capability::GscalePrint,

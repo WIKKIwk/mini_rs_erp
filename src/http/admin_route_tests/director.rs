@@ -297,3 +297,27 @@ async fn director_settings_require_explicit_scope_and_current_director() {
         assert_eq!(res.status(), expected);
     }
 }
+
+#[tokio::test]
+async fn director_workspace_rejects_missing_membership_and_unrelated_actions() {
+    let state = test_state();
+    let director = session_for(&state, PrincipalRole::Director, "director_1").await;
+    let master = session_for(&state, PrincipalRole::TayyorlovMasteri, "master_1").await;
+    let app = build_router(state.clone());
+    for (token, method, path) in [
+        (&director, "GET", "preparation/snapshot"),
+        (&director, "POST", "preparation/receipts"),
+        (&director, "GET", "admin/inventory/transfers"),
+        (&director, "POST", "preparation/opening-wip"),
+        (&director, "POST", "admin/system-users"),
+        (&master, "GET", "preparation/snapshot"),
+    ] {
+        let mut req = request_with_body(method, &format!("/v1/mobile/{path}"), token,
+            r#"{"request_id":"test-no-access","item_code":"CPP","warehouse":"A","kg":"1"}"#);
+        req.headers_mut().insert("x-preparation-section", "missing".parse().unwrap());
+        req.headers_mut().insert("x-preparation-master", "master_1".parse().unwrap());
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(state.sessions.get(&director).await.unwrap().role, PrincipalRole::Director);
+}

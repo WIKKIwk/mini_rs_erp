@@ -151,7 +151,7 @@ pub async fn avatar_upload(
     ))
 }
 
-async fn profile_payload(
+pub(crate) async fn profile_payload(
     state: &AppState,
     headers: &HeaderMap,
     principal: Principal,

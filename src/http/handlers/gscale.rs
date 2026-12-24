@@ -424,7 +424,9 @@ async fn authenticated_principal(
     headers: &HeaderMap,
 ) -> Result<Principal, (StatusCode, Json<GscaleErrorResponse>)> {
     let token = bearer_token(headers).ok_or_else(unauthorized)?;
-    state.sessions.get(&token).await.map_err(|_| unauthorized())
+    let principal = state.sessions.get(&token).await.map_err(|_| unauthorized())?;
+    crate::http::handlers::preparation::workspace::operational_actor(state, headers, principal)
+        .await.map_err(|_| forbidden())
 }
 
 fn gscale_error(error: GscaleServiceError) -> (StatusCode, Json<GscaleErrorResponse>) {

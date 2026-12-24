@@ -1,12 +1,12 @@
 async fn socket_loop(
     state: AppState,
     mut socket: WebSocket,
-    digest: [u8; 32],
+    session: crate::http::router::LiveSession,
     principal: Principal,
     query: OrderListQuery,
 ) {
     if !query.version.is_empty() {
-        optimized_socket_loop(state, socket, digest, principal, query).await;
+        optimized_socket_loop(state, socket, session, principal, query).await;
         return;
     }
     let mut events = state.production_maps.subscribe_live();
@@ -19,7 +19,7 @@ async fn socket_loop(
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     heartbeat.tick().await;
     loop {
-        let current = match authorize_live_orders(&state, &digest).await {
+        let current = match authorize_live_orders(&state, &session).await {
             Ok(value) if value.role == principal.role && value.ref_ == principal.ref_ => value,
             Ok(_) => break,
             Err((status, Json(value))) => {
@@ -162,7 +162,7 @@ fn list_live_frame(previous: Option<&Value>, mut next: Value, query: &OrderListQ
 async fn optimized_socket_loop(
     state: AppState,
     mut socket: WebSocket,
-    digest: [u8; 32],
+    session: crate::http::router::LiveSession,
     principal: Principal,
     mut query: OrderListQuery,
 ) {
@@ -178,7 +178,7 @@ async fn optimized_socket_loop(
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     heartbeat.tick().await;
     loop {
-        let current = match authorize_live_orders(&state, &digest).await {
+        let current = match authorize_live_orders(&state, &session).await {
             Ok(value) if value.role == principal.role && value.ref_ == principal.ref_ => value,
             Ok(_) => break,
             Err((status, Json(value))) => {

@@ -29,6 +29,10 @@ pub(super) async fn director_master(
     id: &str,
 ) -> Result<Principal, ApiError> {
     require_director(state, headers).await?;
+    lookup_master(state, id).await
+}
+
+pub(super) async fn lookup_master(state: &AppState, id: &str) -> Result<Principal, ApiError> {
     let master = state
         .system_users
         .users_by_ids(&[id.to_owned()])
