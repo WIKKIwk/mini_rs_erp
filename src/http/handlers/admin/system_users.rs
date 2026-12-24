@@ -19,7 +19,7 @@ pub async fn system_users(
     match method {
         Method::GET => {
             let role = required_system_role(query.role.as_deref())?;
-            if role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+            if matches!(role, PrincipalRole::Director | PrincipalRole::Hr) && principal.role != PrincipalRole::Admin {
                 return Err(forbidden());
             }
             state
@@ -35,8 +35,8 @@ pub async fn system_users(
         }
         Method::POST | Method::PUT => {
             let input: SystemUserUpsert = parse_json(&body)?;
-            if input.role == PrincipalRole::Director && (principal.role != PrincipalRole::Admin
-                || (!input.id.trim().is_empty() && !input.id.trim().starts_with("director_"))) {
+            if matches!(input.role, PrincipalRole::Director | PrincipalRole::Hr) && (principal.role != PrincipalRole::Admin
+                || (!input.id.trim().is_empty() && !input.id.trim().starts_with(&format!("{}_",system_role_key(&input.role))))) {
                 return Err(forbidden());
             }
             require_brigader_identity_target(&principal, Some(&input.id))?;
@@ -63,7 +63,7 @@ pub async fn system_user_detail(
         return Err(method_not_allowed());
     }
     let user = required_system_user(&state, query.id.as_deref()).await?;
-    if user.role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+    if matches!(user.role, PrincipalRole::Director | PrincipalRole::Hr) && principal.role != PrincipalRole::Admin {
         return Err(forbidden());
     }
     let mut detail = state
@@ -97,7 +97,7 @@ pub async fn system_user_code_regenerate(
         return Err(method_not_allowed());
     }
     let user = required_system_user(&state, query.id.as_deref()).await?;
-    if user.role == PrincipalRole::Director && principal.role != PrincipalRole::Admin {
+    if matches!(user.role, PrincipalRole::Director | PrincipalRole::Hr) && principal.role != PrincipalRole::Admin {
         return Err(forbidden());
     }
     state
@@ -148,6 +148,7 @@ fn required_system_role(value: Option<&str>) -> Result<PrincipalRole, AdminError
         "brigader" => Ok(PrincipalRole::Brigader),
         "rezka_master" => Ok(PrincipalRole::RezkaMaster),
         "metalayzer" => Ok(PrincipalRole::Metalayzer),
+        "hr" => Ok(PrincipalRole::Hr),
         "director" => Ok(PrincipalRole::Director),
         "chiqindi_qabulchi" => Ok(PrincipalRole::ChiqindiQabulchi),
         _ => Err(bad_request("system user role is invalid")),
@@ -164,6 +165,7 @@ fn system_role_key(role: &PrincipalRole) -> &'static str {
         PrincipalRole::Brigader => "brigader",
         PrincipalRole::RezkaMaster => "rezka_master",
         PrincipalRole::Metalayzer => "metalayzer",
+        PrincipalRole::Hr => "hr",
         PrincipalRole::Director => "director",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         _ => "system_user",
@@ -208,6 +210,7 @@ pub(super) fn require_brigader_identity_target(
     let target = target.unwrap_or_default().trim();
     if principal.role == PrincipalRole::Brigader
         && (target.to_ascii_lowercase().starts_with("director_")
+            || target.to_ascii_lowercase().starts_with("hr_")
             || ["admin", "werka", "material_taminotchi"]
                 .iter()
                 .any(|reserved| target.eq_ignore_ascii_case(reserved)))

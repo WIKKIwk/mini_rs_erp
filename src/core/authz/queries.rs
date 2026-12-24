@@ -46,6 +46,7 @@ pub fn system_role_definitions() -> Vec<RoleDefinition> {
         (PrincipalRole::Brigader, "brigader", "Brigader"),
         (PrincipalRole::RezkaMaster, "rezka_master", "Rezka master"),
         (PrincipalRole::Metalayzer, "metalayzer", "Metalayzer"),
+        (PrincipalRole::Hr, "hr", "HR"),
         (PrincipalRole::Director, "director", "Director"),
         (PrincipalRole::ChiqindiQabulchi, "chiqindi_qabulchi", "Chiqindi qabul qiluvchi"),
         (

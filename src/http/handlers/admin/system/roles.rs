@@ -107,7 +107,8 @@ pub async fn role_assignments(
                 // Existing staff forms assign trusted system roles (notably
                 // apparatus-scoped Aparatchi) after creating the directory user.
                 let staff_system_role = role.system && role.id != "admin";
-                if role.id == "director"
+                if matches!(role.id.as_str(), "director" | "hr")
+                    || input.principal_role == crate::core::auth::models::PrincipalRole::Hr
                     || input.principal_role == crate::core::auth::models::PrincipalRole::Director
                     || input.principal_role == crate::core::auth::models::PrincipalRole::Admin
                     || (!staff_system_role

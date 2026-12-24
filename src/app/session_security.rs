@@ -48,6 +48,7 @@ impl AdminSessionRevoker for SessionManager {
             PrincipalRole::Brigader,
             PrincipalRole::RezkaMaster,
             PrincipalRole::Metalayzer,
+            PrincipalRole::Hr,
             PrincipalRole::Director,
             PrincipalRole::ChiqindiQabulchi,
         ] {

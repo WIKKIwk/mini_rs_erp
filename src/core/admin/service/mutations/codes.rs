@@ -73,6 +73,7 @@ impl AdminService {
                     | PrincipalRole::Brigader
                     | PrincipalRole::RezkaMaster
                     | PrincipalRole::Metalayzer
+                    | PrincipalRole::Hr
                     | PrincipalRole::Director
                     | PrincipalRole::ChiqindiQabulchi
             )
@@ -90,6 +91,7 @@ impl AdminService {
             PrincipalRole::Brigader => "93",
             PrincipalRole::RezkaMaster => "94",
             PrincipalRole::Metalayzer => "95",
+            PrincipalRole::Hr => "99",
             PrincipalRole::Director => "98",
             PrincipalRole::ChiqindiQabulchi => "96",
             _ => return Err(AdminPortError::NotFound),

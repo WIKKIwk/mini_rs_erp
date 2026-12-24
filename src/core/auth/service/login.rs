@@ -86,6 +86,7 @@ impl AuthService {
             | PrincipalRole::Brigader
             | PrincipalRole::RezkaMaster
             | PrincipalRole::Metalayzer
+            | PrincipalRole::Hr
             | PrincipalRole::Director
             | PrincipalRole::ChiqindiQabulchi => {
                 self.login_system_user_by_role(&normalized_phone, code, role)
@@ -216,6 +217,8 @@ impl AuthService {
             Ok(PrincipalRole::Boyoqchi)
         } else if trimmed.starts_with(crate::core::auth::access_codes::PREPARATION_WORKER_CODE_PREFIX) {
             Ok(PrincipalRole::TayyorlovIshchisi)
+        } else if trimmed.starts_with("99") {
+            Ok(PrincipalRole::Hr)
         } else if trimmed.starts_with("98") {
             Ok(PrincipalRole::Director)
         } else if trimmed.starts_with("96") {

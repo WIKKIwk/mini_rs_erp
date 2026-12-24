@@ -43,6 +43,7 @@ fn chat_role_from_code(value: &str) -> Result<PrincipalRole, ChatError> {
         "brigader" => Ok(PrincipalRole::Brigader),
         "rezka_master" => Ok(PrincipalRole::RezkaMaster),
         "metalayzer" => Ok(PrincipalRole::Metalayzer),
+        "hr" => Ok(PrincipalRole::Hr),
         "director" => Ok(PrincipalRole::Director),
         "chiqindi_qabulchi" => Ok(PrincipalRole::ChiqindiQabulchi),
         "material_taminotchi" => Ok(PrincipalRole::MaterialTaminotchi),

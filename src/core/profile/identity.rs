@@ -140,6 +140,7 @@ fn principal_role_key(role: &PrincipalRole) -> &'static str {
         PrincipalRole::Brigader => "brigader",
         PrincipalRole::RezkaMaster => "rezka_master",
         PrincipalRole::Metalayzer => "metalayzer",
+        PrincipalRole::Hr => "hr",
         PrincipalRole::Director => "director",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         PrincipalRole::MaterialTaminotchi => "material_taminotchi",
@@ -183,6 +184,8 @@ fn canonical_role_key(value: &str) -> Option<&'static str> {
         Some("brigader")
     } else if value.eq_ignore_ascii_case("metalayzer") {
         Some("metalayzer")
+    } else if value.eq_ignore_ascii_case("hr") {
+        Some("hr")
     } else if value.eq_ignore_ascii_case("director") {
         Some("director")
     } else if value.eq_ignore_ascii_case("chiqindi_qabulchi") {

@@ -115,6 +115,7 @@ pub(super) async fn resolve_target(
         | PrincipalRole::Brigader
         | PrincipalRole::RezkaMaster
         | PrincipalRole::Metalayzer
+        | PrincipalRole::Hr
         | PrincipalRole::Director
         | PrincipalRole::ChiqindiQabulchi => {
             let user = state
@@ -269,6 +270,7 @@ async fn load_directory_entries(
         PrincipalRole::TayyorlovMasteri,
         PrincipalRole::HomashyoRezkachi,
         PrincipalRole::Metalayzer,
+        PrincipalRole::Hr,
         PrincipalRole::Director,
         PrincipalRole::ChiqindiQabulchi,
         PrincipalRole::SalesManager,

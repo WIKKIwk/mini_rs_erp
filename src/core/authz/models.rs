@@ -6,6 +6,7 @@ use crate::core::auth::models::PrincipalRole;
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Capability {
     AdminAccess,
+    HrAccess,
     DirectorAccess,
     SalesAccess,
     BrigaderAccess,

@@ -90,6 +90,8 @@ async fn role_allows(state: &AppState, actor: &Principal, method: &Method, path:
         return actor.role == PrincipalRole::TayyorlovIshchisi;
     }
     match actor.role {
+        PrincipalRole::Hr => super::hr::allows(method, path) && state.admin
+            .principal_has_capability(actor, Capability::HrAccess).await,
         PrincipalRole::Director => super::director::allows(method, path) && state.admin
             .principal_has_capability(actor, Capability::DirectorAccess).await,
         PrincipalRole::SalesManager => sales::allows(method, path),

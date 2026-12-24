@@ -1,6 +1,7 @@
 mod admin;
 mod brigader;
 mod director;
+mod hr;
 mod core;
 mod live_auth;
 pub(crate) use live_auth::LiveSession;

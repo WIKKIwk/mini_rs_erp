@@ -39,6 +39,12 @@ const INVENTORY_MOVEMENT_ROLES: &[PrincipalRole] = &[
 
 pub(super) const CAPABILITY_CATALOG: &[CapabilityDefinition] = &[
     CapabilityDefinition {
+        capability: Capability::HrAccess,
+        code: "hr.access",
+        label: "HR",
+        default_roles: &[PrincipalRole::Hr],
+    },
+    CapabilityDefinition {
         capability: Capability::DirectorAccess,
         code: "director.access",
         label: "Director",
@@ -181,6 +187,7 @@ pub(super) const CAPABILITY_CATALOG: &[CapabilityDefinition] = &[
         code: "push.token.manage",
         label: "Push token manage",
         default_roles: &[
+            PrincipalRole::Hr,
             PrincipalRole::Director,
             PrincipalRole::Brigader,
             PrincipalRole::Supplier,
