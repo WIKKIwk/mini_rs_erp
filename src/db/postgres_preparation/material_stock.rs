@@ -3,12 +3,20 @@ use super::*;
 impl PostgresPreparationStore {
     pub(crate) async fn director_stock(&self, after: &str) -> Result<Value, PreparationError> {
         let mut rows: Vec<Value> = sqlx::query_scalar(&format!(
-            "SELECT jsonb_build_object('id',s.id,'warehouse',s.warehouse,'item_code',s.item_code,
+            "WITH usage30 AS (
+                SELECT warehouse_key,item_code,uom,-sum(qty_delta) AS consumed
+                FROM mini_raw_material_events
+                WHERE occurred_at >= now()-interval '30 days' AND occurred_at < now()
+                  AND event_type IN ('consumption_posted','consumption_reversed')
+                GROUP BY warehouse_key,item_code,uom
+             )
+             SELECT jsonb_build_object('id',s.id,'warehouse',s.warehouse,'item_code',s.item_code,
                 'item_name',s.item_name,'barcode',s.barcode,'qty',s.qty,'width_mm',s.width_mm,
                 'micron',s.micron,'length_m',s.length_m,'uom',s.uom,'status',s.status,
                 'reserved_order_id',s.reserved_order_id,'source_receipt_id',s.source_receipt_id,
-                'item_group',i.item_group)
+                'item_group',i.item_group,'received_at',s.created_at,'used_30',u.consumed)
              FROM mini_raw_material_stock s LEFT JOIN mini_items i ON i.code=s.item_code
+             LEFT JOIN usage30 u ON u.warehouse_key=lower(s.warehouse) AND u.item_code=s.item_code AND u.uom=s.uom
              WHERE s.id > $1 AND s.qty>0 AND s.status IN ('available','reserved','on_paddon')
                  AND {} ORDER BY s.id LIMIT 501", physically_in_warehouse!()))
             .bind(after).fetch_all(&self.pool).await?;
