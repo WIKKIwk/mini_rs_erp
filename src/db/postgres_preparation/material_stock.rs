@@ -1,6 +1,22 @@
 use super::*;
 
 impl PostgresPreparationStore {
+    pub(crate) async fn director_stock(&self, after: &str) -> Result<Value, PreparationError> {
+        let mut rows: Vec<Value> = sqlx::query_scalar(&format!(
+            "SELECT jsonb_build_object('id',s.id,'warehouse',s.warehouse,'item_code',s.item_code,
+                'item_name',s.item_name,'barcode',s.barcode,'qty',s.qty,'width_mm',s.width_mm,
+                'micron',s.micron,'length_m',s.length_m,'uom',s.uom,'status',s.status,
+                'reserved_order_id',s.reserved_order_id,'source_receipt_id',s.source_receipt_id,
+                'item_group',i.item_group)
+             FROM mini_raw_material_stock s LEFT JOIN mini_items i ON i.code=s.item_code
+             WHERE s.id > $1 AND s.qty>0 AND s.status IN ('available','reserved','on_paddon')
+                 AND {} ORDER BY s.id LIMIT 501", physically_in_warehouse!()))
+            .bind(after).fetch_all(&self.pool).await?;
+        let more = rows.len() > 500;
+        rows.truncate(500);
+        Ok(json!({"items":rows,"has_more":more}))
+    }
+
     /// The same available-stock predicate as the warehouse balance, with a full,
     /// paged material ledger rather than the master's last 100 operations.
     pub async fn material_stock(

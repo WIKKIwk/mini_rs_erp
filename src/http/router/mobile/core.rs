@@ -11,6 +11,8 @@ use crate::http::handlers::{
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/v1/mobile/director/stock", get(crate::http::handlers::preparation::director_stock))
+        .route("/v1/mobile/director/preparation", get(crate::http::handlers::preparation::director_preparation))
         .route("/v1/mobile/metalayzer/material", get(crate::http::handlers::metalayzer::material))
         .route("/v1/mobile/metalayzer/materials", get(crate::http::handlers::metalayzer::materials))
         .route("/v1/mobile/metalayzer/complete", post(crate::http::handlers::metalayzer::complete))

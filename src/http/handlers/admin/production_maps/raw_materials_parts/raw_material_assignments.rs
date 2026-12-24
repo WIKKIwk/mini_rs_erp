@@ -10,6 +10,7 @@ pub async fn raw_material_assignments(
         &state,
         &headers,
         &[
+            Capability::DirectorAccess,
             Capability::AdminAccess,
             Capability::ProductionMapManage,
             Capability::RawMaterialAssign,

@@ -135,6 +135,7 @@ pub async fn user_list(
         &state,
         &headers,
         &[
+            Capability::DirectorAccess,
             Capability::SupplierDirectoryRead,
             Capability::CustomerDirectoryRead,
         ],
@@ -142,6 +143,17 @@ pub async fn user_list(
     .await?;
     if method != Method::GET {
         return Err(method_not_allowed());
+    }
+    if principal.role == PrincipalRole::Director {
+        let mut page = match query.role.as_deref() {
+            Some("worker" | "aparatchi") => workers::worker_user_list_page(&state, &query).await?,
+            Some("qolipchi" | "boyoqchi" | "tayyorlov_masteri" | "homashyo_rezkachi"
+                | "sales_manager" | "brigader" | "rezka_master" | "metalayzer" | "chiqindi_qabulchi") =>
+                system_users::system_user_list_page(&state, &query).await?,
+            _ => return Err(forbidden()),
+        };
+        proxy_user_list_avatars(&headers, &mut page);
+        return Ok(Json(page));
     }
     if principal.role == PrincipalRole::SalesManager {
         if query
@@ -250,7 +262,15 @@ pub async fn admin_profile_avatar_view(
     let Ok(principal) = state.sessions.get(&token).await else {
         return unauthorized().into_response();
     };
-    if require_capability(&state, &principal, Capability::AdminAccess)
+    if principal.role == PrincipalRole::Director {
+        if !matches!(query.role.as_deref(), Some("worker" | "aparatchi" | "qolipchi" | "boyoqchi"
+            | "tayyorlov_masteri" | "homashyo_rezkachi" | "sales_manager" | "brigader"
+            | "rezka_master" | "metalayzer" | "chiqindi_qabulchi"))
+            || require_capability(&state, &principal, Capability::DirectorAccess).await.is_err()
+        {
+            return forbidden().into_response();
+        }
+    } else if require_capability(&state, &principal, Capability::AdminAccess)
         .await
         .is_err()
     {
@@ -284,6 +304,7 @@ pub async fn admin_profile_avatar_view(
         | "brigader"
         | "rezka_master"
         | "metalayzer"
+        | "tayyorlov_masteri" | "homashyo_rezkachi" | "sales_manager"
         | "director" | "chiqindi_qabulchi"
         | "material_taminotchi" => role,
         _ => return bad_request("invalid role").into_response(),

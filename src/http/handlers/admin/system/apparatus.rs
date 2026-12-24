@@ -13,6 +13,7 @@ pub async fn apparatus_options(
         &state,
         &headers,
         &[
+            Capability::DirectorAccess,
             Capability::AdminAccess,
             Capability::ProductionMapManage,
             Capability::CatalogItemRead,
@@ -198,6 +199,7 @@ pub(super) async fn authorize_apparatus(
         state,
         headers,
         &[
+            Capability::DirectorAccess,
             Capability::AdminAccess,
             Capability::ProductionMapManage,
             Capability::CatalogItemRead,

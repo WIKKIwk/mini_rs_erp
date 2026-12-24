@@ -167,6 +167,10 @@ async fn warehouses(
     let principal = principal(&state, &headers).await?;
     let receiver_ref = if is_receiver(&state, &principal).await {
         Some(principal.ref_.as_str())
+    } else if principal.role == PrincipalRole::Director
+        && state.admin.principal_has_capability(&principal, Capability::DirectorAccess).await
+    {
+        None
     } else if principal.role == PrincipalRole::Admin
         && state
             .admin

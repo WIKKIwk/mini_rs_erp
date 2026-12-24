@@ -60,7 +60,7 @@ pub async fn catalog_cover_image(
     let principal = authenticated_principal(&state, &headers).await?;
     ensure_qolip_access(&state, &principal).await?;
     let code = catalog_product_code(&query.id).ok_or_else(|| bad_request("invalid_product_id"))?;
-    let is_admin = state.admin.principal_has_admin_workspace_access(&principal).await;
+    let is_admin = crate::http::handlers::qolip::support::can_view_all_molds(&state, &principal).await;
     let not_found = || qolip_error(QolipError::ProductNotFound);
     if state.qolip.catalog_detail(&principal, is_admin, &code).await
         .map_err(qolip_error)?.is_empty()
@@ -86,10 +86,7 @@ pub async fn catalog_page(
     let principal = authenticated_principal(&state, &headers).await?;
     ensure_qolip_access(&state, &principal).await?;
     let storage_revision = state.qolip.storage_revision();
-    let is_admin = state
-        .admin
-        .principal_has_admin_workspace_access(&principal)
-        .await;
+    let is_admin = crate::http::handlers::qolip::support::can_view_all_molds(&state, &principal).await;
     let q = query.q.trim().to_lowercase();
     let limit = query.limit.unwrap_or(200).clamp(1, 200);
     let after = query
@@ -170,10 +167,7 @@ pub async fn catalog_detail(
     ensure_qolip_access(&state, &principal).await?;
     let code = catalog_product_code(&query.id)
         .ok_or_else(|| bad_request("invalid_product_id"))?;
-    let is_admin = state
-        .admin
-        .principal_has_admin_workspace_access(&principal)
-        .await;
+    let is_admin = crate::http::handlers::qolip::support::can_view_all_molds(&state, &principal).await;
     let products = state
         .qolip
         .catalog_detail(&principal, is_admin, &code)

@@ -4,7 +4,7 @@ pub async fn worker_profile_detail(
     headers: HeaderMap,
     Query(query): Query<WorkerIdQuery>,
 ) -> Result<Response, AdminError> {
-    let principal = authorize_capability(&state, &headers, Capability::AdminAccess).await?;
+    let principal = authorize_any_capability(&state, &headers, &[Capability::AdminAccess, Capability::DirectorAccess]).await?;
     super::system_users::require_brigader_identity_target(&principal, query.id.as_deref())?;
     if method != Method::GET {
         return Err(method_not_allowed());
@@ -15,6 +15,11 @@ pub async fn worker_profile_detail(
         .worker_detail(worker.clone())
         .await
         .map_err(|_| server_error("worker detail failed"))?;
+    if principal.role == PrincipalRole::Director {
+        detail.code.clear();
+        detail.code_locked = true;
+        detail.code_retry_after_sec = 0;
+    }
     detail.avatar_url =
         with_admin_profile_avatar_proxy(&headers, detail.avatar_url, "worker", &detail.id);
     let assigned_groups = state
@@ -82,7 +87,7 @@ pub async fn worker_detail(
     headers: HeaderMap,
     Query(query): Query<WorkerIdQuery>,
 ) -> Result<Response, AdminError> {
-    let principal = authorize_capability(&state, &headers, Capability::AdminAccess).await?;
+    let principal = authorize_any_capability(&state, &headers, &[Capability::AdminAccess, Capability::DirectorAccess]).await?;
     super::system_users::require_brigader_identity_target(&principal, query.id.as_deref())?;
     if method != Method::GET {
         return Err(method_not_allowed());
@@ -93,6 +98,11 @@ pub async fn worker_detail(
         .worker_detail(worker)
         .await
         .map_err(|_| server_error("worker detail failed"))?;
+    if principal.role == PrincipalRole::Director {
+        detail.code.clear();
+        detail.code_locked = true;
+        detail.code_retry_after_sec = 0;
+    }
     detail.avatar_url =
         with_admin_profile_avatar_proxy(&headers, detail.avatar_url, "worker", &detail.id);
     Ok(json_response(detail))

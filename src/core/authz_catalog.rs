@@ -78,7 +78,7 @@ pub(super) const CAPABILITY_CATALOG: &[CapabilityDefinition] = &[
         capability: Capability::ProductionMapRead,
         code: "production.map.read",
         label: "Production map read",
-        default_roles: ADMIN_SALES_BRIGADER,
+        default_roles: &[PrincipalRole::Admin, PrincipalRole::SalesManager, PrincipalRole::Brigader, PrincipalRole::Director],
     },
     CapabilityDefinition {
         capability: Capability::ProductionOrderCreate,

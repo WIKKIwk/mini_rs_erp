@@ -51,10 +51,11 @@ async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<Principal, A
     let principal = authorize_any_capability(
         state,
         headers,
-        &[Capability::AdminAccess, Capability::BrigaderAccess],
+        &[Capability::AdminAccess, Capability::BrigaderAccess, Capability::DirectorAccess],
     )
     .await?;
     let required = match principal.role {
+        PrincipalRole::Director => Capability::DirectorAccess,
         PrincipalRole::Admin => Capability::AdminAccess,
         PrincipalRole::Brigader => Capability::BrigaderAccess,
         _ => return Err(forbidden()),

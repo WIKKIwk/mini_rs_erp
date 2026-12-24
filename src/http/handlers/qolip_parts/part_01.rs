@@ -17,10 +17,7 @@ pub async fn blocks(
     match method {
         Method::GET => {
             let storage_revision = state.qolip.storage_revision();
-            let is_admin = state
-                .admin
-                .principal_has_admin_workspace_access(&principal)
-                .await;
+            let is_admin = support::can_view_all_molds(&state, &principal).await;
             let blocks = state
                 .qolip
                 .blocks_for_principal(&principal, is_admin)
@@ -196,10 +193,7 @@ pub async fn products(
     }
     let principal = authenticated_principal(&state, &headers).await?;
     ensure_qolip_access(&state, &principal).await?;
-    let is_admin = state
-        .admin
-        .principal_has_admin_workspace_access(&principal)
-        .await;
+    let is_admin = support::can_view_all_molds(&state, &principal).await;
     let term = query.q.as_deref().unwrap_or("");
     let limit = query.limit.unwrap_or(50);
     let placement_filtered = query.placement_warehouse.is_some();
@@ -424,10 +418,7 @@ pub async fn locations(
                     .map_err(qolip_error)?;
                 if assigned.len() == 1 {
                     block_query = assigned[0].name.clone();
-                } else if !state
-                        .admin
-                        .principal_has_admin_workspace_access(&principal)
-                        .await
+                } else if !support::can_view_all_molds(&state, &principal).await
                 {
                     let mut locations = Vec::new();
                     for block in assigned {

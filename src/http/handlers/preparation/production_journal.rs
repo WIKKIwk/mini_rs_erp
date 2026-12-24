@@ -6,6 +6,8 @@ pub struct ProductionJournalQuery {
     #[serde(default)]
     pub q: String,
     #[serde(default)]
+    pub master_ref: String,
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub order_id: String,
@@ -35,16 +37,23 @@ impl ProductionJournalQuery {
     }
 }
 
+async fn journal_owner(state: &AppState, headers: &HeaderMap, master: &str) -> Result<String, ApiError> {
+    if master.is_empty() {
+        return Ok(authorize(state, headers).await?.ref_);
+    }
+    Ok(super::director_master(state, headers, master).await?.ref_)
+}
+
 pub async fn production_orders(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ProductionJournalQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &headers).await?;
+    let owner = journal_owner(&state, &headers, &query.master_ref).await?;
     query.validate()?;
     store(&state)?
         .production_journal_orders(
-            &actor.ref_,
+            &owner,
             &query.q,
             query.status(),
             query.offset,
@@ -84,14 +93,14 @@ pub async fn production_order(
     headers: HeaderMap,
     Query(query): Query<ProductionJournalQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &headers).await?;
+    let owner = journal_owner(&state, &headers, &query.master_ref).await?;
     query.validate()?;
     if query.order_id.trim().is_empty() {
         return Err(error(PreparationError::Invalid("Buyurtma tanlanmagan")));
     }
     store(&state)?
         .production_journal_order(
-            &actor.ref_,
+            &owner,
             query.order_id.trim(),
             query.offset,
             query.limit.unwrap_or(30),
@@ -107,7 +116,7 @@ pub async fn production_batch(
     headers: HeaderMap,
     Query(query): Query<ProductionJournalQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &headers).await?;
+    let owner = journal_owner(&state, &headers, &query.master_ref).await?;
     query.validate()?;
     if query.batch_id.trim().is_empty() {
         return Err(error(PreparationError::Invalid(
@@ -116,7 +125,7 @@ pub async fn production_batch(
     }
     store(&state)?
         .production_journal_batch(
-            &actor.ref_,
+            &owner,
             query.batch_id.trim(),
             query.offset,
             query.limit.unwrap_or(50),

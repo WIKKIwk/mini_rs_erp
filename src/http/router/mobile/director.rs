@@ -6,8 +6,52 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
     if matches!(path, "profile" | "profile/avatar" | "auth/logout" | "auth/live-ticket" | "push/token") {
         return true;
     }
+    if method == Method::POST {
+        return matches!(path, "admin/production-maps/production-report/matches"
+            | "admin/production-maps/production-report/exports");
+    }
     if method != Method::GET && method != Method::HEAD {
         return false;
     }
-    matches!(path, "me" | "profile/avatar/view" | "server/handshake" | "iroh-ticket" | "push-config")
+    if path.starts_with("admin/production-maps/production-report/exports/") {
+        return true;
+    }
+    matches!(path, "me"
+        | "waste/warehouses"
+        | "qolip/blocks"
+        | "qolip/locations"
+        | "qolip/products/page"
+        | "qolip/products/detail"
+        | "qolip/products/cover"
+        | "qolip/products"
+        | "director/stock"
+        | "director/preparation"
+        | "preparation/production/orders"
+        | "preparation/production/order"
+        | "preparation/production/batch"
+        | "admin/production-maps/audit"
+        | "admin/production-maps/completion-requests"
+        | "admin/production-maps/completion-request-decisions"
+        | "admin/users/list"
+        | "admin/workers/detail"
+        | "admin/workers/profile-detail"
+        | "admin/system-users/detail"
+        | "admin/profile/avatar/view"
+        | "admin/production-maps/production-report"
+        | "admin/apparatus"
+        | "admin/apparatus/options"
+        | "admin/raw-material-assignments"
+        | "admin/production-maps"
+        | "admin/production-maps/sequence"
+        | "admin/production-maps/live"
+        | "admin/production-maps/order-page"
+        | "admin/production-maps/order-summary"
+        | "admin/production-maps/closed-order"
+        | "admin/production-maps/order-image/view"
+        | "admin/production-maps/wip-batches"
+        | "admin/production-maps/completed-orders"
+        | "admin/production-maps/closed-orders"
+        | "admin/production-maps/progress-qr/report"
+        | "admin/production-maps/progress-qr/history"
+        | "admin/production-maps/queue-policies" | "profile/avatar/view" | "server/handshake" | "iroh-ticket" | "push-config")
 }

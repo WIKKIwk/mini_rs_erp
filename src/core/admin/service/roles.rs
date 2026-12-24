@@ -117,6 +117,9 @@ impl AdminService {
         principal: &Principal,
         capability: Capability,
     ) -> bool {
+        if capability == Capability::DirectorAccess && principal.role != PrincipalRole::Director {
+            return false;
+        }
         if principal.role == PrincipalRole::TayyorlovIshchisi {
             return false;
         }

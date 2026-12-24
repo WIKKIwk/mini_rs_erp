@@ -10,6 +10,11 @@ use crate::core::qolip::{QolipBlock, QolipError, QolipProductSpec, QolipProductS
 use crate::core::warehouses::WarehouseError;
 use crate::http::handlers::auth::bearer_token;
 
+pub(super) async fn can_view_all_molds(state: &AppState, principal: &Principal) -> bool {
+    state.admin.principal_has_capability(principal, Capability::DirectorAccess).await
+        || state.admin.principal_has_admin_workspace_access(principal).await
+}
+
 pub(super) async fn accessible_qolip_block(
     state: &AppState,
     principal: &Principal,
@@ -19,10 +24,7 @@ pub(super) async fn accessible_qolip_block(
     if block.is_empty() {
         return Ok(None);
     }
-    if state
-        .admin
-        .principal_has_admin_workspace_access(principal)
-        .await
+    if can_view_all_molds(state, principal).await
     {
         return Ok(None);
     }
@@ -93,10 +95,7 @@ pub(super) async fn qolip_code_is_accessible(
     principal: &Principal,
     code: &str,
 ) -> Result<bool, (StatusCode, Json<QolipErrorResponse>)> {
-    if state
-        .admin
-        .principal_has_admin_workspace_access(principal)
-        .await
+    if can_view_all_molds(state, principal).await
     {
         return Ok(true);
     }
@@ -120,6 +119,7 @@ pub(super) async fn visible_qolip_locations(
     principal: &Principal,
     locations: Vec<crate::core::qolip::QolipLocation>,
 ) -> Result<Vec<crate::core::qolip::QolipLocation>, (StatusCode, Json<QolipErrorResponse>)> {
+    if can_view_all_molds(state, principal).await { return Ok(locations); }
     let mut visible = Vec::new();
     for location in locations {
         if qolip_code_is_accessible(state, principal, &location.qolip_code).await? {
@@ -276,10 +276,7 @@ pub(super) async fn ensure_qolip_access(
         .admin
         .principal_has_capability(principal, Capability::QolipManage)
         .await
-        || state
-            .admin
-            .principal_has_admin_workspace_access(principal)
-            .await
+        || can_view_all_molds(state, principal).await
     {
         Ok(())
     } else {
