@@ -266,10 +266,11 @@ impl PostgresPreparationStore {
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id', material_id, 'material_name', material_name)
              FROM mini_preparation_material_responsibilities
-             WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1
+             WHERE ($2::text IS NULL OR section_id=$2) AND principal_role = 'tayyorlov_masteri' AND principal_ref = $1
              ORDER BY lower(material_name), lower(material_id)",
         )
         .bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&mut *tx)
         .await?;
         let assigned_ids: Vec<String> = responsibilities

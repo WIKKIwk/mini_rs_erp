@@ -3,15 +3,18 @@ impl PostgresPreparationStore {
         let rows: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id', material_id, 'material_name', material_name)
              FROM mini_preparation_material_responsibilities
-             WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1
+             WHERE ($2::text IS NULL OR section_id=$2) AND principal_role = 'tayyorlov_masteri' AND principal_ref = $1
              ORDER BY lower(material_name), lower(material_id)",
         )
         .bind(owner.trim())
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&self.pool)
         .await?;
         Ok(json!({"principal_ref": owner.trim(), "materials": rows}))
     }
 
+    // Test fixtures use a real one-material section, never a manual authority.
+    #[cfg(any(test, feature = "verification"))]
     pub async fn assign_responsibility(
         &self,
         input: MaterialResponsibilityAssign,
@@ -34,11 +37,10 @@ impl PostgresPreparationStore {
             .await?
             .ok_or(PreparationError::Invalid("Homashyo katalogda topilmadi"))?;
         sqlx::query(
-            "INSERT INTO mini_preparation_material_responsibilities
-                 (principal_role, principal_ref, material_id, material_name)
-             VALUES ('tayyorlov_masteri', $1, $2, $3)
-             ON CONFLICT (principal_role, principal_ref, material_id)
-             DO UPDATE SET material_name = EXCLUDED.material_name, section_managed = false",
+            "INSERT INTO mini_production_sections(name,masters,materials,editor)
+             VALUES ($1::text || '/' || $2::text, jsonb_build_array($1::text),
+                     jsonb_build_object($2::text,$3::text),'fixture')
+             ON CONFLICT (lower(name)) WHERE NOT archived DO UPDATE SET materials=excluded.materials",
         )
         .bind(&principal_ref)
         .bind(material_id.trim())
@@ -50,7 +52,9 @@ impl PostgresPreparationStore {
         )
     }
 
-    pub async fn unassign_responsibility(        &self,
+    #[cfg(any(test, feature = "verification"))]
+    pub async fn unassign_responsibility(
+        &self,
         input: MaterialResponsibilityDelete,
     ) -> Result<Value, PreparationError> {
         let principal_ref = input.principal_key()?;
@@ -58,11 +62,8 @@ impl PostgresPreparationStore {
         let mut tx = self.pool.begin().await?;
         sections::lock_sections(&mut tx, false).await?;
         let deleted: bool = sqlx::query_scalar(
-            "DELETE FROM mini_preparation_material_responsibilities
-             WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1
-               AND lower(material_id) = lower($2)
-               AND NOT EXISTS (SELECT 1 FROM mini_production_sections s WHERE NOT archived
-                   AND s.masters ? $1 AND s.materials ? material_id) RETURNING TRUE",
+            "UPDATE mini_production_sections SET archived=true WHERE NOT archived
+             AND editor='fixture' AND masters ? $1 AND materials ? $2 RETURNING TRUE",
         )
         .bind(&principal_ref)
         .bind(&material_id)
@@ -85,9 +86,10 @@ impl PostgresPreparationStore {
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT lower(material_id), lower(material_name)
              FROM mini_preparation_material_responsibilities
-             WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1",
+             WHERE ($2::text IS NULL OR section_id=$2) AND principal_role = 'tayyorlov_masteri' AND principal_ref = $1",
         )
         .bind(owner.trim())
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&self.pool)
         .await?;
         Ok(rows)
@@ -179,7 +181,7 @@ impl PostgresPreparationStore {
             WHERE EXISTS (
                 SELECT 1
                 FROM mini_preparation_material_responsibilities r
-                WHERE r.principal_role = 'tayyorlov_masteri'
+                WHERE ($5::text IS NULL OR r.section_id=$5) AND r.principal_role = 'tayyorlov_masteri'
                   AND r.principal_ref = $1
                   AND (
                       lower(btrim(r.material_name)) = lower(btrim(i.code))
@@ -205,6 +207,7 @@ impl PostgresPreparationStore {
         .bind(search.trim())
         .bind(limit as i64)
         .bind(offset as i64)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -246,7 +249,7 @@ impl PostgresPreparationStore {
               AND EXISTS (
                   SELECT 1
                   FROM mini_preparation_material_responsibilities r
-                  WHERE r.principal_role = 'tayyorlov_masteri'
+                  WHERE ($3::text IS NULL OR r.section_id=$3) AND r.principal_role = 'tayyorlov_masteri'
                     AND r.principal_ref = $1
                     AND (
                         lower(btrim(r.material_name)) = lower(btrim(i.code))
@@ -264,6 +267,7 @@ impl PostgresPreparationStore {
         )
         .bind(owner.trim())
         .bind(item_code.trim())
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|(code, name, uom, item_group)| SupplierItem {

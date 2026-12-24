@@ -21,6 +21,10 @@ impl PostgresPreparationStore {
                 SELECT *, product_code=($4 || lower(material_id)) AS material_only
                 FROM mini_preparation_formula_variants
                 WHERE owner_ref=$1 AND catalog_source_id IS NULL AND archived_at IS NULL
+                  AND ($5::text IS NULL OR EXISTS (
+                      SELECT 1 FROM mini_preparation_material_responsibilities assigned
+                      WHERE assigned.principal_ref=$1 AND assigned.section_id=$5
+                      AND lower(assigned.material_id)=lower(mini_preparation_formula_variants.material_id)))
                   AND ($2::text[] IS NULL OR product_code=ANY($2))
             ), recipe_scopes AS (
                 SELECT product_code,material_id FROM listed_variants WHERE NOT material_only
@@ -37,7 +41,7 @@ impl PostgresPreparationStore {
                 JOIN mini_production_maps m
                   ON COALESCE(NULLIF(m.map_json->>'product_code',''),m.product_code)=v.product_code
                 JOIN mini_preparation_material_responsibilities r
-                  ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
+                  ON ($5::text IS NULL OR r.section_id=$5) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
                  AND lower(r.material_id)=lower(v.material_id)
                 WHERE m.id NOT LIKE 'template-%' AND (EXISTS (
                     SELECT 1 FROM mini_order_products p
@@ -82,15 +86,15 @@ impl PostgresPreparationStore {
                         'material_id',r.material_id,'material_name',r.material_name
                     ) ORDER BY r.material_name,r.material_id)
                     FROM mini_preparation_material_responsibilities r
-                    WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
+                    WHERE ($5::text IS NULL OR r.section_id=$5) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
                       AND lower(r.material_id)=ANY(v.additional_material_ids)
                 ),'[]'::jsonb),
                 'can_create',EXISTS(SELECT 1 FROM mini_preparation_material_responsibilities r
-                    WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
+                    WHERE ($5::text IS NULL OR r.section_id=$5) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
                       AND lower(r.material_id)=lower(v.material_id)),
                 'material_name',COALESCE(
                     (SELECT r.material_name FROM mini_preparation_material_responsibilities r
-                     WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
+                     WHERE ($5::text IS NULL OR r.section_id=$5) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=v.owner_ref
                        AND lower(r.material_id)=lower(v.material_id) ORDER BY r.material_id LIMIT 1),
                     (SELECT NULLIF(btrim(f.material_name),'') FROM mini_preparation_formulas f
                      WHERE f.variant_id=v.id AND btrim(f.material_name)<>'' ORDER BY f.updated_at DESC LIMIT 1),
@@ -135,6 +139,7 @@ impl PostgresPreparationStore {
         .bind(products)
         .bind(include_sort)
         .bind(MATERIAL_RECIPE_SCOPE_PREFIX)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(db)
         .await?)
     }

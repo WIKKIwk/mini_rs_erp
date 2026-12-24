@@ -132,11 +132,9 @@
 
 ## API-065
 
-`DELETE /v1/mobile/admin/preparation/responsibilities` · B R I S **× × × ×**
+`DELETE /v1/mobile/admin/preparation/responsibilities` · Yopilgan (405)
 
-- **ERP** [`DELETE · crate::http::handlers::preparation::responsibilities_unassign`:146](../../../src/http/router/mobile/core.rs#L146) → [`responsibilities_unassign`:279](../../../src/http/handlers/preparation_parts/formula_variant_rename.rs#L279) · `authorize_admin`
-- **V2** [`_removeResponsibility`:145](../../../../accord_mobile_v2/lib/src/features/directory/presentation/widgets/preparation_responsibility_editor.dart#L145) → [`preparationUnassignResponsibility`:952](../../../../accord_mobile_v2/lib/src/core/api/preparation/mobile_api_preparation.dart#L952)
-- **Qoidalar** [BR-PREP-001](../rules/prep.md#br-prep-001)
+Tayinlovlarni direktor [bo‘lim sozlamalari](../rules/prep.md#br-prep-001) orqali boshqaradi.
 
 ## API-066
 
@@ -148,11 +146,9 @@
 
 ## API-067
 
-`POST /v1/mobile/admin/preparation/responsibilities` · B R I S **× × × ×**
+`POST /v1/mobile/admin/preparation/responsibilities` · Yopilgan (405)
 
-- **ERP** [`POST · crate::http::handlers::preparation::responsibilities_assign`:146](../../../src/http/router/mobile/core.rs#L146) → [`responsibilities_assign`:266](../../../src/http/handlers/preparation_parts/formula_variant_rename.rs#L266) · `authorize_admin`
-- **V2** [`_addResponsibility`:94](../../../../accord_mobile_v2/lib/src/features/directory/presentation/widgets/preparation_responsibility_editor.dart#L94) → [`preparationAssignResponsibility`:931](../../../../accord_mobile_v2/lib/src/core/api/preparation/mobile_api_preparation.dart#L931)
-- **Qoidalar** [BR-PREP-001](../rules/prep.md#br-prep-001)
+Tayinlovlarni direktor [bo‘lim sozlamalari](../rules/prep.md#br-prep-001) orqali boshqaradi.
 
 ## API-068
 

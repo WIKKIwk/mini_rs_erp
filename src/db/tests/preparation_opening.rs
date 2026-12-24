@@ -35,8 +35,8 @@ async fn check_opening(pool: sqlx::PgPool) {
         .unwrap();
     sqlx::raw_sql("INSERT INTO mini_system_users(id,role,name,phone) VALUES
             ('wm1','tayyorlov_masteri','Master','901234567'),('wm2','tayyorlov_masteri','Other','901234568');
-            INSERT INTO mini_preparation_material_responsibilities(principal_role,principal_ref,material_id,material_name)
-                VALUES ('tayyorlov_masteri','wm1','cpp','CPP'),('tayyorlov_masteri','wm2','cpp','CPP');
+            INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('wm1/cpp',jsonb_build_array('wm1'),jsonb_build_object('cpp','CPP'),'fixture'),
+            ('wm2/cpp',jsonb_build_array('wm2'),jsonb_build_object('cpp','CPP'),'fixture');
             INSERT INTO mini_warehouses(id,name) VALUES ('rolls','Rolls');
             INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
                 VALUES ('warehouse','Rolls','Rolls','tayyorlov_masteri','wm1'),('warehouse','Rolls','Rolls','tayyorlov_masteri','wm2');
@@ -136,7 +136,7 @@ async fn check_opening(pool: sqlx::PgPool) {
     );
     assert!(shared.get("rolls").is_none());
     let mut rolled_back = pool.begin().await.unwrap();
-    sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='wm1'")
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE masters ? 'wm1'")
         .execute(&mut *rolled_back)
         .await
         .unwrap();
@@ -316,7 +316,7 @@ async fn check_opening(pool: sqlx::PgPool) {
             .is_err()
     );
     let before_revoke = store.opening_page("wm1").await.unwrap();
-    sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='wm1'")
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE masters ? 'wm1'")
         .execute(&pool)
         .await
         .unwrap();

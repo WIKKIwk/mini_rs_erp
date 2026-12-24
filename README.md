@@ -253,6 +253,19 @@ their own warehouse grants and paginated history.
 The master work map keeps its existing protocol. Migration 0247 adds
 commit topics to distinguish warehouse stock and unrelated inventory changes.
 
+### Preparation material assignments
+
+Deploy migration 0265 with this ERP version. It archives legacy manual links
+in `mini_preparation_legacy_material_assignments` and rebuilds active access
+from non-archived production sections. A master with no active section has
+no assigned material families. Historical operations are retained.
+
+Only a Director can change assignments via `POST /v1/mobile/director/sections`.
+Masters see the union of their sections. Director requests in a preparation
+workspace use only the selected section. The admin endpoint
+`GET /v1/mobile/admin/preparation/responsibilities?principal_ref=...` is
+read-only. Its former POST and DELETE methods return 405.
+
 ### Preparation master Opening WIP
 
 Apply migration 0261 before enabling the new feed. A master with preparation

@@ -6,18 +6,13 @@
 
 ## BR-PREP-001
 
-**Material mas’ulini tayinlash va yechish** — master ko‘radigan buyurtmalarni chegaralash. **IMPLEMENTED** · ERP asosiy
+**Material mas’ulini tayinlash va yechish** · ERP asosiy
 
-- **Ishtirokchilar** [`admin`](../roles/admin.md), [`tayyorlov_masteri`](../roles/tayyorlov_masteri.md)
-- **Kirish** [`GET /v1/mobile/admin/preparation/responsibilities`](../http/part-03.md#api-066) · [`POST /v1/mobile/admin/preparation/responsibilities`](../http/part-03.md#api-067) · [`DELETE /v1/mobile/admin/preparation/responsibilities`](../http/part-03.md#api-065)
-- **Shart va natija** AdminAccess va tanilgan tayyorlov masteri, katalogdagi material → rol, ref va material bo‘yicha bog‘lanish. Katalogdagi oilaning ID si olinadi. Mikron alohida tayinlov kaliti emas.
-- **Rad va istisno** Kalit trim va uzunlikdan o‘tishi kerak. O‘chirishda yozuv topilmasa invalid. Faqat admin roli talabi jamoa yo‘lida alohida.
-- **Ta’sir va saqlanadigan holat** Upsert nomni yangilaydi. Keyingi ro‘yxat va sarf yangi doirada tekshiriladi. Avvalgi operatsiyani qaytarish yo‘q.
-- **ERP** [`src/http/handlers/preparation.rs:78`](../../../src/http/handlers/preparation.rs#L78) `authorize_admin` · [`src/http/handlers/preparation_parts/formula_variant_rename.rs:266`](../../../src/http/handlers/preparation_parts/formula_variant_rename.rs#L266) `responsibilities_assign`
-- **V2** [`lib/src/core/api/preparation/mobile_api_preparation.dart:925`](../../../../accord_mobile_v2/lib/src/core/api/preparation/mobile_api_preparation.dart#L925) `preparationAssignResponsibility`
-- **Saqlash** [`src/db/postgres_preparation_parts/list_responsibilities.rs:15`](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L15) `assign_responsibility` · [`src/db/postgres_preparation_parts/list_responsibilities.rs:53`](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L53) `unassign_responsibility` · [`src/db/postgres_preparation_parts/list_responsibilities.rs:40`](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L40) `assign_responsibility` · [`src/db/postgres_preparation_parts/list_responsibilities.rs:61`](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L61) `unassign_responsibility`
-- **Tekshiruv** Asosiy tarmoqda mos test bajarilgani tasdiqlanmadi. [Testlar va yetishmagan ssenariy](../coverage/prep.md#br-prep-001) · [Iz](../trace/prep.md#br-prep-001)
-- **O‘zgarish ta’siri** [BR-PREP-002](../rules/prep.md#br-prep-002) Tayyorlov buyurtmasini tanlash · [BR-PREP-014](../rules/prep.md#br-prep-014) Tayyorlov sarfini ajratish
+- **Direktor** [bo‘lim sozlamalarida](../../../../accord_mobile_v2/lib/src/features/management/presentation/production_section_editor.dart) master va faol xomashyo oilalarini tanlaydi. [Bo‘limni saqlash](../../../src/http/handlers/preparation/director.rs) uchun `POST /v1/mobile/director/sections` va `director.access` kerak.
+- **Master** barcha faol bo‘limlaridagi xomashyolarni ko‘radi. Faol bo‘lim qolmasa, tayinlovlar ro‘yxati bo‘sh. Direktor bir bo‘lim ichida faqat shu bo‘lim xomashyolaridan foydalanadi.
+- **Admin** [xodim kartasida](../../../../accord_mobile_v2/lib/src/features/directory/presentation/worker/worker_detail_screen.dart) [GET orqali](../http/part-03.md#api-066) ro‘yxatni ko‘radi. Eski POST va DELETE usullari yopilgan.
+- **Saqlash** [0265 migratsiyasi](../../../migrations/postgres/0265_preparation_section_materials.sql) eski qo‘lda berilgan tayinlovlarni arxivlaydi. Master, material yoki bo‘lim olib tashlansa, unga tegishli ruxsat shu tranzaksiyada bekor bo‘ladi. Tarix saqlanadi.
+- [Sinovlar](../coverage/prep.md#br-prep-001) · [Iz](../trace/prep.md#br-prep-001) · [Buyurtma tanlash](#br-prep-002) · [Sarf](#br-prep-014)
 
 ## BR-PREP-002
 

@@ -77,9 +77,10 @@ impl PostgresPreparationStore {
         .ok_or(PreparationError::Forbidden)?;
         let assigned: Vec<String> = sqlx::query_scalar(
             "SELECT lower(material_id) FROM mini_preparation_material_responsibilities
-             WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1",
+             WHERE ($2::text IS NULL OR section_id=$2) AND principal_role='tayyorlov_masteri' AND principal_ref=$1",
         )
         .bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&mut *tx)
         .await?;
         let ids = checked_formula_materials(&primary, additional, &assigned)?;

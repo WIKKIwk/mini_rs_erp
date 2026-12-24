@@ -289,8 +289,9 @@ async fn resolve_cutting_plan(
     ).await?;
     let material_name: String = sqlx::query_scalar(
         "SELECT material_name FROM mini_preparation_material_responsibilities
-         WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1 AND material_id=$2 FOR SHARE",
-    ).bind(master).bind(&request.material_id).fetch_optional(&mut **tx).await?
+         WHERE ($3::text IS NULL OR section_id=$3) AND principal_role='tayyorlov_masteri' AND principal_ref=$1 AND material_id=$2 FOR SHARE",
+    ).bind(master).bind(&request.material_id)
+        .bind(crate::db::postgres_preparation::sections::current_section()).fetch_optional(&mut **tx).await?
         .ok_or(PreparationError::Forbidden)?;
     let candidates = catalog
         .candidates

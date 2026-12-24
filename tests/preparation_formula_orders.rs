@@ -84,6 +84,10 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
     apply_postgres_migrations_through_version(pool, "0128")
         .await
         .unwrap();
+    sqlx::raw_sql(concat!(
+        include_str!("../migrations/postgres/0264_production_sections.sql"),
+        include_str!("../migrations/postgres/0265_preparation_section_materials.sql"),
+    )).execute(pool).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/postgres/0158_preparation_formula_sets.sql"))
         .execute(pool).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/postgres/0159_preparation_screw_shares.sql"))
@@ -98,9 +102,9 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
         INSERT INTO mini_calculate_materials(id,lower_name,payload_json) VALUES
           ('mat-a','mat a','{\"id\":\"mat-a\",\"name\":\"Mat A\",\"active\":true}'),
           ('mat-b','mat b','{\"id\":\"mat-b\",\"name\":\"Mat B\",\"active\":true}');
-        INSERT INTO mini_preparation_material_responsibilities(principal_role,principal_ref,material_id,material_name)
-        VALUES ('tayyorlov_masteri','prep-1','mat-a','Mat A'),('tayyorlov_masteri','prep-1','mat-b','Mat B'),
-               ('tayyorlov_masteri','prep-2','mat-a','Mat A');
+        INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('prep-1/mat-a',jsonb_build_array('prep-1'),jsonb_build_object('mat-a','Mat A'),'fixture'),
+            ('prep-1/mat-b',jsonb_build_array('prep-1'),jsonb_build_object('mat-b','Mat B'),'fixture'),
+            ('prep-2/mat-a',jsonb_build_array('prep-2'),jsonb_build_object('mat-a','Mat A'),'fixture');
         INSERT INTO mini_orders(id,code,order_number,product_name) VALUES
           ('o1','O1','O1','Product'),('o2','O2','O2','Product'),('stale','STALE','STALE','Product'),('empty','EMPTY','EMPTY','Empty');
         INSERT INTO mini_production_maps(id,product_code,title,code,map_json) VALUES
@@ -204,7 +208,7 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
             .await
             .is_err()
     );
-    sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='prep-1' AND material_id='mat-b'")
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE masters ? 'prep-1' AND materials ? 'mat-b'")
         .execute(pool).await.unwrap();
     assert!(matches!(
         store.delete_formula("prep-1", "P", "B", "mat-b").await,

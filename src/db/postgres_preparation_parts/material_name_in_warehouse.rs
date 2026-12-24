@@ -70,7 +70,7 @@ async fn assigned_rulon_item_for_receipt(
           AND EXISTS (
               SELECT 1
               FROM mini_preparation_material_responsibilities r
-              WHERE r.principal_role = 'tayyorlov_masteri'
+              WHERE ($3::text IS NULL OR r.section_id=$3) AND r.principal_role = 'tayyorlov_masteri'
                 AND r.principal_ref = $1
                 AND (
                     lower(btrim(r.material_name)) = lower(btrim(i.code))
@@ -88,6 +88,7 @@ async fn assigned_rulon_item_for_receipt(
     )
     .bind(owner.trim())
     .bind(item_code.trim())
+    .bind(crate::db::postgres_preparation::sections::current_section())
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(PreparationError::Forbidden)
@@ -152,11 +153,12 @@ async fn responsibility_material_name(
 ) -> Result<String, PreparationError> {
     sqlx::query_scalar(
         "SELECT material_name FROM mini_preparation_material_responsibilities
-         WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1
+         WHERE ($3::text IS NULL OR section_id=$3) AND principal_role='tayyorlov_masteri' AND principal_ref=$1
            AND lower(material_id)=lower($2)",
     )
     .bind(owner)
     .bind(material_id.trim())
+    .bind(crate::db::postgres_preparation::sections::current_section())
     .fetch_optional(&mut **tx)
     .await?
     .ok_or(PreparationError::Forbidden)
@@ -170,11 +172,12 @@ async fn responsibility_material_name_tx(
 ) -> Result<Option<String>, PreparationError> {
     sqlx::query_scalar(
         "SELECT material_name FROM mini_preparation_material_responsibilities
-         WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1
+         WHERE ($3::text IS NULL OR section_id=$3) AND principal_role='tayyorlov_masteri' AND principal_ref=$1
            AND lower(material_id)=lower($2)",
     )
     .bind(owner)
     .bind(material_id.trim())
+    .bind(crate::db::postgres_preparation::sections::current_section())
     .fetch_optional(pool)
     .await
     .map_err(PreparationError::from)
@@ -197,7 +200,7 @@ async fn order_matches_material_responsibility(
     let matched: bool = sqlx::query_scalar(
         "SELECT EXISTS (
            SELECT 1 FROM mini_preparation_material_responsibilities r
-           WHERE r.principal_role = 'tayyorlov_masteri' AND r.principal_ref = $1
+           WHERE ($4::text IS NULL OR r.section_id=$4) AND r.principal_role = 'tayyorlov_masteri' AND r.principal_ref = $1
              AND ($3 = '' OR lower(r.material_id) = lower($3))
              AND (
                EXISTS (
@@ -239,6 +242,7 @@ async fn order_matches_material_responsibility(
     .bind(owner)
     .bind(order_id)
     .bind(material_id)
+    .bind(crate::db::postgres_preparation::sections::current_section())
     .fetch_one(&mut **tx)
     .await?;
     Ok(matched)

@@ -208,6 +208,11 @@ async fn run_formula_checks(pool: sqlx::PgPool) {
         SELECT 'prep-trace','zakaz-copy-chain','fv-chain-copy','CHAIN','pe-pr',id,'Chained alias' FROM revision;
     "#).execute(&pool).await.unwrap();
     apply_foundation_migration(&pool).await.unwrap();
+    // The pre-0265 manual grant is historical only until a section grants it.
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mini_preparation_material_responsibilities WHERE principal_ref='prep-trace'")
+        .fetch_one(&pool).await.unwrap(), 0);
+    sqlx::raw_sql("INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('prep-trace/pe-pr',jsonb_build_array('prep-trace'),jsonb_build_object('pe-pr','PE PR'),'fixture');")
+        .execute(&pool).await.unwrap();
     let actor = Principal {
         role: PrincipalRole::TayyorlovMasteri,
         ref_: "prep-trace".into(),
@@ -364,9 +369,7 @@ async fn run_formula_checks(pool: sqlx::PgPool) {
         );
     }
     sqlx::raw_sql(r#"
-        INSERT INTO mini_preparation_material_responsibilities
-            (principal_role,principal_ref,material_id,material_name)
-        VALUES ('tayyorlov_masteri','prep-trace','pet','PET');
+        INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('prep-trace/pet',jsonb_build_array('prep-trace'),jsonb_build_object('pet','PET'),'fixture');
         UPDATE mini_order_products SET layers_json='[{"material_id":"pe-pr"},{"material_id":"pet"}]'
         WHERE order_id='zakaz-other';
     "#).execute(&pool).await.unwrap();

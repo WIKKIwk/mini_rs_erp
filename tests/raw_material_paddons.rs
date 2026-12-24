@@ -88,6 +88,10 @@ async fn verify(pool: &PgPool, options: PgConnectOptions) {
     apply_postgres_migrations_through_version(pool, "0212")
         .await
         .unwrap();
+    sqlx::raw_sql(concat!(
+        include_str!("../migrations/postgres/0264_production_sections.sql"),
+        include_str!("../migrations/postgres/0265_preparation_section_materials.sql"),
+    )).execute(pool).await.unwrap();
     sqlx::raw_sql(
         "INSERT INTO mini_system_users(id,role,name,phone)
              VALUES ('prep-1','tayyorlov_masteri','Master','901234567');
@@ -1506,7 +1510,7 @@ async fn verify_partial_and_transfer(
         InventoryTransferCreate,
     };
     use mini_rs_erp::core::preparation::{
-        ConsumptionCreate, ConsumptionLine, MaterialResponsibilityAssign,
+        ConsumptionCreate, ConsumptionLine,
     };
     use mini_rs_erp::db::postgres_inventory_movements::PostgresInventoryMovementStore;
 
@@ -1707,13 +1711,9 @@ async fn verify_partial_and_transfer(
         INSERT INTO mini_order_products(id,order_id,product_name,layers_json)
         VALUES ('paddon-product','paddon-order','P','[{"material_id":"paddon-input","material":"Paddon","micron":"12"}]');"#)
         .execute(pool).await.unwrap();
-    store
-        .assign_responsibility(MaterialResponsibilityAssign {
-            principal_ref: master.principal.ref_.clone(),
-            material_id: "paddon-input".into(),
-        })
-        .await
-        .unwrap();
+    sqlx::query("INSERT INTO mini_production_sections(name,masters,materials,editor)
+        VALUES ('Paddon',jsonb_build_array($1::text),jsonb_build_object('paddon-input','Paddon'),'fixture')")
+        .bind(&master.principal.ref_).execute(pool).await.unwrap();
     let consume = || ConsumptionCreate {
         request_id: "use-paddon-stock".into(),
         warehouse: "Own".into(),

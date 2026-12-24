@@ -235,11 +235,12 @@ impl PostgresPreparationStore {
         // Biriktirilmagan homashyo so'rovi bo'sh qaytadi (fail-closed).
         let assigned_name: Option<String> = sqlx::query_scalar(
             "SELECT material_name FROM mini_preparation_material_responsibilities
-             WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1
+             WHERE ($3::text IS NULL OR section_id=$3) AND principal_role='tayyorlov_masteri' AND principal_ref=$1
                AND lower(material_id)=lower($2)",
         )
         .bind(owner)
         .bind(material)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_optional(&self.pool)
         .await?;
         let Some(assigned_name) = assigned_name else {

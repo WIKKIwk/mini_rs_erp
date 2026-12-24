@@ -115,8 +115,9 @@ impl PostgresPreparationStore {
             "SELECT md5(coalesce(string_agg(a.specification_key,',' ORDER BY a.specification_key),''))
              FROM mini_preparation_cut_acknowledgements a
              JOIN mini_preparation_material_responsibilities r USING(material_id)
-             WHERE a.reversed_at IS NULL AND r.principal_ref=$1 AND r.principal_role='tayyorlov_masteri'",
-        ).bind(owner).fetch_one(&self.pool).await?)
+             WHERE ($2::text IS NULL OR r.section_id=$2) AND a.reversed_at IS NULL AND r.principal_ref=$1 AND r.principal_role='tayyorlov_masteri'",
+        ).bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section()).fetch_one(&self.pool).await?)
     }
 
     pub(crate) async fn change_cut_mark(
@@ -156,9 +157,10 @@ impl PostgresPreparationStore {
         lock_orders(&mut tx, &ids).await?;
         sqlx::query(
             "SELECT material_id FROM mini_preparation_material_responsibilities
-            WHERE principal_ref=$1 AND principal_role='tayyorlov_masteri' FOR SHARE",
+            WHERE ($2::text IS NULL OR section_id=$2) AND principal_ref=$1 AND principal_role='tayyorlov_masteri' FOR SHARE",
         )
         .bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&mut *tx)
         .await?;
         let catalog = Self::order_list_catalog_tx(

@@ -22,7 +22,7 @@ impl PostgresPreparationStore {
                 JOIN mini_preparation_formula_variants v ON v.id=f.variant_id
                   AND v.catalog_source_id IS NULL AND v.archived_at IS NULL
                 JOIN mini_preparation_material_responsibilities r
-                  ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
+                  ON ($5::text IS NULL OR r.section_id=$5) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
                  AND lower(r.material_id)=lower(f.material_id)
                 WHERE ($2::text[] IS NULL OR f.product_code=ANY($2))
                   AND m.id NOT LIKE 'template-%' AND (EXISTS (
@@ -74,9 +74,10 @@ impl PostgresPreparationStore {
             JOIN mini_preparation_formulas f ON f.set_id=s.set_id
             JOIN mini_preparation_formula_variants v ON v.id=f.variant_id AND v.catalog_source_id IS NULL AND v.archived_at IS NULL
             LEFT JOIN mini_preparation_material_responsibilities r
-              ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=s.owner_ref
+              ON ($5::text IS NULL OR r.section_id=$5) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=s.owner_ref
              AND lower(r.material_id)=lower(f.material_id)
             WHERE s.owner_ref=$1 AND ($2::text[] IS NULL OR s.product_code=ANY($2))
+              AND ($5::text IS NULL OR r.section_id=$5)
               AND s.product_code<>($4 || lower(f.material_id))
             GROUP BY s.set_id
             ORDER BY greatest(s.updated_at,max(f.updated_at)) DESC,s.set_id",
@@ -85,6 +86,7 @@ impl PostgresPreparationStore {
         .bind(products)
         .bind(include_sort)
         .bind(MATERIAL_RECIPE_SCOPE_PREFIX)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(db)
         .await?)
     }

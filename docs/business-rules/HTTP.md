@@ -76,9 +76,9 @@ Filtr manbalari — [`enforce_scope`:16](../../src/http/router/mobile/brigader.r
 | [API-062](http/part-03.md#api-062) | `GET /v1/mobile/admin/preparation-teams` | × × × × | V2 → |
 | [API-063](http/part-03.md#api-063) | `PUT /v1/mobile/admin/preparation-teams/{team_id}` | × × × × | V2 → |
 | [API-064](http/part-03.md#api-064) | `PUT /v1/mobile/admin/preparation-teams/workers/{worker_id}` | × × × × | V2 → |
-| [API-065](http/part-03.md#api-065) | `DELETE /v1/mobile/admin/preparation/responsibilities` | × × × × | V2 → |
+| [API-065](http/part-03.md#api-065) | `DELETE /v1/mobile/admin/preparation/responsibilities` | × × × × | Yopilgan (405) |
 | [API-066](http/part-03.md#api-066) | `GET /v1/mobile/admin/preparation/responsibilities` | × × × × | V2 → |
-| [API-067](http/part-03.md#api-067) | `POST /v1/mobile/admin/preparation/responsibilities` | × × × × | V2 → |
+| [API-067](http/part-03.md#api-067) | `POST /v1/mobile/admin/preparation/responsibilities` | × × × × | Yopilgan (405) |
 | [API-068](http/part-03.md#api-068) | `GET /v1/mobile/admin/production-maps` | ✓ ✓ × ✓ | V2 → |
 | [API-069](http/part-03.md#api-069) | `PUT /v1/mobile/admin/production-maps` | ✓ × × ✓ | V2 → |
 | [API-070](http/part-03.md#api-070) | `POST /v1/mobile/admin/production-maps/apparatus-transfer` | ✓ × × × | V2 → |

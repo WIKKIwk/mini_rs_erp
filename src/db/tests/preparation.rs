@@ -32,11 +32,9 @@ async fn preparation_order_catalog_filters_each_assigned_material() {
         seed_standard_canonical_apparatus(&checks).await;
         apply_foundation_migration(&checks).await.unwrap();
         sqlx::raw_sql(
-            r#"INSERT INTO mini_preparation_material_responsibilities
-                (principal_role,principal_ref,material_id,material_name)
-            VALUES ('tayyorlov_masteri','master','cpp','CPP'),
-                   ('tayyorlov_masteri','master','mcp','MCP'),
-                   ('tayyorlov_masteri','another','pet','PET');"#,
+            r#"INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('master/cpp',jsonb_build_array('master'),jsonb_build_object('cpp','CPP'),'fixture'),
+            ('master/mcp',jsonb_build_array('master'),jsonb_build_object('mcp','MCP'),'fixture'),
+            ('another/pet',jsonb_build_array('another'),jsonb_build_object('pet','PET'),'fixture');"#,
         )
         .execute(&checks)
         .await

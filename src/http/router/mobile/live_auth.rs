@@ -204,8 +204,13 @@ pub(super) async fn authenticate(
         });
         (path.to_owned(), session.principal.role, version)
     });
+    let section = session.workspace.as_ref().map(|target| target.section_id.clone());
     req.extensions_mut().insert(session);
-    let response = next.run(req).await;
+    let response = match section {
+        Some(id) => crate::db::postgres_preparation::sections::DIRECTOR_SECTION
+            .scope(id, next.run(req)).await,
+        None => next.run(req).await,
+    };
     if response.status() == StatusCode::SWITCHING_PROTOCOLS
         && let Some((route, role, app_version)) = migration
     {

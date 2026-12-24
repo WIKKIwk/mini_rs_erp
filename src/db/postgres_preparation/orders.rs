@@ -130,10 +130,11 @@ impl PostgresPreparationStore {
         let responsibilities: Vec<Value> = sqlx::query_scalar(
             "SELECT jsonb_build_object('material_id',material_id,'material_name',material_name)
              FROM mini_preparation_material_responsibilities
-             WHERE principal_role='tayyorlov_masteri' AND principal_ref=$1
+             WHERE ($2::text IS NULL OR section_id=$2) AND principal_role='tayyorlov_masteri' AND principal_ref=$1
              ORDER BY lower(material_id),lower(material_name)",
         )
         .bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&mut **tx)
         .await?;
         if responsibilities.is_empty() {
@@ -177,7 +178,7 @@ impl PostgresPreparationStore {
              (jsonb_typeof(m.map_json->'order_kg')='number'
               AND (m.map_json->>'order_kg')::numeric>0 AND EXISTS (
                 SELECT 1 FROM mini_preparation_material_responsibilities r
-                WHERE r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
+                WHERE ($7::text IS NULL OR r.section_id=$7) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
                   AND ($4::text IS NULL OR r.material_id=$4) AND (
                   EXISTS (SELECT 1 FROM mini_order_products p
                     LEFT JOIN LATERAL jsonb_array_elements(COALESCE(p.layers_json,'[]'::jsonb)) l ON true
@@ -219,7 +220,8 @@ impl PostgresPreparationStore {
                AND ($3 OR m.id IN (SELECT map_id FROM mini_production_map_nodes
                    WHERE canonical_apparatus_id=$2 OR canonical_alternative_apparatus_id=$2))
              ORDER BY CASE WHEN $3 THEN m.created_at ELSE m.updated_at END DESC,m.id ASC",
-        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).bind(only_ids).bind(marked).fetch_all(&mut **tx).await?;
+        ).bind(owner).bind(apparatus).bind(all_apparatus).bind(material_id).bind(only_ids).bind(marked)
+        .bind(crate::db::postgres_preparation::sections::current_section()).fetch_all(&mut **tx).await?;
         let mut candidates = Vec::with_capacity(rows.len());
         for row in rows {
             let payload: Value = row.try_get("summary")?;
@@ -261,9 +263,10 @@ impl PostgresPreparationStore {
                 reversed_at IS NULL AS active, confirmed_by=$2 AS own
              FROM mini_preparation_cut_acknowledgements
              WHERE order_id=ANY($1) AND material_id IN
-               (SELECT material_id FROM mini_preparation_material_responsibilities WHERE principal_ref=$2)
+               (SELECT material_id FROM mini_preparation_material_responsibilities WHERE ($3::text IS NULL OR section_id=$3) AND principal_ref=$2)
              ORDER BY order_id,material_id,specification_key,acknowledgement_id DESC"
-        ).bind(&visible).bind(owner).fetch_all(&mut **tx).await? {
+        ).bind(&visible).bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section()).fetch_all(&mut **tx).await? {
             acknowledgements.entry(ack.order_id.clone()).or_default().push(ack);
         }
         if with_microns || planning.is_some() || !acknowledgements.is_empty() {
@@ -397,9 +400,10 @@ impl PostgresPreparationStore {
         let assigned: BTreeMap<String, String> = sqlx::query_as(
             "SELECT lower(material_id), material_name
              FROM mini_preparation_material_responsibilities
-             WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1",
+             WHERE ($2::text IS NULL OR section_id=$2) AND principal_role = 'tayyorlov_masteri' AND principal_ref = $1",
         )
         .bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section())
         .fetch_all(&self.pool)
         .await?
         .into_iter()

@@ -291,12 +291,21 @@ impl WebSocketUpgrade {
         F: FnOnce(WebSocket) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.inner.on_upgrade(move |inner| handler(WebSocket {
-            inner: Some(inner),
-            authorization: self.authorization,
-            denial_notices: self.denial_notices,
-            next_check: tokio::time::Instant::now() + AUTH_CHECK_INTERVAL,
-        }))
+        // Upgrades run in a new task, outside the HTTP middleware's scope.
+        let section = crate::db::postgres_preparation::sections::current_section();
+        self.inner.on_upgrade(move |inner| async move {
+            let socket = WebSocket {
+                inner: Some(inner),
+                authorization: self.authorization,
+                denial_notices: self.denial_notices,
+                next_check: tokio::time::Instant::now() + AUTH_CHECK_INTERVAL,
+            };
+            match section {
+                Some(id) => crate::db::postgres_preparation::sections::DIRECTOR_SECTION
+                    .scope(id, async move { handler(socket).await }).await,
+                None => handler(socket).await,
+            }
+        })
     }
 }
 

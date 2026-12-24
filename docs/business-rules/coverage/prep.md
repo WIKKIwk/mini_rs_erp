@@ -8,11 +8,13 @@ Natija ayni testga tegishli. Bir kartadagi qo‘shni tekshiruvlar barcha tarmoql
 
 [BR-PREP-001](../rules/prep.md#br-prep-001) Material mas’ulini tayinlash va yechish · **IMPLEMENTED** · qisman
 
-- [`src/db/tests/preparation.rs:15`](../../../src/db/tests/preparation.rs#L15) `preparation_order_catalog_filters_each_assigned_material` — DB testi bajarilmadi
+- [Admin API](../../../src/http/admin_route_tests/director.rs) `admin_material_responsibilities_are_read_only` — POST va DELETE yopiq, Admin direktor bo‘limini o‘zgartira olmaydi. O‘tdi.
+- [Bo‘limlar](../../../src/http/admin_route_tests/preparation_orders.rs) `section_materials_union_for_master_and_single_section_for_director` — ikki bo‘lim, boshqa bo‘lim buyurtmasi, master almashuvi, arxiv va bo‘sh ro‘yxat. PostgreSQL sinovidan o‘tdi.
+- [Material filtri](../../../src/db/tests/preparation.rs) `preparation_order_catalog_filters_each_assigned_material` — PostgreSQL sinovidan o‘tdi.
 - [`src/core/preparation_tests.rs:3`](../../../src/core/preparation_tests.rs#L3) `preparation_material_responsibility_keys_are_trimmed_and_bounded` — o‘tdi [E04](../test-runs.md#e04)
 - [`src/http/handlers/preparation/orders_tests.rs:189`](../../../src/http/handlers/preparation/orders_tests.rs#L189) `preparation_order_material_selection_uses_only_assigned_ids` — o‘tdi [E24](../test-runs.md#e24)
 
-**Given** masterda ochiq buyurtma bor, admin oxirgi mos materialni yechdi
+**Given** masterda ochiq buyurtma bor, direktor oxirgi mos materialni bo‘limdan olib tashladi
 
 **When** eski ekrandan sarf yuboriladi
 

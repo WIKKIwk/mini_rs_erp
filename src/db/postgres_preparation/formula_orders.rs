@@ -14,7 +14,7 @@ impl PostgresPreparationStore {
                 JOIN mini_preparation_formulas f ON f.product_code=m.product_code AND f.owner_ref=$1
                 JOIN mini_preparation_formula_variants v ON v.id=f.variant_id AND v.catalog_source_id IS NULL AND v.archived_at IS NULL
                 JOIN mini_preparation_material_responsibilities r
-                  ON r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
+                  ON ($2::text IS NULL OR r.section_id=$2) AND r.principal_role='tayyorlov_masteri' AND r.principal_ref=$1
                  AND lower(r.material_id)=lower(f.material_id)
                 WHERE m.id NOT LIKE 'template-%' AND (EXISTS (
                     SELECT 1 FROM mini_order_products p
@@ -70,7 +70,8 @@ impl PostgresPreparationStore {
                     ORDER BY lower(material_name),material_id,lower(name),name))
             FROM entries GROUP BY id,code,product_code,title,has_order
             ORDER BY max(created_at) DESC,id",
-        ).bind(owner).fetch_all(&self.pool).await?;
+        ).bind(owner)
+        .bind(crate::db::postgres_preparation::sections::current_section()).fetch_all(&self.pool).await?;
         Ok(json!({"orders":orders}))
     }
 }

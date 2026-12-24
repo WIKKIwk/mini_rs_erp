@@ -106,6 +106,10 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
     apply_postgres_migrations_through_version(pool, "0128")
         .await
         .unwrap();
+    sqlx::raw_sql(concat!(
+        include_str!("../migrations/postgres/0264_production_sections.sql"),
+        include_str!("../migrations/postgres/0265_preparation_section_materials.sql"),
+    )).execute(pool).await.unwrap();
     sqlx::raw_sql(r#"
         INSERT INTO mini_system_users(id,role,name,phone) VALUES
           ('prep-1','tayyorlov_masteri','Master','901234567'),('prep-2','tayyorlov_masteri','Other','901234568');
@@ -114,8 +118,8 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
           VALUES ('warehouse','Own','Own','tayyorlov_masteri','prep-1');
         INSERT INTO mini_calculate_materials(id,lower_name,payload_json) VALUES
           ('mat-a','mat a','{"id":"mat-a","name":"Mat A","active":true}');
-        INSERT INTO mini_preparation_material_responsibilities(principal_role,principal_ref,material_id,material_name)
-          VALUES ('tayyorlov_masteri','prep-1','mat-a','Mat A'),('tayyorlov_masteri','prep-2','mat-a','Mat A');
+        INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('prep-1/mat-a',jsonb_build_array('prep-1'),jsonb_build_object('mat-a','Mat A'),'fixture'),
+            ('prep-2/mat-a',jsonb_build_array('prep-2'),jsonb_build_object('mat-a','Mat A'),'fixture');
         INSERT INTO mini_orders(id,code,order_number,product_name)
           VALUES ('order-1','O1','O1','Product');
         INSERT INTO mini_production_maps(id,product_code,title,code,map_json)
@@ -400,7 +404,7 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
     assert_eq!(first.unwrap()["id"], second.unwrap()["id"]);
     check_recipe_reuse(&store, &actor, &item, &foreign_id, &old_id).await;
     check_order_removal(&store, &id, &foreign_id).await;
-    sqlx::query("DELETE FROM mini_preparation_material_responsibilities WHERE principal_ref='prep-1'")
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE masters ? 'prep-1'")
         .execute(pool).await.unwrap();
     let catalog = store.formula_catalog("prep-1").await.unwrap();
     let recipe = catalog["formulas"].as_array().unwrap().iter().find(|f| f["id"] == id).unwrap();

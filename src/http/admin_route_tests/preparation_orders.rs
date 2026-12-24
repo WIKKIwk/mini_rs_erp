@@ -2170,6 +2170,8 @@ async fn director_assigned_master_operations_and_revocation() {
         crate::db::postgres_system_user::PostgresSystemUserStore::new(fixture.pool.clone()),
     ));
     let token = session_for(&fixture.state, PrincipalRole::Director, "director_1").await;
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE masters ? $1")
+        .bind(MASTER).execute(&fixture.pool).await.unwrap();
     sqlx::query(
         "INSERT INTO mini_production_sections(id,name,masters,materials,editor)
          VALUES ('s','Test',jsonb_build_array($1::text),'{\"list-film\":\"Film\"}','director_1')",
@@ -2213,4 +2215,61 @@ async fn director_assigned_master_operations_and_revocation() {
     assert_eq!(fixture.state.sessions.get(&token).await.unwrap().role, PrincipalRole::Director);
     drop(app);
     fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires MINI_ERP_TEST_ADMIN_DATABASE_URL for a disposable database"]
+async fn section_materials_union_for_master_and_single_section_for_director() {
+    let _serial = DATABASE_GATE.lock().await;
+    let mut f = Fixture::create().await;
+    f.state.system_users = crate::core::system_users::SystemUserService::new(Arc::new(
+        crate::db::postgres_system_user::PostgresSystemUserStore::new(f.pool.clone()),
+    ));
+    let director = session_for(&f.state, PrincipalRole::Director, "director_1").await;
+    let admin = session(&f.state, PrincipalRole::Admin).await;
+    let film = f.seed_order("8991", "list-film", false).await;
+    let foil = f.seed_order("8992", "list-foil", false).await;
+    let store = f.state.preparation.as_ref().unwrap();
+    let catalog = [("list-foil".to_owned(), "List foil".to_owned())].into();
+    let save = |id: &str, revision: i64, masters: Vec<&str>, archived: bool| {
+        let mut input: crate::db::postgres_preparation::sections::SectionInput =
+            serde_json::from_value(json!({"id":id,"name":"Foil","revision":revision,
+                "masters":masters,"materials":["list-foil"],"locked":false,"archived":archived})).unwrap();
+        input.validate().unwrap();
+        store.save_section(input, "director_1", &catalog)
+    };
+    let section = save("", 0, vec![MASTER], false).await.unwrap();
+    let id = section["id"].as_str().unwrap();
+    let path = format!("{LIST}?all_apparatus=true&limit=30");
+    let all = json_body(f.get(&path, &f.master).await).await;
+    assert_eq!(all["materials"].as_array().unwrap().len(), 2);
+    assert!(ids(&all).contains(&film.as_str()) && ids(&all).contains(&foil.as_str()));
+    let admin_path = format!("/v1/mobile/admin/preparation/responsibilities?principal_ref={MASTER}");
+    let assigned = json_body(f.get(&admin_path, &admin).await).await;
+    assert_eq!(assigned["materials"], all["materials"]);
+    let scoped = |path: &str| {
+        let mut req = request("GET", path, &director);
+        req.headers_mut().insert("x-preparation-section", id.parse().unwrap());
+        req.headers_mut().insert("x-preparation-master", MASTER.parse().unwrap());
+        build_router(f.state.clone()).oneshot(req)
+    };
+    let page = json_body(scoped(&path).await.unwrap()).await;
+    assert_eq!(page["materials"].as_array().unwrap().len(), 1);
+    assert_eq!(page["materials"][0]["material_id"], "list-foil");
+    assert_eq!(ids(&page), vec![foil.as_str()]);
+    assert_eq!(scoped(&format!("{LIST}/{film}")).await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(ids(&json_body(f.get(&path, &f.master).await).await).len(), 2);
+    save(id, 1, vec![], false).await.unwrap();
+    assert_eq!(scoped(&path).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(ids(&json_body(f.get(&path, &f.master).await).await), vec![film.as_str()]);
+    save(id, 2, vec![MASTER], false).await.unwrap();
+    save(id, 3, vec![MASTER], true).await.unwrap();
+    assert_eq!(scoped(&path).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(ids(&json_body(f.get(&path, &f.master).await).await), vec![film.as_str()]);
+    sqlx::query("UPDATE mini_production_sections SET archived=true WHERE masters ? $1")
+        .bind(MASTER).execute(&f.pool).await.unwrap();
+    assert_eq!(store.list_responsibilities(MASTER).await.unwrap()["materials"], json!([]));
+    assert_eq!(ids(&json_body(f.get(&path, &f.master).await).await).len(), 0);
+    assert_eq!(ids(&json_body(f.get(&path, &f.other).await).await), vec![foil.as_str()]);
+    f.close().await;
 }

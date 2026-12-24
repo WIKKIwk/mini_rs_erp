@@ -94,6 +94,10 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
     apply_postgres_migrations_through_version(pool, "0128")
         .await
         .unwrap();
+    sqlx::raw_sql(concat!(
+        include_str!("../migrations/postgres/0264_production_sections.sql"),
+        include_str!("../migrations/postgres/0265_preparation_section_materials.sql"),
+    )).execute(pool).await.unwrap();
     sqlx::raw_sql(r#"
         INSERT INTO mini_system_users(id,role,name,phone) VALUES
           ('prep-1','tayyorlov_masteri','Master','901234567'),
@@ -104,8 +108,8 @@ async fn run_checks(pool: &PgPool, options: PgConnectOptions) {
         INSERT INTO mini_calculate_materials(id,lower_name,payload_json) VALUES
           ('mat-a','mat a','{"id":"mat-a","name":"Mat A","active":true}'),
           ('mat-b','mat b','{"id":"mat-b","name":"Mat B","active":true}');
-        INSERT INTO mini_preparation_material_responsibilities(principal_role,principal_ref,material_id,material_name)
-          VALUES ('tayyorlov_masteri','prep-1','mat-a','Mat A');
+        INSERT INTO mini_production_sections(name,masters,materials,editor)
+          VALUES ('prep-1/mat-a',jsonb_build_array('prep-1'),jsonb_build_object('mat-a','Mat A'),'fixture');
         INSERT INTO mini_preparation_formulas(owner_ref,product_code,material_id,material_name,name,lines) VALUES
           ('prep-1','legacy-single','mat-a','Mat A','A','[]'),
           ('prep-1','legacy-multi','mat-a','Mat A','A','[]'),

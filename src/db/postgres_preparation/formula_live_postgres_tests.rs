@@ -53,8 +53,8 @@ async fn check_formula_live(pool: PgPool, options: PgConnectOptions) {
           ('prep-1','tayyorlov_masteri','Master','901234567'),('prep-2','tayyorlov_masteri','Other','901234568');
         INSERT INTO mini_calculate_materials(id,lower_name,payload_json) VALUES
           ('mat-a','mat a','{"id":"mat-a","name":"Mat A","active":true}');
-        INSERT INTO mini_preparation_material_responsibilities(principal_role,principal_ref,material_id,material_name)
-          VALUES ('tayyorlov_masteri','prep-1','mat-a','Mat A'),('tayyorlov_masteri','prep-2','mat-a','Mat A');
+        INSERT INTO mini_production_sections(name,masters,materials,editor) VALUES ('prep-1/mat-a',jsonb_build_array('prep-1'),jsonb_build_object('mat-a','Mat A'),'fixture'),
+            ('prep-2/mat-a',jsonb_build_array('prep-2'),jsonb_build_object('mat-a','Mat A'),'fixture');
         INSERT INTO mini_preparation_formula_variants(id,owner_ref,product_code,material_id,name) VALUES
           ('one-a','prep-1','SOURCE','mat-a','Recipe A'),('one-b','prep-1','OTHER','mat-a','Recipe B'),
           ('two-a','prep-2','SOURCE','mat-a','Other owner');

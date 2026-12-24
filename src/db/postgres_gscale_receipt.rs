@@ -248,11 +248,12 @@ pub(crate) async fn opening_label(
            AND payload_json->>'actor_role'='tayyorlov_masteri' AND payload_json ? 'opening_wip'
            AND NOT (payload_json ? 'stock_soft_deleted')
            AND EXISTS (SELECT 1 FROM mini_preparation_material_responsibilities mr
-               WHERE mr.principal_role='tayyorlov_masteri' AND mr.principal_ref=$1
+               WHERE ($3::text IS NULL OR mr.section_id=$3) AND mr.principal_role='tayyorlov_masteri' AND mr.principal_ref=$1
                  AND mr.material_id=mini_gscale_receipts.payload_json#>>'{opening_wip,material_id}')
            AND EXISTS (SELECT 1 FROM mini_warehouse_assignments a WHERE a.assignment_kind='warehouse'
                AND a.principal_role='tayyorlov_masteri' AND a.principal_ref=$1 AND lower(a.warehouse_name)=lower(mini_gscale_receipts.warehouse))",
-    ).bind(owner).bind(barcode).fetch_optional(pool).await?;
+    ).bind(owner).bind(barcode)
+        .bind(crate::db::postgres_preparation::sections::current_section()).fetch_optional(pool).await?;
     Ok(row.map(prepared_label))
 }
 

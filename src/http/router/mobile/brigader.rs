@@ -36,7 +36,11 @@ pub(super) async fn enforce_scope(
             if request.method() != Method::GET && path != "/v1/mobile/auth/live-ticket" {
                 tracing::info!(director = %principal.ref_, path, "director preparation request");
             }
-            return next.run(request).await;
+            let Some(target) = crate::http::handlers::preparation::workspace::Workspace::from_headers(request.headers()) else {
+                return StatusCode::FORBIDDEN.into_response();
+            };
+            return crate::db::postgres_preparation::sections::DIRECTOR_SECTION
+                .scope(target.section_id, next.run(request)).await;
         }
         let allowed = match principal.role {
             PrincipalRole::Hr => super::hr::allows(request.method(), request.uri().path())

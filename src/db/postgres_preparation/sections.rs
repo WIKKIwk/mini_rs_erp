@@ -1,6 +1,17 @@
 use super::*;
 use serde::Deserialize;
 
+// A master has the union of active sections. A Director narrowing that scope
+// must carry the same restriction through every nested read and mutation.
+// This is request-local, never set on a pooled PostgreSQL connection.
+tokio::task_local! {
+    pub(crate) static DIRECTOR_SECTION: String;
+}
+
+pub(crate) fn current_section() -> Option<String> {
+    DIRECTOR_SECTION.try_with(Clone::clone).ok()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SectionInput {
@@ -188,22 +199,7 @@ impl PostgresPreparationStore {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        // Keep pre-existing admin assignments intact when a section is edited or archived.
-        sqlx::query(
-            "DELETE FROM mini_preparation_material_responsibilities r WHERE section_managed
-             AND NOT EXISTS (SELECT 1 FROM mini_production_sections s WHERE NOT archived
-                AND s.masters ? r.principal_ref AND s.materials ? r.material_id)",
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("INSERT INTO mini_preparation_material_responsibilities
-            (principal_role,principal_ref,material_id,material_name,section_managed)
-            SELECT 'tayyorlov_masteri',m.master_id,c.key,c.value,true FROM mini_production_sections s
-            CROSS JOIN LATERAL jsonb_array_elements_text(s.masters) m(master_id)
-            CROSS JOIN LATERAL jsonb_each_text(s.materials) c
-            WHERE NOT archived AND id=$1
-            ON CONFLICT(principal_role,principal_ref,material_id) DO UPDATE SET material_name=excluded.material_name")
-            .bind(id).execute(&mut *tx).await?;
+        // The database projects the section into material responsibilities in this transaction.
         tx.commit().await?;
         Ok(saved)
     }

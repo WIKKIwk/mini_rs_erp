@@ -321,3 +321,22 @@ async fn director_workspace_rejects_missing_membership_and_unrelated_actions() {
     }
     assert_eq!(state.sessions.get(&director).await.unwrap().role, PrincipalRole::Director);
 }
+
+#[tokio::test]
+async fn admin_material_responsibilities_are_read_only() {
+    let state = test_state();
+    let admin = session(&state, PrincipalRole::Admin).await;
+    let app = build_router(state);
+    let path = "/v1/mobile/admin/preparation/responsibilities?principal_ref=m&material_id=pe";
+    for method in ["POST", "DELETE"] {
+        let response = app.clone().oneshot(request_with_body(
+            method, path, &admin, r#"{"principal_ref":"m","material_id":"pe"}"#,
+        )).await.unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{method}");
+    }
+    let response = app.oneshot(request_with_body(
+        "POST", "/v1/mobile/director/sections", &admin,
+        r#"{"name":"CPP","masters":["m"],"materials":["pe"],"locked":false,"archived":false}"#,
+    )).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

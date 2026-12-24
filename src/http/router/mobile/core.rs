@@ -171,9 +171,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route(
             "/v1/mobile/admin/preparation/responsibilities",
-            axum::routing::get(crate::http::handlers::preparation::responsibilities_list)
-                .post(crate::http::handlers::preparation::responsibilities_assign)
-                .delete(crate::http::handlers::preparation::responsibilities_unassign),
+            axum::routing::get(crate::http::handlers::preparation::responsibilities_list),
         )
         .route(
             "/v1/mobile/app-update/android",

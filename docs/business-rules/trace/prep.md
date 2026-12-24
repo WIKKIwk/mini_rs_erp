@@ -8,21 +8,11 @@ Ijrochi va takror haqidagi xulosa kartadagi manbaga, bog‘liq amallarga va [saq
 
 ## BR-PREP-001
 
-[BR-PREP-001](../rules/prep.md#br-prep-001) Material mas’ulini tayinlash va yechish · ERP asosiy · [Test](../coverage/prep.md#br-prep-001)
+[BR-PREP-001](../rules/prep.md#br-prep-001) Material mas’ulini tayinlash va yechish · [Test](../coverage/prep.md#br-prep-001)
 
-- **Ijrochi va qaytarish** Tayinlovdagi master shu vakolatni boshqa masterga berolmaydi. Yechish alohida DELETE, avvalgi yozilgan sarf va receiptlar boshqa shaxsga o‘tmaydi.
-- **Takror va parallel amal** POST bir xil rol, ref va materialda nomni yangilaydi. DELETE kodni registrsiz solishtiradi. Ikkinchi DELETE topilmagan yozuvga tushadi. Parallel POST hamda DELETE uchun oxirgi holat ketma-ketlikka bog‘liq.
-- **V2 konteksti** [`AppRoutes.adminWorkerSettings`](../navigation.md#route-adminworkersettings)
-- **So‘rov va qabul** [API-066](../http/part-03.md#api-066) `GET /v1/mobile/admin/preparation/responsibilities` · [API-067](../http/part-03.md#api-067) `POST /v1/mobile/admin/preparation/responsibilities` · [API-065](../http/part-03.md#api-065) `DELETE /v1/mobile/admin/preparation/responsibilities`
-- **ERP tekshiruvi** [`authorize_admin`:78](../../../src/http/handlers/preparation.rs#L78) · [`responsibilities_assign`:266](../../../src/http/handlers/preparation_parts/formula_variant_rename.rs#L266)
-- **Tranzaksiya belgilari** [`ON CONFLICT`:40](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L40)
-
-| Jadval yoki ko‘rinish | SQL va sxema dalili |
-|---|---|
-| [`mini_preparation_material_responsibilities`](../db/part-06.md#db-076) | [`INSERT`:37](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L37) · [`DELETE`:59](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L59) |
-| [`mini_system_users`](../db/part-12.md#db-151) | [`SELECT`:23](../../../src/db/postgres_preparation_parts/list_responsibilities.rs#L23) |
-
-**Boshqa murojaatlar** [BR-HISTORY-007](../rules/history.md#br-history-007)
+1. [Director](../../../src/http/handlers/preparation/director.rs) bo‘limni saqlaydi. [Store](../../../src/db/postgres_preparation/sections.rs) master, katalog, takroriy tayinlov va bo‘lim versiyasini tekshiradi.
+2. [Trigger](../../../migrations/postgres/0265_preparation_section_materials.sql) `mini_production_sections` asosida `mini_preparation_material_responsibilities` jadvalini yangilaydi. Bir masterga bir material ikki faol bo‘limdan berilmaydi.
+3. [Ro‘yxat](../../../src/db/postgres_preparation_parts/list_responsibilities.rs) master bo‘yicha olinadi. Director tanlagan bo‘lim uchun `section_id` ham tekshiriladi. [Admin](../http/part-03.md#api-066) faqat o‘qiydi.
 
 ## BR-PREP-002
 

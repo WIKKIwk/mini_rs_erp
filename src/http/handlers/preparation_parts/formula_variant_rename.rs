@@ -298,41 +298,6 @@ pub async fn responsibilities_list(
         .map_err(error)
 }
 
-pub async fn responsibilities_assign(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<MaterialResponsibilityAssign>,
-) -> Result<Json<Value>, ApiError> {
-    let _admin = authorize_admin(&state, &headers).await?;
-    store(&state)?
-        .assign_responsibility(input)
-        .await
-        .map(Json)
-        .map_err(error)
-}
-
-pub async fn responsibilities_unassign(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<ResponsibilityDeleteQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let _admin = authorize_admin(&state, &headers).await?;
-    store(&state)?
-        .unassign_responsibility(MaterialResponsibilityDelete {
-            principal_ref: query.principal_ref,
-            material_id: query.material_id,
-        })
-        .await
-        .map(Json)
-        .map_err(error)
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ResponsibilityDeleteQuery {
-    pub principal_ref: String,
-    pub material_id: String,
-}
-
 /// Bola ombor ochish: faqat masterga eksklyuziv biriktirilgan ota ombor ostiga.
 /// Yaratilgan bola avtomatik shu masterga biriktiriladi — snapshot,
 /// kirim/sarf uni darhol ko'radi.
