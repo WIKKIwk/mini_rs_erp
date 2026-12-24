@@ -38,7 +38,7 @@ impl PostgresPreparationStore {
                  (principal_role, principal_ref, material_id, material_name)
              VALUES ('tayyorlov_masteri', $1, $2, $3)
              ON CONFLICT (principal_role, principal_ref, material_id)
-             DO UPDATE SET material_name = EXCLUDED.material_name",
+             DO UPDATE SET material_name = EXCLUDED.material_name, section_managed = false",
         )
         .bind(&principal_ref)
         .bind(material_id.trim())
@@ -55,19 +55,24 @@ impl PostgresPreparationStore {
     ) -> Result<Value, PreparationError> {
         let principal_ref = input.principal_key()?;
         let material_id = input.material_key()?;
+        let mut tx = self.pool.begin().await?;
+        sections::lock_sections(&mut tx, false).await?;
         let deleted: bool = sqlx::query_scalar(
             "DELETE FROM mini_preparation_material_responsibilities
              WHERE principal_role = 'tayyorlov_masteri' AND principal_ref = $1
-               AND lower(material_id) = lower($2) RETURNING TRUE",
+               AND lower(material_id) = lower($2)
+               AND NOT EXISTS (SELECT 1 FROM mini_production_sections s WHERE NOT archived
+                   AND s.masters ? $1 AND s.materials ? material_id) RETURNING TRUE",
         )
         .bind(&principal_ref)
         .bind(&material_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?
         .unwrap_or(false);
         if !deleted {
-            return Err(PreparationError::Invalid("Biriktirish topilmadi"));
+            return Err(PreparationError::Invalid("Biriktirish topilmadi yoki xomashyo ishlab chiqarish bo‘limiga tegishli"));
         }
+        tx.commit().await?;
         Ok(json!({"principal_ref": principal_ref, "material_id": material_id, "deleted": true}))
     }
 

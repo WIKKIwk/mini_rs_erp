@@ -3,6 +3,11 @@ use super::*;
 type Data = Result<Value, PreparationError>;
 
 impl PostgresPreparationStore {
+    pub(crate) async fn active_section(&self, id: &str) -> Result<bool, PreparationError> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_production_sections WHERE id=$1 AND NOT archived)")
+            .bind(id).fetch_one(&self.pool).await?)
+    }
+
     pub(crate) async fn staff_cards(&self) -> Data {
         let items:Vec<Value> = sqlx::query_scalar(
         "WITH staff AS (
@@ -16,7 +21,10 @@ impl PostgresPreparationStore {
         LEFT JOIN mini_people_cards c ON c.person_id=s.id AND c.role=s.role
         LEFT JOIN mini_people_attendance a ON a.person_id=s.id AND a.role=s.role AND a.work_date=day.today
         ORDER BY lower(coalesce(c.data->>'name',s.name)),s.id").fetch_all(&self.pool).await?;
-        Ok(json!({"items":items}))
+        let sections: Value = sqlx::query_scalar(
+            "SELECT coalesce(jsonb_object_agg(id,name),'{}'::jsonb) FROM mini_production_sections WHERE NOT archived"
+        ).fetch_one(&self.pool).await?;
+        Ok(json!({"items":items,"sections":sections}))
     }
 
     pub(crate) async fn save_staff_card(

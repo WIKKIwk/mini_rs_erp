@@ -36,7 +36,7 @@ mod order_estimates;
 mod orders;
 mod formula_library;
 mod production_journal;
-mod director;
+pub(crate) mod director;
 pub(crate) mod people;
 pub(crate) use director::{director_preparation, director_stock};
 use director::director_master;

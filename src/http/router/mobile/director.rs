@@ -6,6 +6,12 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
     if matches!(path, "profile" | "profile/avatar" | "auth/logout" | "auth/live-ticket" | "push/token") {
         return true;
     }
+    if path == "preparation/apparatus-settings" {
+        return matches!(*method, Method::GET | Method::PUT | Method::PATCH);
+    }
+    if path == "director/sections" {
+        return matches!(*method, Method::GET | Method::POST);
+    }
     if method == Method::POST {
         return matches!(path, "admin/production-maps/production-report/matches"
             | "admin/production-maps/production-report/exports");

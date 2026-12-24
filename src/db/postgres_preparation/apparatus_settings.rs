@@ -71,8 +71,11 @@ impl PostgresPreparationStore {
         &self,
         owner_ref: &str,
         mut settings: PreparationApparatusSettings,
+        section: Option<&str>,
     ) -> Result<(), PreparationError> {
         settings.validate_and_normalize()?;
+        let mut tx = self.pool.begin().await?;
+        super::sections::check_write(&mut tx, owner_ref, section).await?;
         let saved = sqlx::query(
             "INSERT INTO mini_preparation_apparatus_settings (owner_ref, settings_json)
              VALUES ($1, $2)
@@ -85,25 +88,37 @@ impl PostgresPreparationStore {
         )
         .bind(owner_ref)
         .bind(Json(settings))
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if saved.rows_affected() == 0 {
             return Err(PreparationError::Conflict(
                 "Apparat og‘zi oralig‘ini o‘zgartirish uchun ilovani yangilang",
             ));
         }
+        tx.commit().await?;
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) async fn patch_apparatus_settings(
         &self,
         owner_ref: &str,
         settings: PreparationApparatusSettingsPatch,
     ) -> Result<(), PreparationError> {
+        self.patch_scoped_settings(owner_ref, settings, None).await
+    }
+
+    pub(crate) async fn patch_scoped_settings(
+        &self,
+        owner_ref: &str,
+        settings: PreparationApparatusSettingsPatch,
+        section: Option<&str>,
+    ) -> Result<(), PreparationError> {
         use crate::core::raw_material_split::machines;
         use serde_json::json;
         let mut patch = json!(settings);
         let mut tx = self.pool.begin().await?;
+        super::sections::check_write(&mut tx, owner_ref, section).await?;
         sqlx::query(
             "INSERT INTO mini_preparation_apparatus_settings (owner_ref, settings_json)
              VALUES ($1, '{}'::jsonb) ON CONFLICT (owner_ref) DO NOTHING",

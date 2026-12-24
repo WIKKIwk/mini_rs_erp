@@ -91,7 +91,7 @@ pub async fn save_card(State(s): State<AppState>, h: HeaderMap, Json(c): Json<Ca
         || [&c.name, &c.department, &c.position]
             .iter()
             .any(|v| v.chars().count() > 160)
-        || !valid_area(&c.area)
+        || (!valid_area(&c.area) && !store(&s)?.active_section(&c.area).await.map_err(error)?)
         || c.work_date != today().to_string()
         || (!c.birth_date.is_empty()
             && NaiveDate::parse_from_str(&c.birth_date, "%Y-%m-%d").map_or(true, |d| {
@@ -151,7 +151,7 @@ pub async fn record_incident(
     let date = chrono::DateTime::parse_from_rfc3339(&i.occurred_at).map_err(|_| invalid())?;
     if date.timestamp() < 0
         || date > chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
-        || !valid_area(&i.area)
+        || (!valid_area(&i.area) && !store(&s)?.active_section(&i.area).await.map_err(error)?)
         || !(12..=96).contains(&i.id.len())
         || i.place.trim().is_empty()
         || i.description.trim().is_empty()

@@ -257,3 +257,43 @@ async fn hr_and_director_separate_personnel_edits_from_management_reads() {
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }
+
+#[tokio::test]
+async fn director_settings_require_explicit_scope_and_current_director() {
+    let state = test_state();
+    let director = session_for(&state, PrincipalRole::Director, "director_1").await;
+    let master = session_for(&state, PrincipalRole::TayyorlovMasteri, "master_1").await;
+    let app = build_router(state);
+    let settings = "/v1/mobile/preparation/apparatus-settings";
+    let scoped = format!("{settings}?master_ref=master_1&section_id=s");
+    for (token, path) in [
+        (&director, settings),
+        (&master, scoped.as_str()),
+        (&director, scoped.as_str()),
+    ] {
+        for method in ["GET", "PATCH"] {
+            let req = if method == "GET" {
+                request(method, path, token)
+            } else {
+                request_with_body(method, path, token, r#"{"worker_required":true}"#)
+            };
+            assert_eq!(
+                app.clone().oneshot(req).await.unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+    }
+    let path = "/v1/mobile/director/sections";
+    let invalid = r#"{"name":"  ","masters":[],"materials":[],"locked":false,"archived":false}"#;
+    for (token, expected) in [
+        (&master, StatusCode::FORBIDDEN),
+        (&director, StatusCode::BAD_REQUEST),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(request_with_body("POST", path, token, invalid))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), expected);
+    }
+}

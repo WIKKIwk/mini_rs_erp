@@ -19,13 +19,32 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SettingsQuery {
+    master_ref: Option<String>,
+    section_id: Option<String>,
+}
+
+impl SettingsQuery {
+    async fn owner(&self, state: &AppState, headers: &HeaderMap) -> Result<String, ApiError> {
+        match (&self.master_ref, &self.section_id) {
+            (None, None) => Ok(authorize(state, headers).await?.ref_),
+            (Some(id), Some(_)) => Ok(super::director_master(state, headers, id).await?.ref_),
+            _ => Err(error(PreparationError::Forbidden)),
+        }
+    }
+}
+
 pub(crate) async fn apparatus_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(scope): Query<SettingsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &headers).await?;
+    let owner = scope.owner(&state, &headers).await?;
+    let locked = store(&state)?.section_access(&owner, scope.section_id.as_deref()).await.map_err(error)?;
     let mut settings = store(&state)?
-        .apparatus_settings(&actor.ref_)
+        .apparatus_settings(&owner)
         .await
         .map_err(error)?;
     if let Some(settings) = &mut settings
@@ -39,17 +58,19 @@ pub(crate) async fn apparatus_settings(
     if settings.get("roll_limits").is_none() {
         settings["roll_limits"] = crate::core::preparation::default_roll_limits();
     }
+    settings["director_locked"] = json!(locked && scope.section_id.is_none());
     Ok(Json(json!({"settings": settings})))
 }
 
 pub(crate) async fn save_apparatus_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(scope): Query<SettingsQuery>,
     Json(settings): Json<PreparationApparatusSettings>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &headers).await?;
+    let owner = scope.owner(&state, &headers).await?;
     store(&state)?
-        .save_apparatus_settings(&actor.ref_, settings)
+        .save_apparatus_settings(&owner, settings, scope.section_id.as_deref())
         .await
         .map_err(error)?;
     Ok(Json(json!({"ok": true})))
@@ -58,9 +79,10 @@ pub(crate) async fn save_apparatus_settings(
 pub(crate) async fn patch_apparatus_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(scope): Query<SettingsQuery>,
     Json(mut settings): Json<PreparationApparatusSettingsPatch>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &headers).await?;
+    let owner = scope.owner(&state, &headers).await?;
     if settings.queue_policy.is_none()
         && settings.worker_required.is_none()
         && settings.cpp_apparatus_enabled.is_none()
@@ -84,7 +106,7 @@ pub(crate) async fn patch_apparatus_settings(
         }
     }
     store(&state)?
-        .patch_apparatus_settings(&actor.ref_, settings)
+        .patch_scoped_settings(&owner, settings, scope.section_id.as_deref())
         .await
         .map_err(error)?;
     Ok(Json(json!({"ok": true})))
