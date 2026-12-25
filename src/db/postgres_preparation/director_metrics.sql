@@ -8,17 +8,26 @@
 ), output AS (
     SELECT 'output' kind,b.batch_id id,b.production_completed_at stamp,b.order_id,b.apparatus machine,
         coalesce((SELECT a.worker_id FROM mini_worker_identity_aliases a
-            WHERE b.worker_ref ~ '^[+0-9() .-]+$' AND a.alias_type='phone'
+            WHERE (NOT $4::boolean OR b.worker_role <> 'rezka_master') AND b.worker_ref ~ '^[+0-9() .-]+$' AND a.alias_type='phone'
             AND a.alias_key=regexp_replace(b.worker_ref,'[^0-9]','','g')
             AND b.created_at>=a.valid_from AND (b.created_at<a.valid_to OR a.valid_to IS NULL)
             ORDER BY a.valid_from DESC LIMIT 1),b.worker_ref) person_id,
         b.worker_display_name person,b.label_item_name item,b.net_kg kg,b.meters meters,'qadoq' area,NULL::text AS master_ref,NULL::text AS material_id,
-        b.canonical_apparatus_id AS apparatus_id
+        b.canonical_apparatus_id AS apparatus_id,
+        CASE WHEN $4::boolean THEN jsonb_build_object(
+            'person_role',CASE WHEN b.worker_role='rezka_master' THEN b.worker_role ELSE 'worker' END,
+            'started_at',b.production_started_at,
+            'gross_kg',b.gross,'bobina_kg',b.bobina_kg,'action',b.action) END AS staff_fields
     FROM quantities b
     UNION ALL
     SELECT 'waste',w.id,w.created_at,w.order_id,w.apparatus_id,w.actor_ref,w.actor_display_name,
-        w.reason,w.units::numeric/1000000,NULL,'qadoq',NULL,NULL,NULL
-    FROM mini_waste_bin_entries w WHERE w.units>0 AND w.created_at>=$1::text::timestamptz
+        w.reason,w.units::numeric/1000000,NULL,'qadoq',NULL,NULL,NULL,
+        CASE WHEN $4 THEN jsonb_build_object(
+            'person_role',CASE WHEN w.actor_role IN ('aparatchi','worker','tayyorlov_ishchisi') THEN 'worker' ELSE w.actor_role END,
+            'apparatus_id',w.apparatus_id,'machine',coalesce(a.name,w.apparatus_id)) END
+    FROM mini_waste_bin_entries w
+    LEFT JOIN mini_apparatus a ON $4 AND a.id=w.apparatus_id
+    WHERE w.units>0 AND w.created_at>=$1::text::timestamptz
         AND w.created_at<$2::text::timestamptz AND coalesce(w.order_id,'') NOT LIKE 'training-%'
         AND coalesce(w.order_id,'') NOT LIKE 'demo-%'
     UNION ALL
@@ -28,7 +37,14 @@
             r.payload_json#>>'{order_assignment,preparation_formula,material_id}',
             r.payload_json#>>'{order_assignment,material_id}'),
         -- Receipt warehouse and destination assignment do not identify the producing machine.
-        NULL
+        NULL,
+        -- Keep section ownership on the master, but credit the actual roll producer.
+        CASE WHEN $4 THEN jsonb_build_object(
+            'person_id',coalesce(nullif(r.payload_json->>'produced_by_ref',''),u.id),
+            'person_role',CASE WHEN nullif(r.payload_json->>'produced_by_ref','') IS NULL THEN u.role ELSE 'worker' END,
+            'barcode',r.barcode,'job_id',r.payload_json->>'cutting_job_id',
+            'person',CASE WHEN nullif(r.payload_json->>'produced_by_ref','') IS NULL THEN coalesce(c.data->>'name',u.name)
+                          ELSE r.payload_json->>'produced_by_name' END) END
     FROM mini_gscale_receipts r JOIN LATERAL (
         SELECT * FROM mini_raw_material_events ev WHERE ev.barcode_key=lower(r.barcode)
             AND ev.event_type='receipt_posted' AND ev.source_type='gscale_receipt'
@@ -45,7 +61,18 @@
         coalesce(s.response_json->>'apparatus',s.response_json->>'warehouse'),s.owner_ref,
         coalesce(c.data->>'name',w.name,u.name),v.label,v.qty,NULL,coalesce(c.data->>'area','unassigned'),
         CASE WHEN s.owner_role='tayyorlov_masteri' THEN s.owner_ref END, s.response_json->>'material_id',
-        CASE WHEN s.response_json ? 'cut_mode' THEN s.response_json->>'apparatus' END
+        CASE WHEN s.response_json ? 'cut_mode' THEN s.response_json->>'apparatus' END,
+        CASE WHEN $4 THEN jsonb_build_object(
+            'person_role',CASE WHEN s.worker_owner_ref IS NOT NULL THEN 'worker' ELSE s.owner_role END,
+            'apparatus_id',CASE WHEN s.response_json ? 'cut_mode' OR s.response_json->>'apparatus' LIKE 'preparation:%'
+                THEN s.response_json->>'apparatus' END,
+            'started_at',s.response_json->>'started_at',
+            'rolls',CASE WHEN v.kind='output' THEN (
+                SELECT jsonb_agg(jsonb_build_object('barcode',o->>'barcode','kg',o->>'kg','meters',o->>'length_m',
+                    'order_id',o->>'order_id','item',o->>'item_name','gross_kg',o->>'gross_kg','bobina_kg',o->>'bobina_kg') ORDER BY idx)
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.response_json->'outputs')='array'
+                    THEN s.response_json->'outputs' ELSE '[]'::jsonb END) WITH ORDINALITY rolls(o,idx)
+            ) END) END
     FROM mini_raw_material_splits s
     CROSS JOIN LATERAL (VALUES ('output','Rezka',s.output_kg),('waste','Rezka chiqindisi',s.waste_kg)) v(kind,label,qty)
     LEFT JOIN mini_workers w ON w.id=s.worker_owner_ref
@@ -54,7 +81,8 @@
         WHEN s.worker_owner_ref IS NOT NULL THEN 'worker' ELSE s.owner_role END
     WHERE v.qty>0 AND s.created_at>=$1::text::timestamptz AND s.created_at<$2::text::timestamptz
 )
-SELECT (to_jsonb(o) - 'master_ref' - 'material_id') ||
+SELECT (to_jsonb(o) - 'master_ref' - 'material_id' - 'staff_fields') ||
+    coalesce(o.staff_fields,'{}'::jsonb) ||
     jsonb_build_object('area', CASE WHEN o.master_ref IS NULL THEN o.area
         ELSE coalesce(matched.section_id,'unassigned') END)
 FROM output o

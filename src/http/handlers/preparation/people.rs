@@ -51,6 +51,8 @@ fn today() -> NaiveDate {
 #[derive(Deserialize)]
 pub struct Period {
     days: Option<i32>,
+    #[serde(default)]
+    staff: bool,
 }
 impl Period {
     fn days(&self) -> Result<i32, ApiError> {
@@ -186,7 +188,7 @@ pub async fn metrics(State(s): State<AppState>, h: HeaderMap, Query(q): Query<Pe
     require_director(&s, &h).await?;
     let days = q.days()?;
     store(&s)?
-        .director_metrics(days)
+        .director_metrics(days, q.staff)
         .await
         .map(Json)
         .map_err(error)

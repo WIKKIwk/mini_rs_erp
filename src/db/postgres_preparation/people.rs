@@ -97,7 +97,7 @@ impl PostgresPreparationStore {
         Ok(json!({"items":rows}))
     }
 
-    pub(crate) async fn director_metrics(&self, days: i32) -> Data {
+    pub(crate) async fn director_metrics(&self, days: i32, staff: bool) -> Data {
         let (start,end):(String,String)=sqlx::query_as(
             "SELECT (((now() AT TIME ZONE 'Asia/Tashkent')::date-($1::int-1))::timestamp AT TIME ZONE 'Asia/Tashkent')::text,now()::text")
             .bind(days).fetch_one(&self.pool).await?;
@@ -105,7 +105,7 @@ impl PostgresPreparationStore {
             "WITH scoped_batches AS NOT MATERIALIZED (SELECT * FROM mini_progress_batches WHERE canonical_apparatus_id IS NOT NULL)",
             include_str!("../postgres_production_map/output_quantities.sql"),
             include_str!("director_metrics.sql")))
-            .bind(&start).bind(&end).bind(&end).fetch_all(&self.pool).await?;
+            .bind(&start).bind(&end).bind(&end).bind(staff).fetch_all(&self.pool).await?;
         Ok(json!({"items":rows}))
     }
 }
