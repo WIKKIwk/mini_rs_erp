@@ -1633,3 +1633,85 @@ async fn preparation_child_warehouse_receipt_lands_in_child() {
         .unwrap();
     admin.close().await;
 }
+
+#[tokio::test]
+async fn preparation_section_coverage_separates_shared_master_stock_and_consumption() {
+    use crate::db::postgres_preparation::sections::DIRECTOR_SECTION;
+    let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL").unwrap();
+    let admin = sqlx::PgPool::connect(&url).await.unwrap();
+    let db = format!("mini_test_section_stock_{:016x}", rand::random::<u64>());
+    sqlx::query(&format!("CREATE DATABASE {db}")).execute(&admin).await.unwrap();
+    let pool = sqlx::PgPool::connect_with(url.parse::<PgConnectOptions>().unwrap().database(&db))
+        .await.unwrap();
+    let checks = pool.clone();
+    let result = tokio::spawn(async move {
+        crate::db::postgres::apply_postgres_migrations_through(&checks, 121).await.unwrap();
+        seed_standard_canonical_apparatus(&checks).await;
+        apply_foundation_migration(&checks).await.unwrap();
+        sqlx::raw_sql(r#"
+            INSERT INTO mini_system_users(id,role,name,phone)
+                VALUES ('prep-1','tayyorlov_masteri','Master','901234567');
+            INSERT INTO mini_warehouses(id,name) VALUES ('prep-w','Preparation W');
+            INSERT INTO mini_warehouse_assignments(assignment_kind,warehouse,warehouse_name,principal_role,principal_ref)
+                VALUES ('warehouse','Preparation W','Preparation W','tayyorlov_masteri','prep-1');
+            INSERT INTO mini_production_sections(id,name,masters,materials,editor) VALUES
+                ('a','Section A','["prep-1"]','{"cpp":"CPP"}','fixture'),
+                ('b','Section B','["prep-1"]','{"mcp":"MCP"}','fixture');
+            INSERT INTO mini_production_section_history SELECT id,revision,updated_at,to_jsonb(s)
+                FROM mini_production_sections s;
+            INSERT INTO mini_production_maps(id,product_code,title,code,map_json,lifecycle_status)
+                VALUES ('order1','P','Product','001','{"id":"order1","order_kg":1000}','released'),
+                       ('order2','P','Product','002','{"id":"order2","order_kg":1000}','released');
+            INSERT INTO mini_orders(id,code,order_number,product_name)
+                VALUES ('order1','001','001','P'),('order2','002','002','P');
+            INSERT INTO mini_order_products(id,order_id,product_name,layers_json)
+                VALUES ('p1','order1','Product','[{"material_id":"cpp"}]'),
+                       ('p2','order2','Product','[{"material_id":"mcp"}]');
+        "#).execute(&checks).await.unwrap();
+        let actor = Principal { role: PrincipalRole::TayyorlovMasteri, display_name: "Master".into(),
+            legal_name: String::new(), ref_: "prep-1".into(), phone: String::new(), avatar_url: String::new() };
+        let store = PostgresPreparationStore::new(checks.clone());
+        let material = store.create_material(&actor, MaterialCreate {
+            request_id: "coverage-material".into(), name: "Ingredient".into(),
+            warehouse: "Preparation W".into(),
+        }).await.unwrap();
+        let code = material["item_code"].as_str().unwrap();
+        let receipt = |key: &str, kg: &str| ReceiptCreate {
+            request_id: key.into(), item_code: code.into(), warehouse: "Preparation W".into(), kg: kg.into(),
+        };
+        for (section, key, kg) in [("a","receipt-001","30"),("b","receipt-002","100"),("a","receipt-003","12")] {
+            DIRECTOR_SECTION.scope(section.into(), store.receive(&actor, receipt(key, kg))).await.unwrap();
+        }
+        assert!(matches!(DIRECTOR_SECTION.scope("b".into(), store.consume(&actor, consume("order1", code, "3"))).await,
+            Err(PreparationError::Forbidden)));
+        // The master submits the first order without Director headers.
+        store.consume(&actor, consume("order1", code, "3")).await.unwrap();
+        DIRECTOR_SECTION.scope("b".into(), store.consume(&actor, consume("order2", code, "2"))).await.unwrap();
+        let scopes = BTreeMap::from([("Preparation W".into(), PreparationWarehouseMaterialScope::OwnSeriyo)]);
+        let read = |section: &str| DIRECTOR_SECTION.scope(section.to_owned(),
+            store.snapshot_with_warehouse_material_scopes("prep-1", &scopes));
+        let item = |data: Value| data["materials"].as_array().unwrap().iter()
+            .find(|m| m["item_code"] == code).unwrap().clone();
+        for (section, kg, used) in [("a",12.,30.),("b",80.,20.)] {
+            let row = item(read(section).await.unwrap());
+            let coverage = &row["section_coverage"][0];
+            assert_eq!(coverage["warehouse"], "Preparation W");
+            assert_eq!(coverage["kg"].as_f64(), Some(kg));
+            assert_eq!(coverage["used_30"].as_f64(), Some(used));
+        }
+        let denied = DIRECTOR_SECTION.scope("a".into(),
+            store.snapshot_with_warehouse_material_scopes("prep-1", &BTreeMap::new())).await.unwrap();
+        assert!(item(denied).get("section_coverage").is_none());
+        let master = item(store.snapshot("prep-1").await.unwrap());
+        assert!(master.get("section_coverage").is_none());
+        assert_eq!(master["balances"][0]["kg"],"92.000000");
+        store.receive(&actor, receipt("shared-004","25")).await.unwrap();
+        for section in ["a","b"] {
+            let row = item(read(section).await.unwrap());
+            assert_eq!(row["section_coverage"][0]["shared"],true);
+        }
+    }).await;
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE {db} WITH (FORCE)")).execute(&admin).await.unwrap();
+    result.unwrap();
+}

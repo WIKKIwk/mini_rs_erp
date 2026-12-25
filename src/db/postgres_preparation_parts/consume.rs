@@ -43,9 +43,14 @@ impl PostgresPreparationStore {
         }
         // Scope: order'dagi calculate-qatlamlardan kamida bittasi shu master'ga
         // biriktirilgan bo'lishi shart. UI filtrni chetlab o'tishdan himoya.
-        if !order_matches_responsibility(&mut tx, &actor.ref_, &input.order_id).await? {
+        let sections = order_responsible_sections(&mut tx, &actor.ref_, &input.order_id, "").await?;
+        if sections.is_empty() {
             return Err(PreparationError::Forbidden);
         }
+        let section = match sections.as_slice() {
+            [only] => Some(only.as_str()),
+            _ => None,
+        };
         let id = new_id();
         let mut lines = Vec::new();
         let mut allocations = Vec::new();
@@ -114,6 +119,7 @@ impl PostgresPreparationStore {
                     &name,
                     -used,
                     Some(&input.order_id),
+                    section,
                     after,
                 )
                 .await?;

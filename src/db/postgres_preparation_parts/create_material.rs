@@ -101,6 +101,16 @@ impl PostgresPreparationStore {
         )
         .await?;
         let id = new_id();
+        let section = match sections::current_section() {
+            Some(id) => Some(id),
+            None => sqlx::query_scalar::<_, String>(
+                "SELECT min(id) FROM mini_production_sections
+                 WHERE NOT archived AND masters ? $1 HAVING count(*)=1",
+            )
+            .bind(&actor.ref_)
+            .fetch_optional(&mut *tx)
+            .await?,
+        };
         let stock_id = format!("raw:prep:{id}");
         let barcode = format!("PREP-{id}");
         sqlx::query(
@@ -116,7 +126,8 @@ impl PostgresPreparationStore {
         .bind(decimal_text(kg))
         .bind(&id)
         .bind(
-            json!({"source":"preparation", "owner_ref":actor.ref_, "initial_kg":decimal_text(kg)}),
+            json!({"source":"preparation", "owner_ref":actor.ref_, "initial_kg":decimal_text(kg),
+                   "preparation_section_id":section}),
         )
         .execute(&mut *tx)
         .await?;
@@ -146,6 +157,7 @@ impl PostgresPreparationStore {
             &name,
             kg,
             None,
+            section.as_deref(),
             "available",
         )
         .await?;
@@ -242,6 +254,7 @@ impl PostgresPreparationStore {
             &name,
             kg,
             None,
+            sections::current_section().as_deref(),
             "available",
         )
         .await?;

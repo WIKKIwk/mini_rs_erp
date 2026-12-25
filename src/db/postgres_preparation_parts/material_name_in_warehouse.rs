@@ -197,9 +197,19 @@ async fn order_matches_material_responsibility(
     order_id: &str,
     material_id: &str,
 ) -> Result<bool, PreparationError> {
-    let matched: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-           SELECT 1 FROM mini_preparation_material_responsibilities r
+    Ok(!order_responsible_sections(tx, owner, order_id, material_id).await?.is_empty())
+}
+
+// Keep the existing order/alternative matching as the single authority for
+// authorization and attribution. Several layers can belong to one section.
+async fn order_responsible_sections(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: &str,
+    order_id: &str,
+    material_id: &str,
+) -> Result<Vec<String>, PreparationError> {
+    let matched = sqlx::query_scalar(
+        "SELECT DISTINCT r.section_id FROM mini_preparation_material_responsibilities r
            WHERE ($4::text IS NULL OR r.section_id=$4) AND r.principal_role = 'tayyorlov_masteri' AND r.principal_ref = $1
              AND ($3 = '' OR lower(r.material_id) = lower($3))
              AND (
@@ -236,14 +246,13 @@ async fn order_matches_material_responsibility(
                      OR lower(COALESCE(t.payload_json->>'third_layer_material','')) = lower(r.material_name)
                    )
                )
-             )
-         )",
+             )",
     )
     .bind(owner)
     .bind(order_id)
     .bind(material_id)
     .bind(crate::db::postgres_preparation::sections::current_section())
-    .fetch_one(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
     Ok(matched)
 }
@@ -276,6 +285,7 @@ async fn event(
     name: &str,
     delta: i64,
     order: Option<&str>,
+    section: Option<&str>,
     after: &str,
 ) -> Result<(), PreparationError> {
     let consuming = order.is_some();
@@ -296,7 +306,7 @@ async fn event(
         .bind(if consuming { Some("available") } else { None }).bind(after).bind(order)
         .bind(&actor.ref_).bind(&actor.display_name)
         .bind(if consuming { "consumption" } else { "system" }).bind(id)
-        .bind(json!({"source":"preparation", "operation_id":id}))
+        .bind(json!({"source":"preparation", "operation_id":id, "preparation_section_id":section}))
         .execute(&mut **tx).await?;
     Ok(())
 }

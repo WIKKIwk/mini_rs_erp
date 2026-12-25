@@ -179,6 +179,20 @@ impl PostgresPreparationStore {
         .bind(&balance_warehouses)
         .fetch_all(&mut *tx)
         .await?;
+        let mut coverage = BTreeMap::new();
+        if let Some(section) = sections::current_section() {
+            let rows: Vec<(String, Value)> = sqlx::query_as(&format!(
+                include_str!("../postgres_preparation/section_coverage.sql"),
+                available = AVAILABLE_STOCK,
+                preparation_lot = preparation_lot_for_master!("$1", "true"),
+            ))
+            .bind(owner)
+            .bind(section)
+            .bind(&balance_warehouses)
+            .fetch_all(&mut *tx)
+            .await?;
+            coverage.extend(rows);
+        }
         let materials: Vec<Value> = materials
             .into_iter()
             .map(|mut material| {
@@ -188,6 +202,11 @@ impl PostgresPreparationStore {
                     .unwrap_or_default()
                     .trim()
                     .to_string();
+                if material["is_seriyo"] == true
+                    && let Some(rows) = material["item_code"].as_str().and_then(|code| coverage.remove(code))
+                {
+                    material["section_coverage"] = rows;
+                }
                 if let Some(scopes) = warehouse_scopes {
                     let can_receive = material
                         .get("can_receive")
@@ -240,7 +259,7 @@ impl PostgresPreparationStore {
                             (in_scope && matches_binding(warehouse)).then(|| warehouse.clone())
                         })
                         .collect::<Vec<_>>();
-                    for key in ["balances", "consumable_balances"] {
+                    for key in ["balances", "consumable_balances", "section_coverage"] {
                         if let Some(balances) = material.get_mut(key).and_then(Value::as_array_mut) {
                             balances.retain(|balance| {
                                 balance["warehouse"].as_str().is_some_and(|warehouse| {
