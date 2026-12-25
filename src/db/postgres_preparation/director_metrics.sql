@@ -12,11 +12,12 @@
             AND a.alias_key=regexp_replace(b.worker_ref,'[^0-9]','','g')
             AND b.created_at>=a.valid_from AND (b.created_at<a.valid_to OR a.valid_to IS NULL)
             ORDER BY a.valid_from DESC LIMIT 1),b.worker_ref) person_id,
-        b.worker_display_name person,b.label_item_name item,b.net_kg kg,b.meters meters,'qadoq' area,NULL::text AS master_ref,NULL::text AS material_id
+        b.worker_display_name person,b.label_item_name item,b.net_kg kg,b.meters meters,'qadoq' area,NULL::text AS master_ref,NULL::text AS material_id,
+        b.canonical_apparatus_id AS apparatus_id
     FROM quantities b
     UNION ALL
     SELECT 'waste',w.id,w.created_at,w.order_id,w.apparatus_id,w.actor_ref,w.actor_display_name,
-        w.reason,w.units::numeric/1000000,NULL,'qadoq',NULL,NULL
+        w.reason,w.units::numeric/1000000,NULL,'qadoq',NULL,NULL,NULL
     FROM mini_waste_bin_entries w WHERE w.units>0 AND w.created_at>=$1::text::timestamptz
         AND w.created_at<$2::text::timestamptz AND coalesce(w.order_id,'') NOT LIKE 'training-%'
         AND coalesce(w.order_id,'') NOT LIKE 'demo-%'
@@ -25,7 +26,9 @@
         e.qty_delta,coalesce(nullif(e.payload_json->>'length_m','')::numeric,r.length_m),coalesce(c.data->>'area','unassigned'),u.id,
         coalesce(e.payload_json#>>'{preparation_formula,material_id}',
             r.payload_json#>>'{order_assignment,preparation_formula,material_id}',
-            r.payload_json#>>'{order_assignment,material_id}')
+            r.payload_json#>>'{order_assignment,material_id}'),
+        -- Receipt warehouse and destination assignment do not identify the producing machine.
+        NULL
     FROM mini_gscale_receipts r JOIN LATERAL (
         SELECT * FROM mini_raw_material_events ev WHERE ev.barcode_key=lower(r.barcode)
             AND ev.event_type='receipt_posted' AND ev.source_type='gscale_receipt'
@@ -41,7 +44,8 @@
     SELECT v.kind,s.id,s.created_at,s.response_json->>'order_id',
         coalesce(s.response_json->>'apparatus',s.response_json->>'warehouse'),s.owner_ref,
         coalesce(c.data->>'name',w.name,u.name),v.label,v.qty,NULL,coalesce(c.data->>'area','unassigned'),
-        CASE WHEN s.owner_role='tayyorlov_masteri' THEN s.owner_ref END, s.response_json->>'material_id'
+        CASE WHEN s.owner_role='tayyorlov_masteri' THEN s.owner_ref END, s.response_json->>'material_id',
+        CASE WHEN s.response_json ? 'cut_mode' THEN s.response_json->>'apparatus' END
     FROM mini_raw_material_splits s
     CROSS JOIN LATERAL (VALUES ('output','Rezka',s.output_kg),('waste','Rezka chiqindisi',s.waste_kg)) v(kind,label,qty)
     LEFT JOIN mini_workers w ON w.id=s.worker_owner_ref
