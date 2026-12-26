@@ -47,6 +47,15 @@ The cache is disposable and may be removed between runs. If disk space is low,
 the refresh drops cached copies. Every archive contains the complete media
 payload and can be restored without any earlier snapshot or cache.
 
+Compression produces a single standard gzip stream at level 3. With at least
+four available CPUs and one-minute load below 50% of that count, up to four
+workers compress 256 KiB blocks. Otherwise up to two workers run. With one CPU,
+unknown load or load at 85% or higher, compression runs serially. The writer
+rechecks the budget every two seconds and emits blocks in tar order. If worker
+startup or parallel compression runs out of resources, it discards the partial
+stream and uses standard gzip on the same staged snapshot. No external gzip tool
+or mobile format change is required.
+
 The versioned manifest includes SHA-256 and size for every file. Archives are
 validated before publication; downloads recheck the outer checksum.
 Old database-only backups remain downloadable but do not satisfy the

@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 
 import recovery_bundle as bundle
@@ -132,6 +133,79 @@ class BundleTests(RecoveryFixture, unittest.TestCase):
         destination, _ = self.extract()
         saved = json.loads((destination / "runtime/environment.json").read_text())
         self.assertEqual(saved["MINI_ERP_ACCESS_CODE_KEY"], replacement)
+
+    def test_gzip_worker_budget_respects_cpu_and_pressure(self):
+        from recovery_gzip import worker_limit
+        for cores, load, expected in [(8, 1, 4), (8, 5, 2), (8, 7, 1), (2, 0, 2), (1, 0, 1)]:
+            with self.subTest(cores=cores, load=load), \
+                    patch("recovery_gzip.available_cpus", return_value=cores), \
+                    patch("recovery_gzip.os.getloadavg", return_value=(load, 0, 0)):
+                self.assertEqual(worker_limit(), expected)
+        with patch("recovery_gzip.os.getloadavg", side_effect=OSError()):
+            self.assertEqual(worker_limit(), 1)
+
+    def test_parallel_gzip_is_one_standard_member_across_load_changes(self):
+        import recovery_gzip as compression
+        block = os.urandom(32768)
+        self.dump.write_bytes(b"PGDMP-fixture" + block * 90 + os.urandom(3145731))
+        widths = iter([4, 2, 1, 4])
+        with patch.object(compression, "worker_limit", side_effect=lambda: next(widths, 4)) as limit, \
+                patch.object(compression, "CHECK_INTERVAL", 0), \
+                patch.object(compression, "_compress", wraps=compression._compress) as compress:
+            self.create()
+        self.assertGreaterEqual(limit.call_count, 4)
+        self.assertGreater(compress.call_count, 4)
+        decoder = zlib.decompressobj(31)
+        raw = decoder.decompress(self.output.read_bytes()) + decoder.flush()
+        self.assertTrue(decoder.eof)
+        self.assertFalse(decoder.unused_data)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+            self.assertEqual(archive.extractfile("database/database.dump").read(), self.dump.read_bytes())
+        summary = json.loads(self.output.with_name(self.output.name + ".json").read_text())
+        self.assertEqual(summary["sha256"], bundle.checksum(self.output))
+        if shutil.which("gzip"):
+            subprocess.run(["gzip", "-t", str(self.output)], check=True)
+
+    def test_parallel_resource_failure_restarts_from_same_snapshot(self):
+        import recovery_gzip as compression
+        self.dump.write_bytes(b"PGDMP-fixture" + os.urandom(1500000))
+        original = compression._compress
+
+        def fail_second_block(data, dictionary):
+            if dictionary:
+                raise MemoryError("fixture resource limit")
+            return original(data, dictionary)
+
+        with patch.object(compression, "worker_limit", return_value=4), \
+                patch.object(compression, "_compress", side_effect=fail_second_block) as compress, \
+                patch.object(bundle, "capture_remote", wraps=bundle.capture_remote) as remote:
+            self.create()
+        self.assertGreater(compress.call_count, 1)
+        self.assertEqual(remote.call_count, 1)
+        destination, _ = self.extract()
+        self.assertEqual((destination / "database/database.dump").read_bytes(), self.dump.read_bytes())
+
+    def test_high_load_uses_standard_gzip_without_starting_workers(self):
+        with patch("recovery_gzip.worker_limit", return_value=1), \
+                patch("recovery_gzip.ThreadPoolExecutor") as executor:
+            manifest = self.create()
+        executor.assert_not_called()
+        self.assertEqual(bundle.verify(self.output), manifest)
+
+    def test_gzip_thread_start_failure_uses_standard_gzip(self):
+        with patch("recovery_gzip.worker_limit", return_value=2), \
+                patch("recovery_gzip.ThreadPoolExecutor.submit", side_effect=RuntimeError("no threads")):
+            manifest = self.create()
+        self.assertEqual(bundle.verify(self.output), manifest)
+
+    def test_gzip_io_failure_never_publishes_partial_archive(self):
+        with patch("recovery_gzip.worker_limit", return_value=2), \
+                patch("recovery_gzip._compress", side_effect=OSError("fixture disk failure")):
+            with self.assertRaisesRegex(OSError, "disk failure"):
+                self.create()
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.output.with_name(self.output.name + ".part").exists())
+        self.assertFalse(self.output.with_name(self.output.name + ".json").exists())
 
     def test_outer_checksum_matches_large_incompressible_archive(self):
         self.dump.write_bytes(b"PGDMP-fixture" + os.urandom(1024 * 1024 + 1))

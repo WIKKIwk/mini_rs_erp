@@ -24,6 +24,7 @@ from recovery_state import capture_source, capture_state, copy_file, private_jso
 from recovery_remote import capture_remote, restore_remote
 from recovery_media_cache import MediaCache
 from recovery_assets import validate_media
+from recovery_gzip import write_tar_gz
 
 FORMAT = "accord-full-recovery"
 MANIFEST = "recovery-manifest.json"
@@ -96,16 +97,19 @@ def create(root, runtime, dump, output, inherited):
             "restore_tested": False,
         }
         private_json(stage / MANIFEST, manifest)
+
+        def add_members(archive):
+            for name in [MANIFEST, *sorted(files)]:
+                info = archive.gettarinfo(stage / name, arcname=name)
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mode = 0o700 if files.get(name, {}).get("executable") else 0o600
+                with (stage / name).open("rb") as stream:
+                    archive.addfile(info, stream)
+
         partial = output.with_name(output.name + ".part")
         try:
-            with tarfile.open(partial, "w:gz", compresslevel=3) as archive:
-                for name in [MANIFEST, *sorted(files)]:
-                    info = archive.gettarinfo(stage / name, arcname=name)
-                    info.uid = info.gid = 0
-                    info.uname = info.gname = ""
-                    info.mode = 0o700 if files.get(name, {}).get("executable") else 0o600
-                    with (stage / name).open("rb") as stream:
-                        archive.addfile(info, stream)
+            write_tar_gz(partial, add_members)
             os.chmod(partial, 0o600)
             with partial.open("rb") as stream:
                 reader = _ArchiveReader(stream)
