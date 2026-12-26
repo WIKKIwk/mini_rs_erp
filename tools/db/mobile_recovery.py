@@ -123,7 +123,9 @@ class Supervisor:
         target = urlunsplit(parts._replace(path="/" + name))
         bundle.psql(self.admin, f'CREATE DATABASE "{name}" TEMPLATE template0;', self.env)
         install = self.storage / job["id"]
-        bundle.restore(archive, install, {**self.env, "MINI_ERP_RESTORE_DATABASE_URL": target})
+        recovery_env = {**self.env, "MINI_ERP_RESTORE_DATABASE_URL": target}
+        recovery_env.pop("MINI_ERP_RECOVERY_RUNTIME_DATABASE_URL", None)
+        bundle.restore(archive, install, recovery_env, supervised_manifest=manifest)
         saved = json.loads((install / "recovery-environment.json").read_text())
         if bundle.psql(saved["MINI_ERP_DATABASE_URL"], "SELECT current_database();", saved) != name:
             raise RuntimeError("Recovered database login failed")

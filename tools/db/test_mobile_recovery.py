@@ -1,4 +1,4 @@
-"""Use disposable PostgreSQL and mock only the stopped/started ERP processes."""
+"""Exercise rollback in isolation and opt in to a real loopback ERP cutover."""
 import json
 import os
 from pathlib import Path
@@ -66,6 +66,8 @@ class RecoveryTests(unittest.TestCase):
         binary = fixture.base / "mini_rs_erp"
         binary.write_bytes(b"fixture application")
         binary.chmod(0o700)
+        # The privileged restore must use the installed script, never the upload.
+        (fixture.root / "tools/db/restore_postgres.sh").write_text("exit 1\n")
         fixture.create({**fixture.env, "MINI_ERP_BACKUP_EXECUTABLE": str(binary)})
         root = fixture.base / "backups"
         launcher = mobile.Supervisor(binary, root, fixture.admin, fixture.pg_env)
@@ -101,6 +103,7 @@ class LiveSwitchTests(unittest.TestCase):
         import subprocess
         import sys
         import time
+        from test_recovery_remote import RemoteTests
 
         fixture = fixtures.PostgresRecoveryTests()
         self.addCleanup(fixture.doCleanups)
@@ -141,7 +144,10 @@ class LiveSwitchTests(unittest.TestCase):
         credential = fixture.base / "test-connection"
         credential.write_text(fixture.admin)
         credential.chmod(0o600)
-        env.update(ACCORD_RECOVERY_ADMIN_FILE=str(credential), MOBILE_API_ADDR=addr)
+        remote = RemoteTests()
+        self.addCleanup(remote.doCleanups)
+        remote.setUp()
+        env.update(remote.env, ACCORD_RECOVERY_ADMIN_FILE=str(credential), MOBILE_API_ADDR=addr)
         log = fixture.base / "erp.log"
         def launch():
             with log.open("ab") as out:
@@ -178,7 +184,9 @@ class LiveSwitchTests(unittest.TestCase):
             while time.monotonic() < end:
                 row = json.loads(status.read_text())
                 if row["status"] in ("failed", "ready"):
-                    self.assertEqual(row["status"], "ready", row["error"][:250])
+                    if row["status"] == "failed":
+                        print(log.read_text()[-1400:])
+                    self.assertEqual(row["status"], "ready", row.get("error", "")[:250])
                     return row
                 time.sleep(0.5)
             self.fail("backup did not complete")
@@ -190,8 +198,16 @@ class LiveSwitchTests(unittest.TestCase):
         data = call("GET", f"{path}/{job}/download", 200,
                     **auth, **{"X-Backup-Sha256": snapshot["checksum_sha256"]})
         self.assertEqual(len(data), snapshot["size_bytes"])
-        bundle.psql(fixture.source, "UPDATE recovery_sentinel SET value='newer';", env)
+        # Only the recovered ERP should accept the original phone on both boots.
+        bundle.psql(fixture.source, """
+            UPDATE recovery_sentinel SET value='newer';
+            UPDATE mini_auth_builtin_identities SET phone='+998901234568' WHERE principal_ref='admin';
+        """, env)
         media.write_bytes(b"newer")
+        # The paginated test endpoint returns two objects per backup.
+        missing = "chat_media/a video+1"
+        original = remote.objects.pop(missing)
+        remote.objects["chat_media/new"] = b"newer"
         headers = {**auth, "X-Backup-Filename": "import.accord-backup.tar.gz",
                    "Content-Type": "application/octet-stream", "X-Backup-Total": str(len(data))}
         for start in range(0, len(data), 8 << 20):
@@ -207,6 +223,9 @@ class LiveSwitchTests(unittest.TestCase):
         saved = json.loads((active / "recovery-environment.json").read_text())
         self.assertEqual((active / "data/fixture.bin").read_bytes(), b"snapshot")
         self.assertEqual(media.read_bytes(), b"newer")
+        self.assertEqual(remote.puts, [missing])
+        self.assertEqual(remote.objects[missing], original)
+        self.assertEqual(remote.objects["chat_media/new"], b"newer")
         query = "SELECT value FROM recovery_sentinel;"
         self.assertEqual(bundle.psql(saved["MINI_ERP_DATABASE_URL"], query, env), "snapshot")
         self.assertEqual(bundle.psql(fixture.source, query, env), "newer")

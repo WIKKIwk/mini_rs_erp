@@ -253,7 +253,8 @@ def bootstrap_runtime_role(url, env, saved, dependencies):
             psql(url, "GRANT mini_rs_erp TO " + identifier + ";", env)
 
 
-def restore(archive, target, inherited, replace_database=False, service_stopped=False):
+def restore(archive, target, inherited, replace_database=False, service_stopped=False, *,
+            supervised_manifest=None):
     url = inherited.get("MINI_ERP_RESTORE_DATABASE_URL")
     if not url:
         raise RuntimeError("Set MINI_ERP_RESTORE_DATABASE_URL explicitly to the recovery database")
@@ -262,7 +263,7 @@ def restore(archive, target, inherited, replace_database=False, service_stopped=
         raise RuntimeError("Recovery target directory must not exist")
     if replace_database and not service_stopped:
         raise RuntimeError("Replacing a database requires --service-stopped and a stopped backend")
-    manifest = verify(archive)
+    manifest = supervised_manifest if supervised_manifest is not None else verify(archive)
     count = int(psql(url, "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                     "WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' "
                     "AND c.relkind IN ('r','p','v','m','S');", inherited))
@@ -271,7 +272,8 @@ def restore(archive, target, inherited, replace_database=False, service_stopped=
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".accord-restore-", dir=target.parent) as temporary:
         stage = Path(temporary)
-        verify(archive, stage)
+        if verify(archive, stage) != manifest:
+            raise RuntimeError("Recovery archive changed after verification")
         clean, pg_env = connection_env(url, inherited)
         subprocess.run([pg_tool("pg_restore"), "--exit-on-error", "--file=" + os.devnull,
                         str(stage / manifest["database_dump"])],
@@ -318,7 +320,9 @@ def restore(archive, target, inherited, replace_database=False, service_stopped=
         pg_env.update(MINI_ERP_DATABASE_KEYCHAIN_SERVICE="", MINI_ERP_AUTO_MIGRATE_AFTER_RESTORE="0",
                       MINI_ERP_RESTORE_DATABASE_URL=clean,
                       MINI_ERP_RESTORE_DUMP=str(stage / manifest["database_dump"]))
-        result = subprocess.run(["bash", str(recovered / "tools/db/restore_postgres.sh")],
+        # A mobile upload never supplies the script run with maintenance credentials.
+        script_root = ROOT if supervised_manifest is not None else recovered
+        result = subprocess.run(["bash", str(script_root / "tools/db/restore_postgres.sh")],
                                 env=pg_env, capture_output=True)
         if result.returncode:
             raise RuntimeError("Database restore failed atomically; recovery target was not installed")
