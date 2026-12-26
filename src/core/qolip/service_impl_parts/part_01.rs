@@ -381,6 +381,7 @@ impl QolipService {
             && candidate.qolip_code.eq_ignore_ascii_case(&spec.qolip_code))
             .ok_or(QolipError::QolipCodeMismatch)?;
         spec.is_extension = candidate.is_extension;
+        spec.color = candidate.color.clone();
         // Availability is checked separately from product composition. Hiding
         // stored molds from location reads must not activate catalog-only starts.
         let states = self.store.qolip_storage_states(&[qolip_code.to_owned()]).await?;

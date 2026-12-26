@@ -116,7 +116,7 @@ pub(super) async fn load_products_inner(
                 spec.qolip_code,
                 spec.size,
                 COALESCE(spec.payload_json->>'warehouse', '') AS warehouse,
-                COALESCE(spec.payload_json->>'color', '') AS color,
+                COALESCE(spec.payload_json->'ink_by_product'->>link.item_code_key,spec.payload_json->>'color', '') AS color,
                 spec.created_at,
                 link.is_extension
             FROM mini_qolip_product_specs spec
@@ -231,6 +231,7 @@ pub(super) async fn load_products_inner(
             product.in_use_source
         FROM product_rows product
         LEFT JOIN mini_qolip_product_specs set_spec ON lower(set_spec.qolip_code) = lower(product.qolip_code)
+        LEFT JOIN mini_qolip_set_names names ON names.set_id = set_spec.qolip_set_id
         LEFT JOIN customers_per_item customers ON customers.item_code = lower(product.code)
         WHERE (NOT $4 OR product.has_qolip_spec)
           AND (
@@ -238,6 +239,7 @@ pub(super) async fn load_products_inner(
             OR lower(product.code) LIKE $2
             OR lower(product.name) LIKE $2
             OR lower(COALESCE(product.qolip_code, '')) LIKE $2
+            OR lower(set_spec.qolip_set_id) LIKE $2 OR lower(names.name) LIKE $2
             OR customers.matches_query
           )
         ORDER BY lower(product.name), lower(product.code), lower(COALESCE(product.qolip_code, ''))

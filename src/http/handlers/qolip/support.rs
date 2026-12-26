@@ -209,6 +209,8 @@ pub struct QolipBlockUpdate {
 #[derive(Debug, Deserialize)]
 pub struct QolipCheckoutsQuery {
     #[serde(default)]
+    pub(super) all_open: bool,
+    #[serde(default)]
     pub(super) block: Option<String>,
     #[serde(default)]
     pub(super) status: Option<String>,

@@ -517,6 +517,10 @@ async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
             assert_eq!(body["can_return"], false);
         }
         assert_eq!(preview("SECRET-MOLD").await.unwrap().status(), StatusCode::FORBIDDEN);
+        let live = json_body(app.clone().oneshot(request("GET", "/v1/mobile/qolip/checkouts", &token)).await.unwrap()).await;
+        let debt = &live["checkouts"][0];
+        assert_eq!(debt["mold"]["usage"][0]["product"], "Product image");
+        assert_eq!(debt["mold"]["usage"][0]["apparatus"], expected_name);
         sqlx::query("UPDATE mini_order_run_sessions SET status = 'completed' WHERE session_id = 'catalog-qolip-run'")
             .execute(&pool)
             .await
@@ -529,8 +533,8 @@ async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
         assert_eq!(body["apparatus_names"], serde_json::json!([]));
         assert_eq!(body["can_return"], true);
 
-        let response = app
-            .oneshot(request("GET", "/v1/mobile/qolip/checkouts", &token))
+        let response = app.clone()
+            .oneshot(request("GET", "/v1/mobile/qolip/checkouts?all_open=true", &token))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -539,10 +543,22 @@ async fn shared_mold_checkout_reports_compatible_names_and_hold_sources() {
         let debt = &body["checkouts"][0];
         assert_eq!(debt["id"], "locked");
         assert_eq!(debt["item_name"], "Duplicate name");
+        assert_eq!(debt["mold"]["set_id"], "set-ITEM-000");
+        assert_eq!(debt["mold"]["set_size"], 205);
         assert_eq!(
             debt["compatible_product_names"],
             serde_json::json!(["Duplicate name", "Product 002"])
         );
+        let mut req = request("POST", "/v1/mobile/qolip/checkouts/return", &token);
+        *req.body_mut() = Body::from(serde_json::json!({
+            "checkout_id": "locked", "row_letter": "A", "column_number": 2
+        }).to_string());
+        let response = app.oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{}", json_body(response).await);
+        let restored = sqlx::query_as::<_, (String, String, i32)>(
+            "SELECT item_code, qolip_code, quantity FROM mini_qolip_locations WHERE qolip_code='ITEM-000-MOLD-1'"
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(restored, ("ITEM-000".into(), "ITEM-000-MOLD-1".into(), 1));
     }
     pool.close().await;
     sqlx::query(&format!("DROP DATABASE \"{database}\" WITH (FORCE)"))
@@ -689,4 +705,158 @@ fn request(method: &str, path: &str, token: &str) -> Request<Body> {
 
 async fn json_body(response: axum::response::Response) -> serde_json::Value {
     serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MINI_ERP_TEST_ADMIN_DATABASE_URL"]
+async fn recipe_changes_only_selected_product_preserving_stock_and_existing_loans() {
+    use mini_rs_erp::db::postgres_qolip::PostgresQolipStore;
+    use serde_json::json;
+    let (admin, pool, database) = postgres_catalog_fixture().await;
+    let (mut state, _files) = test_state();
+    state.qolip = QolipService::new(Arc::new(PostgresQolipStore::new(pool.clone())));
+    let token = session_for(&state, PrincipalRole::Qolipchi, "owner-a").await;
+    let denied = session_for(&state, PrincipalRole::Customer, "catalog-customer").await;
+    let app = build_router(state);
+    let get_set = |id: &str| {
+        app.clone().oneshot(request(
+            "GET",
+            &format!("/v1/mobile/qolip/shared-sets?identifier={id}"),
+            &token,
+        ))
+    };
+    let save = |body: serde_json::Value, user: &str| {
+        let mut req = request("PUT", "/v1/mobile/qolip/shared-sets", user);
+        *req.body_mut() = Body::from(body.to_string());
+        app.clone().oneshot(req)
+    };
+    let before = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT to_jsonb(c) FROM mini_qolip_checkouts c WHERE id='locked'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let locked = json_body(get_set("set-ITEM-000").await.unwrap()).await;
+    assert!(
+        locked["set"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["qolip_code"] == "ITEM-000-MOLD-1" && m["mold"]["source"] == "checkout"),
+        "{locked}"
+    );
+    let mut input = json!({"set_id":"set-ITEM-000", "item_code":"ITEM-003",
+        "fingerprint":locked["set"]["fingerprint"],"previous":{}, "colors":{"ITEM-000-MOLD-1":"#FF0000"}});
+    assert!(
+        !save(input.clone(), &token)
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    sqlx::query("INSERT INTO mini_qolip_product_specs (item_code,item_name,item_group,qolip_code,size,payload_json) SELECT item_code,item_name,item_group,'SECOND',size,payload_json FROM mini_qolip_product_specs WHERE qolip_code='ITEM-002-MOLD-1'").execute(&pool).await.unwrap();
+    let set = json_body(get_set("set-ITEM-002").await.unwrap()).await;
+    input["set_id"] = json!("set-ITEM-002");
+    input["fingerprint"] = set["set"]["fingerprint"].clone();
+    assert!(
+        !save(input.clone(), &token)
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    input["colors"] = json!({"SECOND":"#FF0000"});
+    assert_eq!(
+        save(input.clone(), &denied).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let result = save(input.clone(), &token).await.unwrap();
+    let status = result.status();
+    let saved = json_body(result).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["products"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["products"][0]["color"], "#FF0000");
+    assert_eq!(saved["products"][0]["qolip_code"], "SECOND");
+    assert_eq!(
+        save(input, &token).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let db = PostgresQolipStore::new(pool.clone());
+    let origin = db.linked_product_specs("ITEM-002").await.unwrap();
+    assert_eq!(origin.len(), 2);
+    assert!(origin.iter().all(|m| m.color.is_empty()));
+    let target = db.linked_product_specs("ITEM-003").await.unwrap();
+    assert!(
+        target
+            .iter()
+            .any(|m| m.qolip_code == "SECOND" && m.color == "#FF0000")
+    );
+    assert!(!target.iter().any(|m| m.qolip_code == "ITEM-002-MOLD-1"));
+    let required = QolipService::new(Arc::new(PostgresQolipStore::new(pool.clone())))
+        .required_qolips_for_order("ITEM-003", "Product 003")
+        .await
+        .unwrap();
+    assert!(
+        required
+            .iter()
+            .any(|m| m.qolip_code == "SECOND" && m.color == "#FF0000")
+    );
+    assert!(!required.iter().any(|m| m.qolip_code == "ITEM-002-MOLD-1"));
+    let found = json_body(
+        app.clone()
+            .oneshot(request(
+                "GET",
+                "/v1/mobile/qolip/products/page?q=set-ITEM-002",
+                &token,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(found["items"].as_array().unwrap().len(), 2);
+    let mut other = json!({"set_id":"set-ITEM-002", "item_code":"ITEM-004",
+        "fingerprint":set["set"]["fingerprint"],"previous":{}, "colors":{"SECOND":"#0000FF"}});
+    assert_eq!(
+        save(other.clone(), &token).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let service = QolipService::new(Arc::new(PostgresQolipStore::new(pool.clone())));
+    let layout =
+        ["ITEM-003", "ITEM-004"].map(|code| mini_rs_erp::core::order_layout::OrderProduct {
+            id: code.to_owned(),
+            item_code: code.to_owned(),
+            product: code.to_owned(),
+            frame_product_size_mm: 40.0,
+            frame_count: 1,
+        });
+    assert!(
+        service
+            .required_qolips_for_layout(&layout, "", "")
+            .await
+            .is_err()
+    );
+    other["previous"] = other["colors"].clone();
+    other["colors"] = json!({"SECOND":"#FF0000"});
+    assert_eq!(save(other, &token).await.unwrap().status(), StatusCode::OK);
+    let shared = service
+        .required_qolips_for_layout(&layout, "", "")
+        .await
+        .unwrap();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].qolip_code, "SECOND");
+    let after = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT to_jsonb(c) FROM mini_qolip_checkouts c WHERE id='locked'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(before, after);
+    drop(app);
+    drop(db);
+    pool.close().await;
+    sqlx::query(&format!("DROP DATABASE \"{database}\" WITH (FORCE)"))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
 }

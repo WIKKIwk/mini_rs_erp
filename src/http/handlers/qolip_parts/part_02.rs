@@ -5,6 +5,8 @@ struct QolipCheckoutResponse<'a> {
     checkout: &'a crate::core::qolip::QolipCheckout,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     compatible_product_names: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mold: Option<&'a serde_json::Value>,
 }
 
 pub async fn checkouts(
@@ -39,7 +41,7 @@ pub async fn checkouts(
                         .as_deref()
                         .filter(|value| !value.trim().is_empty()),
                     query.status.as_deref().unwrap_or("open"),
-                    query.limit.unwrap_or(50),
+                    if query.all_open { usize::MAX } else { query.limit.unwrap_or(50) },
                 )
                 .await
                 .map_err(qolip_error)?;
@@ -49,11 +51,14 @@ pub async fn checkouts(
                     visible.push(checkout);
                 }
             }
+            let codes = visible.iter().map(|c| c.qolip_code.clone()).collect::<Vec<_>>();
+            let contexts = state.qolip.mold_context(&codes).await.map_err(qolip_error)?;
             let product_names = state.qolip.checkout_product_names(&visible).await.map_err(qolip_error)?;
             let checkouts = visible
                 .iter()
                 .map(|checkout| QolipCheckoutResponse {
                     checkout,
+                    mold: contexts.get(&checkout.qolip_code.trim().to_lowercase()),
                     compatible_product_names: product_names
                         .get(&checkout.qolip_code.trim().to_lowercase())
                         .map(Vec::as_slice)
@@ -122,7 +127,8 @@ pub async fn checkout_return_preview(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<QolipErrorResponse>)> {
     let principal = authenticated_principal(&state, &headers).await?;
     ensure_qolip_access(&state, &principal).await?;
-    let code = query.qolip_code.trim();
+    let scanned = crate::core::qolip::qolip_scan_code_from_qr(&query.qolip_code);
+    let code = scanned.as_str();
     if code.is_empty() {
         return Err(bad_request("qolip_code_required"));
     }
@@ -137,9 +143,11 @@ pub async fn checkout_return_preview(
     if let Some(checkout) = &checkout {
         accessible_qolip_block(&state, &principal, &checkout.block).await?;
     }
+    let molds = state.qolip.mold_context(&[code.to_owned()]).await.map_err(qolip_error)?;
     let can_return = checkout.is_some() && !holds.blocked;
     Ok(Json(serde_json::json!({
         "checkout": checkout,
+        "mold": molds.get(&code.to_lowercase()),
         "apparatus_names": holds.apparatus_names,
         "can_return": can_return,
     })))

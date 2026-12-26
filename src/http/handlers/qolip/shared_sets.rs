@@ -53,7 +53,13 @@ pub async fn shared_sets(
                 }
                 state.qolip.mark_unavailable_sets([set]).await.map_err(qolip_error)?;
             }
-            Ok(Json(serde_json::json!({"ok": true, "set": snapshot})))
+            let mut response = serde_json::json!({"ok": true, "set": snapshot});
+            if let Some(set) = snapshot {
+                let codes = set.members.into_iter().map(|m| m.qolip_code).collect::<Vec<_>>();
+                let contexts = state.qolip.mold_context(&codes).await.map_err(qolip_error)?;
+                super::management::add_member_context(&mut response["set"], &contexts);
+            }
+            Ok(Json(response))
         }
         Method::GET if !query.item_code.trim().is_empty() => {
             let specs = state
@@ -92,6 +98,15 @@ pub async fn shared_sets(
                 })
                 .collect::<Vec<_>>();
             Ok(Json(serde_json::json!({"ok": true, "products": products})))
+        }
+        Method::PUT => {
+            let recipe: crate::core::qolip::QolipRecipe = serde_json::from_slice(&body)
+                .map_err(|_| bad_request("invalid_json"))?;
+            let is_admin = state.admin.principal_has_admin_workspace_access(&principal).await;
+            let products = state.qolip.save_recipe(&recipe, &principal, is_admin).await
+                .map_err(qolip_error)?.into_iter().map(product).collect::<Vec<_>>();
+            let delta = catalog_delta::after_write(&state, &principal, vec![recipe.item_code]).await;
+            Ok(Json(serde_json::json!({"ok":true,"products":products,"catalog_delta":delta})))
         }
         Method::POST => {
             let input: crate::core::qolip::QolipSetReuse =

@@ -1,4 +1,19 @@
 impl QolipService {
+    pub async fn save_recipe(&self, input: &super::QolipRecipe, principal: &Principal, is_admin: bool) -> Result<Vec<QolipProductSpec>, QolipError> {
+        if input.colors.is_empty() || input.colors.len() > 1000 || input.previous.len() > 1000
+            || input.fingerprint.len() != 64 || input.item_code.trim().is_empty()
+            || input.set_id.trim().is_empty() {
+            return Err(QolipError::SetChanged);
+        }
+        if input.colors.values().any(|v| v.len() > 64 || v.trim() != v || v.chars().any(char::is_control)) {
+            return Err(QolipError::InvalidColor);
+        }
+        let allowed = self.warehouses_for_principal(principal, false).await?;
+        let saved = self.store.save_recipe(input, principal, if is_admin { None } else { Some(&allowed) }).await?;
+        self.notify_storage_changed();
+        Ok(saved)
+    }
+
     pub async fn rename_set(
         &self,
         input: &super::QolipSetRename,
@@ -14,9 +29,11 @@ impl QolipService {
             name: super::management::normalize_set_name(&input.name)?,
         };
         let allowed = self.warehouses_for_principal(principal, false).await?;
-        self.store
+        let renamed = self.store
             .rename_set(&input, principal, if is_admin { None } else { Some(&allowed) })
-            .await
+            .await?;
+        self.notify_storage_changed();
+        Ok(renamed)
     }
 
     pub async fn create_set(

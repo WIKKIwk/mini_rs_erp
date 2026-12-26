@@ -36,8 +36,7 @@ async fn snapshot_identifiers(
     )).bind(&id).fetch_all(&mut *conn).await.map_err(super::reworks::storage_error)?;
     let products = sqlx::query_as::<_, (String, String)>(
         "SELECT DISTINCT item.code, item.name FROM mini_items item
-         WHERE EXISTS (SELECT 1 FROM mini_qolip_set_products link WHERE link.set_id = $1 AND link.item_code = item.code)
-            OR EXISTS (SELECT 1 FROM mini_qolip_effective_product_molds effective
+         WHERE EXISTS (SELECT 1 FROM mini_qolip_effective_product_molds effective
                 JOIN mini_qolip_product_specs spec ON spec.qolip_code = effective.qolip_code
                 WHERE effective.item_code = item.code AND spec.qolip_set_id = $1)
          ORDER BY item.code",
@@ -83,14 +82,19 @@ pub(super) async fn linked_specs(
     pool: &PgPool,
     item_code: &str,
 ) -> Result<Vec<QolipProductSpec>, QolipError> {
-    let rows = sqlx::query_as::<_, QolipProductSpecRow>(&format!(
-        "SELECT {COLUMNS}, link.is_extension FROM mini_qolip_product_specs spec
+    let rows = sqlx::query_as::<_, QolipProductSpecRow>(
+        "SELECT spec.item_code, spec.item_name, spec.item_group, spec.qolip_code, spec.size,
+                COALESCE(spec.payload_json->>'warehouse', '') AS warehouse,
+                COALESCE(spec.payload_json->'ink_by_product'->>link.item_code_key, spec.payload_json->>'color', '') AS color,
+                COALESCE(spec.qolip_set_id, '') AS qolip_set_id,
+                spec.created_by_role, spec.created_by_ref, spec.created_by_name, link.is_extension
+         FROM mini_qolip_product_specs spec
          JOIN mini_qolip_effective_product_molds link ON link.qolip_code = spec.qolip_code
          JOIN mini_items item ON item.code = link.item_code
          WHERE link.item_code_key = lower(btrim($1))
            AND (lower(btrim(spec.item_code)) <> link.item_code_key OR lower(btrim(spec.item_group)) = lower(btrim(item.item_group)))
          ORDER BY lower(spec.qolip_code)"
-    )).bind(item_code.trim()).fetch_all(pool).await.map_err(super::reworks::storage_error)?;
+    ).bind(item_code.trim()).fetch_all(pool).await.map_err(super::reworks::storage_error)?;
     Ok(rows.into_iter().map(row_to_product_spec).collect())
 }
 

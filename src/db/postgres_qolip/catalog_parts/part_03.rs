@@ -194,7 +194,9 @@ pub(super) async fn rename_product_spec(
         "UPDATE mini_qolip_product_specs
          SET item_code = $2, item_name = $3, item_group = $4, qolip_code = $5,
              size = $6, created_by_role = $7, created_by_ref = $8,
-             created_by_name = $9, payload_json = $10, updated_at = now()
+             created_by_name = $9, payload_json = $10::jsonb ||
+               CASE WHEN payload_json ? 'ink_by_product' THEN jsonb_build_object('ink_by_product',payload_json->'ink_by_product') ELSE '{}'::jsonb END,
+             updated_at = now()
          WHERE lower(qolip_code) = $1
          RETURNING item_code, item_name, item_group, qolip_code, size,
              COALESCE(payload_json->>'warehouse', '') AS warehouse,

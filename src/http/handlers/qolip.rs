@@ -19,6 +19,20 @@ pub use paddons::{
     archive, archive_action, paddon_action, paddon_detail, paddon_molds, paddon_qr_print,
     paddons, storage_revision,
 };
+// Enrich already-authorized rows only. Preserve the original inventory identity
+// used for moves, returns, and pre-existing mobile clients.
+async fn with_molds(state: &AppState, rows: impl Serialize) -> Result<serde_json::Value, QolipError> {
+    let mut values = serde_json::to_value(rows).map_err(|_| QolipError::StoreFailed)?;
+    let entries = values.as_array_mut().ok_or(QolipError::StoreFailed)?;
+    let codes = entries.iter().filter_map(|row| row["qolip_code"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+    let contexts = state.qolip.mold_context(&codes).await?;
+    for row in entries {
+        let key = row["qolip_code"].as_str().unwrap_or_default().trim().to_lowercase();
+        if let Some(mold) = contexts.get(&key) { row["mold"] = mold.clone(); }
+    }
+    Ok(values)
+}
+
 mod support;
 mod order_products;
 mod product_transfer;

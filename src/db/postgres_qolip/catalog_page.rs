@@ -82,7 +82,11 @@ pub(super) async fn load(
         SELECT product.code, product.name FROM products product
         WHERE ($1 = '' OR lower(product.name) LIKE $2 OR lower(product.code) LIKE $2
             OR EXISTS (SELECT 1 FROM visible source
-                WHERE lower(source.code) = lower(product.code) AND lower(source.qolip_code) LIKE $2)
+                LEFT JOIN mini_qolip_product_specs spec ON spec.qolip_code = source.qolip_code
+                LEFT JOIN mini_qolip_set_names names ON names.set_id = spec.qolip_set_id
+                WHERE lower(source.code) = lower(product.code)
+                  AND (lower(source.qolip_code) LIKE $2 OR lower(spec.qolip_set_id) LIKE $2
+                       OR lower(names.name) LIKE $2))
             OR EXISTS (SELECT 1 FROM mini_customer_items assignment
                 JOIN mini_customers customer ON customer.ref = assignment.customer_ref
                 WHERE lower(assignment.item_code) = lower(product.code)

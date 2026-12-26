@@ -207,6 +207,10 @@ impl QolipStorePort for PostgresQolipStore {
     async fn linked_product_specs(&self, item_code: &str) -> Result<Vec<QolipProductSpec>, QolipError> {
         shared_sets::linked_specs(&self.pool, item_code).await
     }
+    async fn save_recipe(&self, input: &crate::core::qolip::QolipRecipe, principal: &Principal, allowed: Option<&[String]>) -> Result<Vec<QolipProductSpec>, QolipError> {
+        management::save_recipe(&self.pool, input, principal, allowed).await
+    }
+
     async fn reuse_shared_set(&self, set_id: &str, item_code: &str, fingerprint: &str, principal: &Principal, allowed: &[String]) -> Result<crate::core::qolip::QolipSetSnapshot, QolipError> {
         shared_sets::reuse(&self.pool, set_id, item_code, fingerprint, principal, allowed).await
     }
@@ -360,6 +364,15 @@ impl QolipStorePort for PostgresQolipStore {
         code: &str,
     ) -> Result<crate::core::qolip::QolipReturnHolds, QolipError> {
         crate::db::postgres_production_map::qolip_return_holds(&self.pool, code).await
+    }
+
+    async fn mold_context(&self, codes: &[String]) -> Result<std::collections::BTreeMap<String, serde_json::Value>, QolipError> {
+        let rows = sqlx::query_as::<_, (String, serde_json::Value)>(concat!(
+            "WITH unavailable AS (", include_str!("postgres_qolip/unavailable_molds.sql"),
+            "), ", include_str!("postgres_qolip/mold_context.sql")
+        ))
+            .bind(codes).fetch_all(&self.pool).await.map_err(reworks::storage_error)?;
+        Ok(rows.into_iter().collect())
     }
 
     async fn checkout_product_names(

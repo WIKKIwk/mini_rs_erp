@@ -115,7 +115,7 @@ pub async fn production_map_qolip_validate(
             "ok": true,
             "qolip": {
                 "qolip_code": spec.qolip_code,
-                "color": spec.color,
+                "color": required_qolips.iter().find(|m| m.qolip_code.eq_ignore_ascii_case(&spec.qolip_code)).map(|m| &m.color),
                 "required_qolip_codes": required_qolip_codes,
                 "required_qolip_count": required_qolip_count,
                 "required_qolips": required_qolips_payload,

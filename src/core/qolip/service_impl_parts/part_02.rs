@@ -134,7 +134,7 @@ impl QolipService {
     ) -> Result<Vec<QolipCheckout>, QolipError> {
         let status = status.trim();
         let status = if status.is_empty() { "open" } else { status };
-        let limit = limit.clamp(1, 200);
+        let limit = if status == "open" && limit == usize::MAX { i64::MAX as usize } else { limit.clamp(1, 200) };
         if block.is_some() {
             return self.store.checkouts(block, None, status, limit).await;
         }
@@ -149,6 +149,12 @@ impl QolipService {
         self.store
             .checkouts(None, Some(&allowed), status, limit)
             .await
+    }
+
+    pub(crate) async fn mold_context(&self, visible_codes: &[String]) -> Result<std::collections::BTreeMap<String, serde_json::Value>, QolipError> {
+        if visible_codes.is_empty() { return Ok(Default::default()); }
+        let keys = visible_codes.iter().map(|v| v.trim().to_lowercase()).collect::<Vec<_>>();
+        self.store.mold_context(&keys).await
     }
 
     pub(crate) async fn checkout_product_names(

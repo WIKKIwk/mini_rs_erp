@@ -150,3 +150,14 @@ pub(crate) fn validate_codes(add: &[QolipMoldDraft], remove: &[String]) -> Resul
     }
     Ok(())
 }
+
+/// Both maps are keyed by canonical physical code. Missing means not used by this product.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QolipRecipe {
+    pub item_code: String,
+    pub set_id: String,
+    pub fingerprint: String,
+    pub previous: std::collections::BTreeMap<String, String>,
+    pub colors: std::collections::BTreeMap<String, String>,
+}

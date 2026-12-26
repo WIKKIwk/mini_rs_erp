@@ -63,10 +63,13 @@ pub async fn scan(
         }
     }
 
+    let molds = state.qolip.mold_context(&[spec.qolip_code.clone()]).await.map_err(qolip_error)?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "kind": "qolip",
         "product": {
+            "mold": molds.get(&spec.qolip_code.trim().to_lowercase()),
+            "qolip_set_id": spec.set_id(),
             "code": spec.item_code,
             "name": spec.item_name,
             "item_group": spec.item_group,
@@ -220,11 +223,16 @@ pub async fn code_qr_print(
         .ok_or_else(|| bad_request("qolip_code_not_found"))?;
     ensure_qolip_owner_access(&state, &principal, &spec).await?;
     let client_print = input.print_transport.trim().eq_ignore_ascii_case("offline");
+    let molds = state.qolip.mold_context(&[spec.qolip_code.clone()]).await.map_err(qolip_error)?;
+    let label = molds.get(&spec.qolip_code.trim().to_lowercase())
+        .and_then(|m| m["set_name"].as_str().filter(|v| !v.is_empty())
+            .or_else(|| m["set_id"].as_str().filter(|v| !v.is_empty())))
+        .unwrap_or(&spec.item_name);
     let print_request = ProgressLabelPrintRequest {
         driver_url: input.driver_url,
         qr_payload: spec.qolip_code.clone(),
         item_code: spec.qolip_code.clone(),
-        item_name: spec.item_name.clone(),
+        item_name: label.to_owned(),
         apparatus: String::new(),
         apparatus_display_name: String::new(),
         customer_name: String::new(),

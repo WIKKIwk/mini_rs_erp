@@ -62,6 +62,12 @@ pub async fn sets(
                 .map_err(qolip_error)?;
             state.qolip.mark_unavailable_sets(sets.iter_mut().map(|set| &mut set.snapshot))
                 .await.map_err(qolip_error)?;
+            let codes = sets.iter().flat_map(|s| s.snapshot.members.iter().map(|m| m.qolip_code.clone())).collect::<Vec<_>>();
+            let contexts = state.qolip.mold_context(&codes).await.map_err(qolip_error)?;
+            let mut sets = serde_json::json!(sets);
+            for entry in sets.as_array_mut().into_iter().flatten() {
+                add_member_context(entry, &contexts);
+            }
             Ok(Json(serde_json::json!({
                 "ok": true, "sets": sets, "storage_revision": storage_revision
             })))
@@ -110,4 +116,11 @@ pub async fn product_molds(
     let codes = input.changes.iter().map(|change| change.item_code.clone()).collect();
     let delta = catalog_delta::after_write(&state, &principal, codes).await;
     Ok(Json(serde_json::json!({"ok": true, "catalog_delta": delta})))
+}
+
+pub(super) fn add_member_context(set: &mut serde_json::Value, contexts: &std::collections::BTreeMap<String, serde_json::Value>) {
+    for row in set["members"].as_array_mut().into_iter().flatten() {
+        let key = row["qolip_code"].as_str().unwrap_or_default().trim().to_lowercase();
+        if let Some(mold) = contexts.get(&key) { row["mold"] = mold.clone(); }
+    }
 }

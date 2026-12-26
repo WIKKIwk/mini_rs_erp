@@ -76,16 +76,18 @@ async fn read(
         };
         let (image, cover) = images.get(&code).cloned().unwrap_or_default();
         let cover = super::catalog::cover_image_url(&code, &cover);
+        let name = first.name.clone();
+        let products = products.into_iter().map(|product| QolipProductResponse {
+            product, order_image_order_id: image.clone(), cover_image_url: cover.clone(),
+        }).collect::<Vec<_>>();
+        let products = super::with_molds(state, products).await?;
         upserts.push(serde_json::json!({
             "id": format!("qp1.{}", URL_SAFE_NO_PAD.encode(code.as_bytes())),
-            "name": first.name,
+            "name": name,
             "order_image_order_id": image,
             "cover_image_url": cover,
             "information_status": information.get(&code).copied().unwrap_or_default(),
-            "products": products.into_iter().map(|product| QolipProductResponse {
-                product, order_image_order_id: image.clone(),
-                cover_image_url: cover.clone(),
-            }).collect::<Vec<_>>(),
+            "products": products,
         }));
     }
     Ok(serde_json::json!({"upserts": upserts, "removed_ids": removed}))

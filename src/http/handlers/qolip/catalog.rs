@@ -200,6 +200,7 @@ pub async fn catalog_detail(
             cover_image_url: cover.clone(),
         })
         .collect::<Vec<_>>();
+    let products = super::with_molds(&state, products).await.map_err(qolip_error)?;
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(serde_json::json!({

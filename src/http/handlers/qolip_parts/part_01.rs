@@ -245,6 +245,7 @@ pub async fn products(
             }
         })
         .collect::<Vec<_>>();
+    let products = with_molds(&state, products).await.map_err(qolip_error)?;
     let mut payload = serde_json::json!({"ok": true, "products": products});
     if let Some(storage_revision) = storage_revision {
         payload["placement_filtered"] = serde_json::json!(true);
@@ -424,7 +425,7 @@ pub async fn locations(
                     for block in assigned {
                         locations.extend(state.qolip.locations(&block.name).await.map_err(qolip_error)?);
                     }
-                    let locations = visible_qolip_locations(&state, &principal, locations).await?;
+                    let locations = with_molds(&state, visible_qolip_locations(&state, &principal, locations).await?).await.map_err(qolip_error)?;
                     return Ok(Json(serde_json::json!({"ok": true, "locations": locations})));
                 }
             }
@@ -433,7 +434,7 @@ pub async fn locations(
                 None => block_query,
             };
             let locations = state.qolip.locations(&block).await.map_err(qolip_error)?;
-            let locations = visible_qolip_locations(&state, &principal, locations).await?;
+            let locations = with_molds(&state, visible_qolip_locations(&state, &principal, locations).await?).await.map_err(qolip_error)?;
             Ok(Json(serde_json::json!({
                 "ok": true,
                 "locations": locations,

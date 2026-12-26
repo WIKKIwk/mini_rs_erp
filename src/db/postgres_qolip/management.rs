@@ -69,9 +69,11 @@ async fn read_sets(
         by_set.entry(spec.set_id()).or_default().push(spec);
     }
     let products = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT link.set_id, item.code, item.name
-         FROM mini_qolip_set_products link JOIN mini_items item ON item.code = link.item_code
-         WHERE link.set_id = ANY($1)
+        "SELECT DISTINCT spec.qolip_set_id, item.code, item.name
+         FROM mini_qolip_product_specs spec
+         JOIN mini_qolip_effective_product_molds link ON link.qolip_code = spec.qolip_code
+         JOIN mini_items item ON item.code = link.item_code
+         WHERE spec.qolip_set_id = ANY($1)
          ORDER BY 1, 2",
     )
     .bind(&ids)
@@ -420,3 +422,7 @@ pub(super) async fn edit_products(
     tx.commit().await.map_err(super::reworks::storage_error)?;
     Ok(())
 }
+
+#[path = "recipe.rs"]
+mod recipe;
+pub(super) use recipe::save_recipe;

@@ -268,7 +268,7 @@ async fn validate_qolip_set_with_confirmation_tx(
     let mut rows = sqlx::query_as::<_, (String, String, String, i32, String, bool)>(
         "SELECT spec.qolip_code, COALESCE(spec.qolip_set_id, ''),
                 COALESCE(spec.payload_json->>'warehouse', ''), spec.size,
-                COALESCE(spec.payload_json->>'color', ''), effective.is_extension
+                COALESCE(spec.payload_json->'ink_by_product'->>effective.item_code_key, spec.payload_json->>'color', ''), effective.is_extension
          FROM mini_qolip_product_specs spec
          JOIN mini_qolip_effective_product_molds effective ON effective.qolip_code = spec.qolip_code
          WHERE effective.item_code_key = lower(btrim($1))
@@ -355,15 +355,21 @@ async fn validate_common_set_tx(
         .filter_map(serde_json::Value::as_str).map(|code| code.trim().to_lowercase())
         .collect::<std::collections::BTreeSet<_>>();
     for product in products {
-        let rows = sqlx::query_as::<_, (String,String,bool)>(
-            "SELECT spec.qolip_code, COALESCE(spec.qolip_set_id,''), effective.is_extension
+        let rows = sqlx::query_as::<_, (String,String,bool,bool)>(
+            "SELECT spec.qolip_code, COALESCE(spec.qolip_set_id,''), effective.is_extension,
+                    COALESCE(spec.payload_json->'ink_by_product'->>($1::text), spec.payload_json->>'color', '') =
+                    COALESCE(spec.payload_json->'ink_by_product'->>lower(btrim($2)), spec.payload_json->>'color', '')
              FROM mini_qolip_product_specs spec JOIN mini_qolip_effective_product_molds effective ON effective.qolip_code=spec.qolip_code
              WHERE effective.item_code_key=$1 ORDER BY lower(spec.qolip_code) FOR SHARE OF spec",
-        ).bind(&product).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-        let has_base = rows.iter().any(|(_,_,extension)| !extension);
-        let selected_base = rows.iter().any(|(_,set,extension)| !extension && set == selected_set);
-        let codes = rows.into_iter().filter(|(_,set,extension)| *extension || set == selected_set)
-            .map(|(code,_,_)| code.trim().to_lowercase()).collect::<std::collections::BTreeSet<_>>();
+        ).bind(&product).bind(primary).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+        let has_base = rows.iter().any(|(_,_,extension,_)| !extension);
+        let selected_base = rows.iter().any(|(_,set,extension,_)| !extension && set == selected_set);
+        let mut codes = std::collections::BTreeSet::new();
+        for (code, set, extension, same_ink) in rows {
+            if !extension && set != selected_set { continue; }
+            if !same_ink { return Err(ProductionMapError::QolipSetChanged); }
+            codes.insert(code.trim().to_lowercase());
+        }
         if codes != expected || (has_base && !selected_base) { return Err(ProductionMapError::QolipSetChanged); }
     }
     Ok(())

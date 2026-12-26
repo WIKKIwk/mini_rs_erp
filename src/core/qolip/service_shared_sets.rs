@@ -90,16 +90,18 @@ impl QolipService {
             }
         }
         let first = all.first().ok_or(QolipError::ProductNotFound)?;
-        let codes = |specs: Vec<&QolipProductSpec>| specs.into_iter()
-            .map(|s| s.qolip_code.trim().to_lowercase()).collect::<std::collections::BTreeSet<_>>();
+        // A common run can use only one ink per physical plate.
+        let recipe = |specs: Vec<&QolipProductSpec>| specs.into_iter()
+            .map(|s| (s.qolip_code.trim().to_lowercase(), s.color.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let mut accepted = std::collections::BTreeSet::new();
         for candidate in first {
             let selected = selected_product_specs(first, &candidate.qolip_code);
-            let expected = codes(selected);
+            let expected = recipe(selected);
             if all.iter().skip(1).all(|specs| {
                 specs.iter().any(|s| s.qolip_code.eq_ignore_ascii_case(&candidate.qolip_code)) &&
-                codes(selected_product_specs(specs, &candidate.qolip_code)) == expected
-            }) { accepted.extend(expected); }
+                recipe(selected_product_specs(specs, &candidate.qolip_code)) == expected
+            }) { accepted.extend(expected.into_keys()); }
         }
         if accepted.is_empty() { return Err(QolipError::QolipCodeMismatch); }
         Ok(first.iter().filter(|s| accepted.contains(&s.qolip_code.trim().to_lowercase())).cloned().collect())
