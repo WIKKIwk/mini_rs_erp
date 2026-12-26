@@ -326,3 +326,6 @@ async fn check_print_handoff(pool: sqlx::PgPool) {
 
 #[path = "material_returns.rs"]
 mod material_returns;
+
+#[path = "rezka_cards.rs"]
+mod rezka_cards;

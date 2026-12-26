@@ -137,16 +137,118 @@ impl ProductionMapService {
         &self,
         prepared: PreparedApparatusQueueAction,
     ) -> Result<ApparatusQueueActionResult, ProductionMapError> {
-        self.commit_prepared_queue_action_with_raw_material_stock(
-            prepared,
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
-        .await
+        // A detached preparation must still satisfy its original revision.
+        // Only a live request holding the queue guard may rebuild its intent.
+        if prepared.rezka_card.is_some() && prepared.progress_event.is_none() {
+            return self.commit_rezka_card(prepared, 0).await;
+        }
+        self.commit_queue_action_once(prepared, Vec::new(), Vec::new(), None).await
+    }
+
+    pub(crate) async fn commit_guarded_queue_action(
+        &self,
+        prepared: PreparedApparatusQueueAction,
+    ) -> Result<ApparatusQueueActionResult, ProductionMapError> {
+        if let Some(card) = &prepared.rezka_card {
+            let budget = card.rezka_expected_kadr_counts.len().clamp(10, 64);
+            return self.commit_rezka_card(prepared, budget).await;
+        }
+        self.commit_prepared_queue_action(prepared).await
     }
 
     pub(crate) async fn commit_prepared_queue_action_with_raw_material_stock(
+        &self,
+        prepared: PreparedApparatusQueueAction,
+        raw_material_stock_transitions: Vec<RawMaterialStockTransition>,
+        qolip_checkouts: Vec<crate::core::qolip::QolipCheckout>,
+        returned_paint_report: Option<crate::core::returned_paint::ReturnedPaintRequest>,
+    ) -> Result<ApparatusQueueActionResult, ProductionMapError> {
+        if prepared.rezka_card.is_some() {
+            if !raw_material_stock_transitions.is_empty() || !qolip_checkouts.is_empty()
+                || returned_paint_report.is_some() || prepared.print_preflight_hold_id.is_some()
+            {
+                return Err(ProductionMapError::ProgressInputInvalid);
+            }
+            return self.commit_guarded_queue_action(prepared).await;
+        }
+        self.commit_queue_action_once(prepared, raw_material_stock_transitions,
+            qolip_checkouts, returned_paint_report).await
+    }
+
+    async fn commit_rezka_card(
+        &self,
+        mut prepared: PreparedApparatusQueueAction,
+        mut retries: usize,
+    ) -> Result<ApparatusQueueActionResult, ProductionMapError> {
+        let card = prepared.rezka_card.take().ok_or(ProductionMapError::ProgressInputInvalid)?;
+        let event = &prepared.event;
+        let station = prepared.apparatus.clone();
+        let order = event.order_id.clone();
+        let actor = event.actor.clone();
+        let assigned = event.assigned_apparatus.clone();
+        let session_id = event.payload_json["rezka_expected_session_id"].clone();
+        let bobina = event.payload_json["rezka_expected_bobina_mode"].clone();
+        let use_paddon = event.payload_json["use_active_paddon"].as_bool() == Some(true);
+        // The DB compares the report revision under FOR UPDATE. Only re-prepare
+        // after a known, rolled-back version race, never after an ambiguous error.
+        loop {
+            let previous_count = prepared.rezka_saved_count;
+            let witness = &prepared.event.payload_json;
+            if witness["rezka_expected_session_id"] != session_id || !session_id.is_string() {
+                return Err(ProductionMapError::RezkaOutputCycleConflict);
+            }
+            let revision = witness["rezka_expected_output_revision"].as_u64().unwrap_or(0);
+            if prepared.progress_event.is_none() {
+                // No write, schedule change, live notification or print on replay.
+                let current = self.store.active_order_run_session(&station, &order).await?
+                    .ok_or(ProductionMapError::RezkaOutputCycleConflict)?;
+                if session_id == current.session_id
+                    && current.payload_json["rezka_output_revision"].as_u64().unwrap_or(0) == revision
+                    && current.status == OrderRunStatus::Active
+                {
+                    return Ok(ApparatusQueueActionResult {
+                        states: prepared.states,
+                        order_status: self.order_status_detail(&order).await?,
+                        order_control: None,
+                        session: Some(current),
+                        progress_event: None,
+                        progress_batch: None,
+                        progress_batches: Vec::new(),
+                        raw_material_stock_warehouses: Vec::new(),
+                        raw_material_stock_committed: false,
+                    });
+                }
+            } else {
+                if witness["rezka_expected_bobina_mode"] != bobina {
+                    return Err(ProductionMapError::RezkaOutputCycleConflict);
+                }
+                match self.commit_queue_action_once(prepared, Vec::new(), Vec::new(), None).await {
+                    Err(ProductionMapError::RezkaOutputCycleConflict) => {}
+                    result => return result,
+                }
+            }
+            if retries == 0 {
+                return Err(ProductionMapError::RezkaOutputCycleConflict);
+            }
+            retries -= 1;
+            prepared = self.prepare_apparatus_queue_action_with_progress(
+                &station, &order, queue_state::ApparatusQueueAction::RollComplete,
+                &assigned, actor.clone(), (*card).clone(),
+            ).await?;
+            // A correction also advances the revision, but does not add a slot.
+            // Accept only intervening inserts in this same validated cycle.
+            let next = prepared.event.payload_json["rezka_expected_output_revision"].as_u64().unwrap_or(0);
+            let added = prepared.rezka_saved_count.saturating_sub(previous_count);
+            if added == 0 || next.checked_sub(revision) != Some(added as u64) {
+                return Err(ProductionMapError::RezkaOutputCycleConflict);
+            }
+            if use_paddon {
+                prepared.attach_active_paddon();
+            }
+        }
+    }
+
+    async fn commit_queue_action_once(
         &self,
         mut prepared: PreparedApparatusQueueAction,
         raw_material_stock_transitions: Vec<RawMaterialStockTransition>,

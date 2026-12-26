@@ -414,6 +414,6 @@ impl ProductionMapService {
                 ..request
             })
             .await?;
-        self.commit_prepared_queue_action(prepared).await
+        self.commit_guarded_queue_action(prepared).await
     }
 }

@@ -23,7 +23,7 @@ impl ProductionMapService {
                 progress,
             )
             .await?;
-        self.commit_prepared_queue_action(prepared).await
+        self.commit_guarded_queue_action(prepared).await
     }
 
     pub async fn qolip_validation_required_for_action(

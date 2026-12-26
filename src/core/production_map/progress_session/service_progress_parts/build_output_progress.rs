@@ -102,9 +102,19 @@ impl ProductionMapService {
             let mut values: Vec<_> = (0..output_identities.len()).map(|_| ProgressOutputValue {
                 quantity: None, metrics: ProgressMetrics::default(), issue_note: String::new(),
             }).collect();
-            if !report.as_ref().is_some_and(|report| report.is_saved(index - 1)) {
-                values[index - 1] = value;
+            // prepare() checked the cycle, layout and the entire normalized input.
+            // An existing slot (including an issue without a QR) is a read receipt.
+            if report.as_ref().is_some_and(|report| report.is_saved(index - 1)) {
+                return Ok(QueueProgressRecords {
+                    session: Some(session),
+                    progress_event: None,
+                    progress_batch: None,
+                    progress_batches: Vec::new(),
+                    progress_batch_updates: Vec::new(),
+                    opening_wip_batch_updates: Vec::new(),
+                });
             }
+            values[index - 1] = value;
             values
         } else {
             progress_values_for_outputs(

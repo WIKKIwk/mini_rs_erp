@@ -17,6 +17,9 @@ pub(super) struct QueueProgressRecords {
 }
 
 pub struct PreparedApparatusQueueAction {
+    // Only individual Rezka saves can be revalidated after a concurrent frame.
+    pub(super) rezka_card: Option<Box<super::QueueProgressInput>>,
+    pub(super) rezka_saved_count: usize,
     pub(super) apparatus: String,
     pub(super) states: BTreeMap<String, String>,
     pub(super) sequence_updates: BTreeMap<String, Vec<String>>,

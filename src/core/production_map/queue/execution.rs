@@ -347,6 +347,7 @@ impl ProductionMapService {
             && !progress.allow_partial_station_completion;
         let framed_rezka_output = !progress.rezka_frames.is_empty()
             && apparatus::is_rezka_apparatus(&canonical);
+        let rezka_card = progress.rezka_record_frame_index.map(|_| Box::new(progress.clone()));
         let mut progress = if print_preflight_freeze {
             QueueProgressRecords {
                 session: None,
@@ -369,10 +370,12 @@ impl ProductionMapService {
             )
             .await?
         };
-        attach_queue_progress_witnesses(
-            &mut event, &mut progress, framed_rezka_output, order_map.include_bobina_in_net,
-            local_report_submitted, closing_output_batch_id.as_deref(),
-        );
+        if rezka_card.is_none() || progress.progress_event.is_some() {
+            attach_queue_progress_witnesses(
+                &mut event, &mut progress, framed_rezka_output, order_map.include_bobina_in_net,
+                local_report_submitted, closing_output_batch_id.as_deref(),
+            );
+        }
         if freeze_request_safe_stop {
             mark_freeze_request_safe_stop_progress(
                 &mut progress,
@@ -443,6 +446,10 @@ impl ProductionMapService {
             BTreeMap::new()
         };
         let mut prepared = PreparedApparatusQueueAction {
+            rezka_saved_count: active_session.as_ref()
+                .and_then(|s| s.payload_json["rezka_output_report"].as_array())
+                .map_or(0, Vec::len),
+            rezka_card,
             apparatus: storage_key,
             states: serialized_queue_states(parsed),
             sequence_updates,

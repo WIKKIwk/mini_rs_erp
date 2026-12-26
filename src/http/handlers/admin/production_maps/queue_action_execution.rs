@@ -128,14 +128,28 @@ async fn execute_queue_action(
             &order_id,
         ));
     }
+    let result = state
+        .production_maps
+        .commit_prepared_queue_action_with_raw_material_stock(
+            prepared,
+            raw_material_stock_transitions.clone(),
+            qolip_checkouts,
+            returned_paint_report,
+        )
+        .await
+        .map_err(production_map_error)?;
+    let mut result = result;
     // Local cards receive a prepared label only after the business commit.
     // Printer failures retry the saved QR through reprint, never the write.
     let print_requests = if action.records_progress_output()
         && (!recording_rezka_frame || print.print_transport.trim().eq_ignore_ascii_case("offline"))
     {
-        prepared
-            .progress_output_batches()
-            .iter()
+        let batches = if result.progress_batches.is_empty() {
+            result.progress_batch.as_slice()
+        } else {
+            result.progress_batches.as_slice()
+        };
+        batches.iter()
             .map(|batch| ProgressLabelPrintRequest {
                 driver_url: print.driver_url.clone(),
                 qr_payload: batch.qr_payload.clone(),
@@ -192,17 +206,6 @@ async fn execute_queue_action(
     } else {
         Vec::new()
     };
-    let result = state
-        .production_maps
-        .commit_prepared_queue_action_with_raw_material_stock(
-            prepared,
-            raw_material_stock_transitions.clone(),
-            qolip_checkouts,
-            returned_paint_report,
-        )
-        .await
-        .map_err(production_map_error)?;
-    let mut result = result;
     let mut warehouse_stock_update_warehouses =
         std::mem::take(&mut result.raw_material_stock_warehouses);
     if !raw_material_stock_transitions.is_empty() && !result.raw_material_stock_committed {
@@ -314,6 +317,11 @@ async fn execute_queue_action(
         "print": print,
         "prints": prints,
     });
+    if recording_rezka_frame {
+        response["rezka_frame_result"] = serde_json::json!(
+            if result.progress_event.is_some() { "created" } else { "already_saved" }
+        );
+    }
     if let Some(order_control) = order_control {
         response["order_control"] = serde_json::json!(order_control);
     }
