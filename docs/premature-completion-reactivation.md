@@ -64,9 +64,28 @@ without an exact event witness, incomplete merged-cycle provenance) is rejected
 rather than guessed. Newly completed sessions retain the pre-completion
 lineage snapshot for safe continuation of merged cutting runs.
 
-No schema change is required; existing queue/progress receipts and material
-reversal constraints are used. No production database is accessed by development
-verification.
+## Returning unused material when closing again
+
+Apply migration `0266_material_returns` before deploying this flow. A paused
+continuation that has received additional rolls exposes them in
+`control.reclose.return_materials`. The reopening operator confirms that
+these rolls are unused. Send the entire list unchanged as
+`return_confirmation.materials` on `POST /v1/mobile/admin/production-maps/reactivation/reclose`.
+The optional `return_confirmation.comment` accepts up to 500 characters.
+Omit the confirmation when there are no additional rolls.
+
+The same transaction closes the continuation, records the operator and
+comment, unlinks the returned rolls and changes them to `return_pending`.
+The previous production quantities and original input settlement rules still
+apply. A changed list, partial quantity, started session or wrong opener
+rejects the whole transaction. Retries must match the original confirmation.
+
+Material suppliers use `GET /v1/mobile/admin/production-maps/material-returns`
+to list pending rolls within their assigned item groups, including closed
+jobs. After receiving one whole roll, send its `return_id` to
+`POST /v1/mobile/admin/production-maps/material-returns/accept`. This releases
+only that roll to available stock. The two material events have zero quantity
+delta. Repeating an old receipt cannot release a later return of the same roll.
 
 Opening WIP inputs also require a confirmed intake whose current route resolves
 to the exact producing occurrence. The locked intake snapshot participates in

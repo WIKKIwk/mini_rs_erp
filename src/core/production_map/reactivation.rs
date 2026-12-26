@@ -10,6 +10,29 @@ pub struct ReactivationRecloseControl {
     pub token: String,
     pub worker_role: String,
     pub worker_ref: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub return_materials: Vec<ProductionQrRawMaterial>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialReturnConfirmation {
+    pub materials: Vec<ProductionQrRawMaterial>,
+    #[serde(default)]
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingMaterialReturn {
+    pub return_id: String,
+    pub order_id: String,
+    pub apparatus: String,
+    pub barcode: String,
+    pub item_name: String,
+    pub qty: f64,
+    pub uom: String,
+    pub worker: String,
+    pub comment: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +43,8 @@ pub struct ReactivationRecloseTarget {
     pub session_id: String,
     pub stage_node_id: String,
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_confirmation: Option<MaterialReturnConfirmation>,
 }
 
 /// A continuation has no output until its first production cycle. Its
@@ -49,7 +74,13 @@ pub(crate) fn reclose_control(session: &OrderRunSession) -> Option<ReactivationR
         "rezka_active_partial_rolls", "rezka_recorded_kadr_counts", "qolip_code", "qolip_codes", "qolip_set_id", "qolip_set_snapshot", "qolip_confirmation"] {
         if session.payload_json.get(key) != baseline.get(key) { return None; }
     }
+    let original = ProductionQrSessionResources::for_session(&OrderRunSession {
+        payload_json: baseline.clone(), ..session.clone()
+    });
+    let mut return_materials = ProductionQrSessionResources::for_session(session).raw_materials;
+    return_materials.retain(|r| !original.raw_materials.contains(r));
     Some(ReactivationRecloseControl {
+        return_materials,
         session_id: session.session_id.clone(), stage_node_id: session.stage_node_id.clone(),
         token: token.into(), worker_role: session.worker_role.clone(), worker_ref: session.worker_ref.clone(),
     })
@@ -117,13 +148,33 @@ impl ReactivationPreview {
     }
 }
 impl ProductionMapService {
+    pub async fn pending_material_returns(&self, groups: &[String], actor: &QueueActionActor)
+        -> Result<Vec<PendingMaterialReturn>, ProductionMapError> {
+        if actor.role != "material_taminotchi" || actor.ref_.trim().is_empty() {
+            return Err(ProductionMapError::QueueActionNotAllowed);
+        }
+        self.store.pending_material_returns(groups).await
+    }
+
+    pub async fn accept_material_return(&self, id: &str, groups: &[String], actor: &QueueActionActor)
+        -> Result<String, ProductionMapError> {
+        if actor.role != "material_taminotchi" || actor.ref_.trim().is_empty() || id.is_empty() || id.len() > 256 {
+            return Err(ProductionMapError::QueueActionNotAllowed);
+        }
+        let warehouse = self.store.accept_material_return(id, groups, actor).await?;
+        self.notify_live();
+        Ok(warehouse)
+    }
+
     pub async fn reclose_reactivated_work(
         &self, target: &ReactivationRecloseTarget, assigned: &[String], actor: &QueueActionActor,
     ) -> Result<(), ProductionMapError> {
         self.validate_reactivation_selector(&ReactivationSelector {
             apparatus: target.apparatus.clone(), order_id: target.order_id.clone(), batch_id: String::new(),
         }, assigned, actor).await?;
-        if target.token.len() != 64 || target.session_id.is_empty() || target.session_id.len() > 4096
+        if target.return_confirmation.as_ref().is_some_and(|c|
+            c.materials.is_empty() || c.comment.chars().count() > 500 || c.comment.contains('\0'))
+            || target.token.len() != 64 || target.session_id.is_empty() || target.session_id.len() > 4096
             || target.stage_node_id.is_empty() || target.stage_node_id.len() > 512 {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }

@@ -44,6 +44,7 @@ pub(in crate::db::postgres_production_map) async fn execute(
             || receipt.3 != actor.ref_
             || receipt.4 != target.stage_node_id
             || field(&receipt.5, "session_id") != target.session_id
+            || receipt.5["return_confirmation"] != json!(target.return_confirmation)
         {
             return Err(denied());
         }
@@ -56,7 +57,9 @@ pub(in crate::db::postgres_production_map) async fn execute(
         .max_by_key(|s| (s.started_at_unix, s.session_id.clone()))
         .ok_or_else(denied)?;
     let control = reclose_control(&session).ok_or_else(denied)?;
-    if control.session_id != target.session_id
+    if control.return_materials.as_slice() != target.return_confirmation.as_ref()
+        .map(|c| c.materials.as_slice()).unwrap_or_default()
+        || control.session_id != target.session_id
         || control.stage_node_id != target.stage_node_id
         || control.token != target.token
         || control.worker_role != actor.role
@@ -105,6 +108,7 @@ pub(in crate::db::postgres_production_map) async fn execute(
     if originals.iter().any(|a| !assignments.contains(a))
         || assignments.iter().any(|a| {
             !originals.contains(a)
+                && !control.return_materials.iter().any(|r| r.barcode.eq_ignore_ascii_case(field(a, "barcode")))
                 && !operations.iter().any(|op| {
                     field(&a["payload_json"], "layer_remainder_operation_id")
                         == field(op, "operation_id")
@@ -134,17 +138,14 @@ pub(in crate::db::postgres_production_map) async fn execute(
     {
         return Err(denied());
     }
-    let original_resources = ProductionQrSessionResources::for_session(&OrderRunSession {
-        payload_json: checkpoint["payload"].clone(),
-        ..session.clone()
-    });
-    let resources = ProductionQrSessionResources::for_session(&session);
-    if resources
-        .raw_materials
-        .iter()
-        .any(|r| !original_resources.raw_materials.contains(r))
-    {
-        return Err(denied());
+    if let Some(confirmation) = &target.return_confirmation {
+        super::material_returns::request(&mut tx, &session, actor, confirmation,
+            &assignments, originals, &checkpoint).await?;
+        // Returned rolls must not be revived by a later reopening.
+        let mut resources = ProductionQrSessionResources::for_session(&session);
+        resources.raw_materials.retain(|r| !confirmation.materials.contains(r));
+        resources.raw_materials_available = !resources.raw_materials.is_empty();
+        resources.write_to_session(&mut session);
     }
     settle_input(&mut tx, &checkpoint, &session, &operations).await?;
     settle_raw(
@@ -180,7 +181,7 @@ pub(in crate::db::postgres_production_map) async fn execute(
     // Closing this worker's continuation does not complete incoming rolls or
     // an upstream operation reopened while the continuation was paused.
     let to_state = queue_state_after_reclose(&mut tx, &session).await?;
-    let event = ApparatusQueueActionEvent {
+    let mut event = ApparatusQueueActionEvent {
         event_id: event_id.clone(),
         apparatus: target.apparatus.clone(),
         order_id: target.order_id.clone(),
@@ -194,6 +195,9 @@ pub(in crate::db::postgres_production_map) async fn execute(
         payload_json: json!({"event":"reactivation_reclosed_without_work", "session_id":target.session_id,
             "source_session_id":source_id, "token":target.token, "no_new_production":true}),
     };
+    if let Some(confirmation) = &target.return_confirmation {
+        event.payload_json["return_confirmation"] = json!(confirmation);
+    }
     put_queue_action_state_tx(&mut tx, &event).await?;
     insert_queue_action_event_tx(&mut tx, &event).await?;
     update_apparatus_schedule_reservation_status_tx(

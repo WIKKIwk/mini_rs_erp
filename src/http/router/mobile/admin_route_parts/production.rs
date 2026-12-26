@@ -9,6 +9,8 @@ fn production_routes() -> Router<AppState> {
         .route("/v1/mobile/admin/production-maps/reactivation/preview", post(admin::production_map_reactivation_preview))
         .route("/v1/mobile/admin/production-maps/reactivation", post(admin::production_map_reactivation))
         .route("/v1/mobile/admin/production-maps/reactivation/reclose", post(admin::production_map_reactivation_reclose))
+        .route("/v1/mobile/admin/production-maps/material-returns", get(admin::production_maps::pending_material_returns))
+        .route("/v1/mobile/admin/production-maps/material-returns/accept", post(admin::production_maps::accept_material_return))
         .route("/v1/mobile/admin/production-maps/re-pause", post(admin::production_map_re_pause))
         .route("/v1/mobile/admin/production-maps/temporary-pause", post(admin::production_map_temporary_pause))
         .route("/v1/mobile/admin/production-maps/cancel-start", post(admin::production_maps::production_map_cancel_start))

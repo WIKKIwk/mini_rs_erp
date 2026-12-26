@@ -159,7 +159,10 @@ pub async fn production_map_reactivation_reclose(
     let assigned = state.principal_assigned_apparatus(&principal).await;
     state.production_maps.reclose_reactivated_work(&target, &assigned, &queue_action_actor(&principal))
         .await.map_err(production_map_error)?;
-    if let Ok(barcodes) = raw_material_barcodes_for_order_apparatus(&state, &target.order_id, &target.apparatus).await {
+    if let Ok(mut barcodes) = raw_material_barcodes_for_order_apparatus(&state, &target.order_id, &target.apparatus).await {
+        if let Some(confirmation) = &target.return_confirmation {
+            barcodes.extend(confirmation.materials.iter().map(|m| m.barcode.clone()));
+        }
         let mut warehouses = std::collections::BTreeSet::new();
         for barcode in barcodes {
             if let Ok(Some(stock)) = state.gscale.raw_material_stock_by_barcode(&barcode).await {
@@ -168,6 +171,33 @@ pub async fn production_map_reactivation_reclose(
         }
         for warehouse in warehouses { state.warehouse_events.notify_updated(&warehouse, "raw_material_stock"); }
     }
+    Ok(reactivation_ack(&state))
+}
+
+async fn return_scope(state: &AppState, headers: &HeaderMap) -> Result<(crate::core::production_map::QueueActionActor, Vec<String>), AdminError> {
+    let principal = authorize_capability(state, headers, Capability::RawMaterialAssign).await?;
+    if principal.role != PrincipalRole::MaterialTaminotchi { return Err(forbidden()); }
+    let groups = state.admin.principal_assigned_item_group_scope(&principal).await
+        .map_err(|_| server_error("material return scope failed"))?
+        .into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+    Ok((queue_action_actor(&principal), groups))
+}
+
+pub async fn pending_material_returns(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, AdminError> {
+    let (actor, groups) = return_scope(&state, &headers).await?;
+    let rows = state.production_maps.pending_material_returns(&groups, &actor).await.map_err(production_map_error)?;
+    Ok(json_response(serde_json::json!({"returns": rows})))
+}
+
+pub async fn accept_material_return(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Result<Response, AdminError> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Acceptance { return_id: String }
+    let (actor, groups) = return_scope(&state, &headers).await?;
+    let input: Acceptance = parse_json(&body)?;
+    let warehouse = state.production_maps.accept_material_return(&input.return_id, &groups, &actor)
+        .await.map_err(production_map_error)?;
+    state.warehouse_events.notify_updated(&warehouse, "raw_material_stock");
     Ok(reactivation_ack(&state))
 }
 

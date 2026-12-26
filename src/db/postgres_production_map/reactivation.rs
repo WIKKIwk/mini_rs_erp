@@ -13,6 +13,7 @@ use crate::core::production_map::{cancel_start::checkpoint_token, reactivation::
 use sqlx::{Postgres, Transaction};
 use std::collections::BTreeSet;
 pub(super) mod reclose;
+pub(super) mod material_returns;
 
 struct Prepared {
     target: ReactivationTarget,

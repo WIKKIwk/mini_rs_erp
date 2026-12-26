@@ -63,6 +63,12 @@ macro_rules! postgres_map_catalog {
             ) -> Result<crate::core::production_map::LaminationSettings, ProductionMapError> {
                 lamination_settings::update(&self.pool, patch, actor).await
             }
+            async fn pending_material_returns(&self, groups: &[String]) -> Result<Vec<crate::core::production_map::PendingMaterialReturn>, ProductionMapError> {
+                reactivation::material_returns::pending(self, groups).await
+            }
+            async fn accept_material_return(&self, id: &str, groups: &[String], actor: &QueueActionActor) -> Result<String, ProductionMapError> {
+                reactivation::material_returns::accept(self, id, groups, actor).await
+            }
             async fn reclose_reactivated_work(&self, target: &crate::core::production_map::ReactivationRecloseTarget, actor: &QueueActionActor, assigned: &[String]) -> Result<(), ProductionMapError> {
                 reactivation::reclose::execute(self, target, actor, assigned).await
             }

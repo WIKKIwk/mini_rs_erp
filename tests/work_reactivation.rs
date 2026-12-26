@@ -319,7 +319,7 @@ impl Fixture {
     }
     async fn reclose_target(&self) -> ReactivationRecloseTarget {
         let session = self.store.active_order_run_session(self.apparatus, &self.order).await.unwrap().unwrap();
-        ReactivationRecloseTarget { apparatus: self.apparatus.into(), order_id: self.order.clone(),
+        ReactivationRecloseTarget { return_confirmation: None, apparatus: self.apparatus.into(), order_id: self.order.clone(),
             session_id: session.session_id, stage_node_id: session.stage_node_id,
             token: session.payload_json["reactivation_token"].as_str().unwrap().into() }
     }

@@ -80,7 +80,7 @@ pub use scanned_wip::{production_map_scanned_wips, production_map_return_scanned
 pub use cancel_start::production_map_cancel_start;
 pub use temporary_pause::production_map_temporary_pause;
 mod reactivation;
-pub use reactivation::{production_map_reactivation, production_map_reactivation_preview, production_map_reactivation_reclose};
+pub use reactivation::{pending_material_returns, accept_material_return, production_map_reactivation, production_map_reactivation_preview, production_map_reactivation_reclose};
 pub use re_pause::production_map_re_pause;
 mod raw_material_details;
 mod material_link_requests;

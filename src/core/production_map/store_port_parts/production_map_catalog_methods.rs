@@ -428,6 +428,12 @@ macro_rules! production_map_catalog_methods {
             ) -> StoreResult<()> {
                 Err(ProductionMapError::QueueActionNotAllowed)
             }
+            async fn pending_material_returns(&self, _groups: &[String]) -> StoreResult<Vec<super::PendingMaterialReturn>> {
+                Err(ProductionMapError::QueueActionNotAllowed)
+            }
+            async fn accept_material_return(&self, _id: &str, _groups: &[String], _actor: &QueueActionActor) -> StoreResult<String> {
+                Err(ProductionMapError::QueueActionNotAllowed)
+            }
             async fn reclose_reactivated_work(&self, _target: &super::ReactivationRecloseTarget, _actor: &QueueActionActor, _assigned: &[String]) -> StoreResult<()> {
                 Err(ProductionMapError::QueueActionNotAllowed)
             }

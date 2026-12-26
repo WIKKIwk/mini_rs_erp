@@ -67,17 +67,21 @@ async fn call(router: &Router, token: &str, path: &str, body: Value) -> (StatusC
     (status, serde_json::from_slice(&data).unwrap())
 }
 
-async fn receive_extra_roll(f: &Fixture) {
+async fn receive_extra_roll(f: &Fixture, receiver: &str) {
     sqlx::raw_sql(r#"
         INSERT INTO mini_item_groups(name,parent_item_group,is_group) VALUES ('Film','All Item Groups',false);
         INSERT INTO mini_items(code,name,item_group,uom) VALUES ('FILM','Film','Film','kg');
         INSERT INTO mini_raw_material_stock(id,warehouse,item_code,item_name,barcode,qty,uom,status,source_receipt_id)
         VALUES ('film-1','Raw','FILM','Film','PRINT-ROLL',11,'kg','available','receipt-1');
     "#).execute(&f.pool).await.unwrap();
+    receive_assigned_roll(f, receiver, "PRINT-ROLL").await;
+}
+
+async fn receive_assigned_roll(f: &Fixture, receiver: &str, barcode: &str) {
     let input = RawMaterialAssignmentInput {
         order_id: f.order.clone(),
-        apparatus: PRESS.into(),
-        barcode: "PRINT-ROLL".into(),
+        apparatus: f.apparatus.into(),
+        barcode: barcode.into(),
         item_code: "FILM".into(),
         item_name: "Film".into(),
         item_group: "Film".into(),
@@ -97,10 +101,10 @@ async fn receive_extra_roll(f: &Fixture) {
     f.service
         .receive_raw_material_for_active_order(
             input,
-            &[PRESS.into()],
+            &[f.apparatus.into()],
             &QueueActionActor {
                 role: "aparatchi".into(),
-                ref_: "next-operator".into(),
+                ref_: receiver.into(),
                 display_name: "next-operator".into(),
             },
         )
@@ -108,7 +112,7 @@ async fn receive_extra_roll(f: &Fixture) {
         .unwrap();
     let paused = f
         .store
-        .active_order_run_session(PRESS, &f.order)
+        .active_order_run_session(f.apparatus, &f.order)
         .await
         .unwrap()
         .unwrap();
@@ -217,7 +221,7 @@ async fn check_print_handoff(pool: sqlx::PgPool) {
         .put_apparatus_sequence(PRESS, vec![f.order.clone(), other_order])
         .await
         .unwrap();
-    receive_extra_roll(&f).await;
+    receive_extra_roll(&f, "next-operator").await;
     f.service
         .update_qolip_start_settings(
             true,
@@ -319,3 +323,6 @@ async fn check_print_handoff(pool: sqlx::PgPool) {
             .fetch_all(&pool).await.unwrap();
     assert_eq!(issued, ["next-operator"]);
 }
+
+#[path = "material_returns.rs"]
+mod material_returns;

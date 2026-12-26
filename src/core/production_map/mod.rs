@@ -36,7 +36,7 @@ pub use cancel_start::CancelStartControl;
 pub(crate) mod scanned_wip;
 pub use scanned_wip::{ScannedWipInput, ScannedWipReturn};
 pub(crate) mod reactivation;
-pub use reactivation::{ReactivationSelector, ReactivationTarget, ReactivationPreview, ReactivationRecloseControl, ReactivationRecloseTarget};
+pub use reactivation::{ReactivationSelector, ReactivationTarget, ReactivationPreview, ReactivationRecloseControl, ReactivationRecloseTarget, MaterialReturnConfirmation, PendingMaterialReturn};
 mod print_preflight;
 mod qolip_start;
 pub use qolip_start::{AutomaticQolipConfirmation, QolipStartSettings, automatic_qolip_set_fingerprint};

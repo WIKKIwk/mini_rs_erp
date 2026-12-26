@@ -242,7 +242,17 @@ pub async fn insert_raw_material_event_tx(
              source_line_ref, correlation_id, payload_json
          )
          VALUES (
-             $1, $2, $3, $4, $5, $6, $7, ($8::double precision)::numeric(24,9), $9,
+             $1,
+             -- The same roll can return to this order after a physical handoff.
+             -- Retries within a handoff still share one ledger entry.
+             CASE WHEN $3 IN ('order_reserved','order_unreserved','usage_started')
+                  THEN $2 || COALESCE((
+                      SELECT ':returned:' || e.event_id FROM mini_raw_material_events e
+                      WHERE e.barcode_key=lower($5) AND e.event_type='return_accepted'
+                        AND e.order_id=$12 AND e.canonical_apparatus_id=$13
+                      ORDER BY e.id DESC LIMIT 1
+                  ), '') ELSE $2 END,
+             $3, $4, $5, $6, $7, ($8::double precision)::numeric(24,9), $9,
              $10, $11, $12, $13, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24
          )
          ON CONFLICT (idempotency_key) DO NOTHING
