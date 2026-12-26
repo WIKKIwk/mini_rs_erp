@@ -221,8 +221,8 @@ fn route_class(batch: &OrderProgressBatch) -> Option<Vec<u8>> {
             .unwrap_or_default()
             .trim()
     };
-    // Every field read by the resolver/actionable_wip participates. Session IDs
-    // are emptiness witnesses; quantity, QR, worker and timestamps are historical.
+    // The resolver needs session presence and producer/consumer equality,
+    // not the identity of each session, worker or QR.
     let mut writer = RouteKeyWriter(Vec::new());
     // Serialize borrowed fields directly, stopping before an oversized binding
     // could allocate an unbounded cache key or clone its arbitrary JSON payload.
@@ -237,10 +237,15 @@ fn route_class(batch: &OrderProgressBatch) -> Option<Vec<u8>> {
             batch.current_apparatus.trim(),
             batch.used_by_apparatus.trim(),
             !batch.used_by_session_id.trim().is_empty(),
+            batch.used_by_session_id.trim() == batch.session_id.trim(),
             batch.processed_by_apparatus.trim(),
             !batch.processed_by_session_id.trim().is_empty(),
             field("stage_node_id"),
             field("next_stage_node_id"),
+            batch
+                .payload_json
+                .get("next_stage_node_id")
+                .is_some_and(|id| !id.is_string()),
             batch.payload_json.get("wip_route_binding").is_some(),
             batch.payload_json.get("wip_route_binding"),
         ),

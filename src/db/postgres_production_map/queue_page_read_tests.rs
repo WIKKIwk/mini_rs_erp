@@ -66,6 +66,38 @@ async fn queue_page_batches_keep_visible_rows_and_all_distinct_peer_routes() {
             .collect::<BTreeSet<_>>()
     };
     assert_eq!(routes(&all[&peer.id]), routes(&page[&peer.id]));
+    // Two otherwise identical unpinned inputs must not share a route
+    // representative when one claims its own producing session.
+    for (index, producer) in ["cut-run", "print-run"].iter().enumerate() {
+        let mut roll = original_batch();
+        roll.batch_id = format!("legacy-{index}");
+        roll.qr_payload = format!("{:024X}", 200 + index);
+        roll.session_id = (*producer).into();
+        roll.wip_status = OrderProgressBatchWipStatus::InUse;
+        roll.used_by_session_id = "cut-run".into();
+        roll.used_by_apparatus = CUT.into();
+        roll.next_apparatus.clear();
+        roll.payload_json["next_stage_node_id"] = serde_json::json!("");
+        store.put_order_progress_batch(roll).await.unwrap();
+    }
+    let page = store
+        .queue_control_batches(
+            std::slice::from_ref(&visible.id),
+            std::slice::from_ref(&peer.id),
+        )
+        .await
+        .unwrap();
+    let legacy = page[&peer.id]
+        .iter()
+        .filter(|row| row.batch_id.starts_with("legacy-"))
+        .collect::<Vec<_>>();
+    assert_eq!(legacy.len(), 2);
+    for row in legacy {
+        assert_eq!(
+            resolve_wip_input_route(&peer, row).is_ok(),
+            row.session_id != row.used_by_session_id
+        );
+    }
     cleanup(pool, store, admin, name).await;
 }
 

@@ -226,6 +226,7 @@ pub(super) async fn read_queue_batches(
                  peer.canonical_apparatus_id, peer.canonical_next_apparatus_id,
                  peer.canonical_current_apparatus_id, peer.canonical_used_by_apparatus_id,
                  peer.used_by_session_id, peer.canonical_processed_by_apparatus_id,
+                 (btrim(peer.used_by_session_id) = btrim(peer.session_id)),
                  peer.processed_by_session_id, peer.payload_json->'stage_node_id',
                  peer.payload_json->'next_stage_node_id', peer.payload_json->'wip_route_binding'
     )";

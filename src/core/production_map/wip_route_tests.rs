@@ -151,6 +151,73 @@ fn missing_destination_from_map_extension_remains_supported_with_exact_source() 
 }
 
 #[test]
+fn legacy_mounted_roll_without_destination_keeps_only_its_proven_consumer() {
+    let mut b = batch();
+    b.next_apparatus.clear();
+    b.payload_json["next_stage_node_id"] = json!("");
+    b.wip_status = OrderProgressBatchWipStatus::InUse;
+    b.used_by_session_id = "cut-session".into();
+    b.used_by_apparatus = CUT2.into();
+    let original = b.clone();
+    let route = resolve_wip_input_route(&map(), &b).unwrap();
+    assert_eq!(route.source_stage_node_id, "lam1");
+    assert_eq!(route.stage_node_id, "apparatus_7");
+    assert_eq!(b, original);
+    let graph = map();
+    let cached = chain::ProjectionMap::new(&graph);
+    assert_eq!(cached.route(&b).unwrap(), route);
+
+    let mut split = map();
+    split.nodes[3].alternative_group_id.clear();
+    assert_eq!(
+        resolve_wip_input_route(&split, &b),
+        Err(ProductionMapError::WipRouteAmbiguous)
+    );
+    let mut duplicate = map();
+    duplicate.nodes[2].apparatus_id = CUT2.into();
+    assert_eq!(
+        resolve_wip_input_route(&duplicate, &b),
+        Err(ProductionMapError::WipRouteAmbiguous)
+    );
+    let mut missing = map();
+    missing.nodes[3].apparatus_id = "apparatus:default:other".into();
+    assert_eq!(
+        validate_map_wip_routes(&map(), &missing, &[b.clone()]),
+        Err(ProductionMapError::WipRouteDestinationUnresolved)
+    );
+
+    for case in [
+        "no owner",
+        "no machine",
+        "self",
+        "processed",
+        "dirty",
+        "deleted target",
+        "invalid target",
+        "missing source",
+        "stale pin",
+        "different machine",
+    ] {
+        let mut invalid = b.clone();
+        match case {
+            "no owner" => invalid.used_by_session_id.clear(),
+            "no machine" => invalid.used_by_apparatus.clear(),
+            "self" => invalid.used_by_session_id = invalid.session_id.clone(),
+            "processed" => invalid.wip_status = OrderProgressBatchWipStatus::Processed,
+            "dirty" => invalid.processed_by_session_id = "old".into(),
+            "deleted target" => invalid.payload_json["next_stage_node_id"] = json!("removed"),
+            "invalid target" => invalid.payload_json["next_stage_node_id"] = json!(123),
+            "missing source" => invalid.payload_json["stage_node_id"] = json!(""),
+            "stale pin" => invalid.payload_json["wip_route_binding"] = json!(null),
+            "different machine" => invalid.used_by_apparatus = LAM.into(),
+            _ => unreachable!(),
+        }
+        assert!(resolve_wip_input_route(&map(), &invalid).is_err(), "{case}");
+        assert!(cached.route(&invalid).is_err(), "cached {case}");
+    }
+}
+
+#[test]
 fn route_save_guard_allows_safe_conversion_and_rejects_orphaning() {
     let next = map();
     let mut previous = next.clone();

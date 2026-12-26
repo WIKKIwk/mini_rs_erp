@@ -32,7 +32,11 @@ async fn seed(f: &Fixture, original: &QueueActionActor) -> OrderRunSession {
     assert!(input.produced_qty > 0.0 && !input.qr_payload.is_empty());
     input.wip_status = OrderProgressBatchWipStatus::InUse;
     input.used_by_apparatus = CUT.into();
-    input.used_by_session_id = format!("cut-{}", f.order);
+    // The first frame derives its QR from the numeric stamp in the run ID.
+    input.used_by_session_id = format!(
+        "order-run:10000000000:apparatus-default-asset-010:{}:{}",
+        f.order, original.ref_
+    );
     f.store
         .put_order_progress_batch(input.clone())
         .await
@@ -364,6 +368,92 @@ async fn later_material_event_invalidates_every_cut_resume_without_rewriting_inp
                 .await
                 .unwrap();
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "isolated RE_PAUSE_TEST_DATABASE_URL required"]
+async fn legacy_cut_input_survives_temporary_pause_only_for_the_holding_session() {
+    cross_role_db::isolated("RE_PAUSE_TEST_DATABASE_URL", |pool| async move {
+        let f = Fixture::with_pool(pool.clone()).await;
+        let session = seed(&f, &person(A1)).await;
+        resume(&f, &person(A1)).await;
+        let input = f.batches().await.remove(0);
+        assert!(input.next_apparatus.is_empty());
+        assert!(input.payload_json.get("wip_route_binding").is_none());
+        let controls = f.service.queue_action_controls().await.unwrap();
+        let grant = controls[CUT][&f.order].temporary_pause.as_ref().unwrap();
+        let assigned = [CUT.to_owned()];
+        f.service
+            .temporarily_pause_work(
+                CUT,
+                &f.order,
+                &grant.session_id,
+                &grant.token,
+                &assigned,
+                person(A2),
+            )
+            .await
+            .unwrap();
+        let continue_cut = || {
+            f.service.apply_apparatus_queue_action_with_progress(
+                CUT,
+                &f.order,
+                Action::Resume,
+                &assigned,
+                person(R1),
+                Default::default(),
+            )
+        };
+        for owner in ["foreign-session", session.session_id.as_str()] {
+            sqlx::query("UPDATE mini_progress_batches SET used_by_session_id=$1 WHERE batch_id=$2")
+                .bind(owner)
+                .bind(&input.batch_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let before = rows(&f).await;
+            let result = continue_cut().await;
+            if owner != session.session_id {
+                assert!(result.is_err());
+                assert_eq!(rows(&f).await, before);
+            } else {
+                result.unwrap();
+                assert_eq!(rows(&f).await["batches"], before["batches"]);
+            }
+        }
+        let active = current(&f).await;
+        assert_eq!(active.session_id, session.session_id);
+        assert_eq!(active.worker_ref, R1.1);
+        assert_eq!(active.worker_role, R1.0);
+        let frame = serde_json::from_value(json!({
+            "produced_qty":25.0,"gross_qty":2.5,"bobina_kg":0.5,"diameter":45.0
+        }))
+        .unwrap();
+        let output = f
+            .service
+            .apply_apparatus_queue_action_with_progress(
+                CUT,
+                &f.order,
+                Action::RollComplete,
+                &assigned,
+                person(R1),
+                QueueProgressInput {
+                    rezka_record_frame_index: Some(1),
+                    rezka_output_cycle: active.session_id,
+                    rezka_frames: vec![frame],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .progress_batch
+            .unwrap();
+        assert_eq!(output.produced_qty, 25.0);
+        assert_eq!(output.worker_ref, R1.1);
+        assert_eq!(output.parent_batch_id, input.batch_id);
+        assert_eq!(f.batches().await.len(), 2);
     })
     .await;
 }

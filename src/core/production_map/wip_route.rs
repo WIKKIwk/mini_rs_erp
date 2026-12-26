@@ -196,7 +196,25 @@ pub(super) fn resolve_wip_input_route_projected(
         }
         (target, binding.as_ref().is_some_and(|r| r.remapped))
     } else {
-        if binding.is_some() || (!actionable_wip(batch) && !legacy_canonical_route) {
+        // A roll printed before the next stage was added can already be
+        // mounted without a route pin. Require a real claim, then prove the
+        // sole successor group and its exact owning machine below. Never
+        // substitute a deleted destination or reinterpret a malformed one.
+        let legacy_mounted = !source_id.is_empty()
+            && batch.next_apparatus.trim().is_empty()
+            && batch
+                .payload_json
+                .get("next_stage_node_id")
+                .is_none_or(|id| id.as_str().is_some_and(|value| value.trim().is_empty()))
+            && batch.wip_status == OrderProgressBatchWipStatus::InUse
+            && !batch.used_by_apparatus.trim().is_empty()
+            && !batch.used_by_session_id.trim().is_empty()
+            && batch.used_by_session_id.trim() != batch.session_id.trim()
+            && batch.processed_by_apparatus.trim().is_empty()
+            && batch.processed_by_session_id.trim().is_empty();
+        if binding.is_some()
+            || (!actionable_wip(batch) && !legacy_canonical_route && !legacy_mounted)
+        {
             return Err(WipRouteDestinationUnresolved);
         }
         if groups.len() > 1 {
