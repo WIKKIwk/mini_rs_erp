@@ -6,6 +6,9 @@ use crate::core::returned_paint::{
     returned_paint_astatka_total, returned_paint_report_can_close,
 };
 
+#[path = "resume_request.rs"]
+mod resume_request;
+use resume_request::ResumeRequest;
 #[path = "roll_output.rs"]
 mod roll_output;
 use roll_output::RollRequest;
@@ -83,6 +86,7 @@ pub async fn production_map_queue_action(
         return Err(method_not_allowed());
     }
     let mut request: ApparatusQueueActionRequest = parse_json(&body)?;
+    let pause = std::mem::take(&mut request.pause_id);
     let cycle = std::mem::take(&mut request.roll_cycle_id);
     let operation = std::mem::take(&mut request.operation_id);
     if request.apparatus.trim().is_empty() || request.order_id.trim().is_empty() {
@@ -104,7 +108,7 @@ pub async fn production_map_queue_action(
         return Err(forbidden());
     }
     let include_control = request.include_control;
-    let mut input = QueueActionCommand::from_request(request, &apparatus, &principal)?;
+    let input = QueueActionCommand::from_request(request, &apparatus, &principal)?;
     if let Some(training_result) = super::super::training::training_queue_action(
         &state,
         &principal,
@@ -146,6 +150,43 @@ pub async fn production_map_queue_action(
     {
         return Ok(json_response(training_result));
     }
+    let resume = if input.action == queue_state::ApparatusQueueAction::Resume
+        && (!pause.is_empty() || !operation.is_empty())
+    {
+        let request = ResumeRequest::parse(&body, &input, &principal, pause, &operation)?;
+        if let Some(reply) = request.check(&state, &principal, &headers, include_control).await? {
+            return Ok(reply);
+        }
+        Some(request)
+    } else {
+        None
+    };
+    let result = queue_action_attempt(
+        &state, &principal, &headers, &body, input, apparatus, include_control,
+        resume.as_ref(), cycle, operation,
+    ).await;
+    // Another ERP instance can commit between the first lookup and any
+    // preflight check (including mold and material validation).
+    if result.is_err() && let Some(request) = resume
+        && let Some(reply) = request.check(&state, &principal, &headers, include_control).await?
+    {
+        return Ok(reply);
+    }
+    result
+}
+
+async fn queue_action_attempt(
+    state: &AppState,
+    principal: &Principal,
+    headers: &HeaderMap,
+    body: &Bytes,
+    mut input: QueueActionCommand,
+    apparatus: QueueApparatusMetadata,
+    include_control: bool,
+    resume: Option<&ResumeRequest>,
+    cycle: String,
+    operation: String,
+) -> Result<Response, AdminError> {
     if input.action == queue_state::ApparatusQueueAction::Start {
         state
             .production_maps
@@ -157,9 +198,9 @@ pub async fn production_map_queue_action(
             .await
             .map_err(production_map_error)?;
     }
-    let assigned_apparatus = state.principal_assigned_apparatus(&principal).await;
+    let assigned_apparatus = state.principal_assigned_apparatus(principal).await;
     if let Some(confirmation) = &input.qolip_confirmation {
-        let is_admin = state.admin.principal_has_admin_workspace_access(&principal).await;
+        let is_admin = state.admin.principal_has_admin_workspace_access(principal).await;
         if !is_admin && !queue_state::apparatus_matches_assigned(&input.apparatus, &assigned_apparatus) {
             return Err(bad_request("apparatus_not_assigned"));
         }
@@ -170,21 +211,24 @@ pub async fn production_map_queue_action(
             return Err(bad_request("qolip_confirmation_invalid"));
         }
         input.materials.qolip_codes = super::qolip_start::resolve_automatic_codes(
-            &state, &principal, &apparatus, &input.order_id, confirmation,
+            state, principal, &apparatus, &input.order_id, confirmation,
         ).await?;
+    }
+    if input.action == queue_state::ApparatusQueueAction::Resume && resume.is_none() {
+        return Err(conflict("resume_pause_required"));
     }
     let _queue_action_guard = state.production_maps.queue_progress_action_guard(
         &input.apparatus, input.action, &input.progress,
         &input.materials.scan_barcodes, &input.materials.qolip_codes,
     ).await.map_err(production_map_error)?;
-    let assigned_apparatus = state.principal_assigned_apparatus(&principal).await;
+    let assigned_apparatus = state.principal_assigned_apparatus(principal).await;
     let material_start_required = input.action == queue_state::ApparatusQueueAction::Start
         || state.production_maps.requires_material_reacquisition_for_action(
             &input.apparatus, &input.order_id, input.action,
         ).await.map_err(production_map_error)?;
     let (usable_material_barcodes, mut state_material_barcodes) = if material_start_required {
         let (usable, staged) = super::raw_materials::start_material_barcodes(
-            &state, &input.order_id, &input.apparatus,
+            state, &input.order_id, &input.apparatus,
         ).await?;
         for barcode in &input.materials.scan_barcodes {
             if !barcode.trim().is_empty() && !usable.iter().any(|candidate| candidate.eq_ignore_ascii_case(barcode.trim())) {
@@ -199,8 +243,8 @@ pub async fn production_map_queue_action(
         .any(|usable| usable.eq_ignore_ascii_case(barcode)));
     let preflight = validate_queue_action_preflight(&input, &apparatus)?;
     let returned_paint_report = prepare_returned_paint_report(
-        &state,
-        &principal,
+        state,
+        principal,
         &input,
         preflight.returned_paint_requested,
     )
@@ -224,7 +268,7 @@ pub async fn production_map_queue_action(
                     &input.apparatus,
                     &input.order_id,
                     &assigned_apparatus,
-                    queue_action_actor(&principal),
+                    queue_action_actor(principal),
                     &note,
                     zero_metric_codes,
                     returned_paint_report,
@@ -244,26 +288,27 @@ pub async fn production_map_queue_action(
             });
             if include_control {
                 response["control_state"] = serde_json::json!(queue_action_response_control(
-                    &state, &principal, &headers, &input.apparatus, &input.order_id,
+                    state, principal, headers, &input.apparatus, &input.order_id,
                 ).await);
             }
             Ok(json_response(response))
         }
         QueueActionDecision::Execute => {
-            let roll = RollRequest::parse(&body, &input, &apparatus, &principal, cycle, operation)?;
+            let roll = RollRequest::parse(body, &input, &apparatus, principal, cycle, operation)?;
             if let Some(request) = &roll {
                 if !queue_state::apparatus_matches_assigned(&input.apparatus, &assigned_apparatus) {
                     return Err(bad_request("apparatus_not_assigned"));
                 }
-                if let Some(reply) = request.replay(&state, &principal, &headers, include_control).await? {
+                if let Some(reply) = request.replay(state, principal, headers, include_control).await? {
                     return Ok(reply);
                 }
             }
             let result = execute_queue_action(
+                resume,
                 roll.as_ref(),
-                &state,
-                &principal,
-                &headers,
+                state,
+                principal,
+                headers,
                 include_control,
                 input,
                 &apparatus,
@@ -276,7 +321,7 @@ pub async fn production_map_queue_action(
             // A second server can commit after the first lookup and before
             // this writer prepares or acquires PostgreSQL's order lock.
             if result.is_err() && let Some(request) = &roll
-                && let Some(reply) = request.replay(&state, &principal, &headers, include_control).await?
+                && let Some(reply) = request.replay(state, principal, headers, include_control).await?
             {
                 return Ok(reply);
             }

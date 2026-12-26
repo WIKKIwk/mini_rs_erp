@@ -129,6 +129,8 @@ pub struct ApparatusQueueWorkerInteraction {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ApparatusQueueOrderActionControl {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub roll_cycle_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage_work: Option<crate::core::production_map::StageWorkControl>,

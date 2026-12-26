@@ -250,7 +250,7 @@ async fn check_print_handoff(pool: sqlx::PgPool) {
     let tooling = &detail["sections"]["qolips"]["data"]["qolip"];
     let set = &tooling["sets"][0];
     assert!(set["fingerprint"].is_string(), "{}", detail["sections"]);
-    let resume = json!({"order_id":f.order,"apparatus":PRESS,"action":"resume","include_control":true,
+    let resume = json!({"pause_id":control["pause_id"],"operation_id":"resume-press","order_id":f.order,"apparatus":PRESS,"action":"resume","include_control":true,
             "qolip_confirmation":{"method":"automatic","set_id":set["set_id"],"fingerprint":set["fingerprint"],
                 "policy_revision":tooling["policy_revision"]}});
     let before = cross_role_db::execution_rows(&pool, &f.order).await;
@@ -265,8 +265,10 @@ async fn check_print_handoff(pool: sqlx::PgPool) {
     assert!(status.is_client_error(), "{error}");
     assert_eq!(error["error"], "qolip_policy_changed");
     assert_eq!(cross_role_db::execution_rows(&pool, &f.order).await, before);
+    let mut competing = resume.clone();
+    competing["operation_id"] = json!("resume-press-second");
     let (one, two) = tokio::join!(
-        call(&router, &b, "queue-action", resume.clone()),
+        call(&router, &b, "queue-action", competing),
         call(&router, &b, "queue-action", resume),
     );
     let (accepted, denied) = if one.0.is_success() {

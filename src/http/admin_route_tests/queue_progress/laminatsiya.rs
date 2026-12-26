@@ -36,6 +36,7 @@ async fn admin_freeze_request_is_finalized_by_assigned_replacement_worker_safe_s
         assigned_apparatus: Vec::new(), assigned_item_groups: Vec::new(),
     }).await.unwrap();
     let unassigned_token = session_for(&state, PrincipalRole::Aparatchi, "worker-unassigned").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let order_id = "zakaz-laminatsiya-freeze-request";
 
@@ -513,9 +514,7 @@ async fn admin_freeze_request_is_finalized_by_assigned_replacement_worker_safe_s
     );
 
     let resumed = router
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             &format!(
                 r#"{{
@@ -524,7 +523,7 @@ async fn admin_freeze_request_is_finalized_by_assigned_replacement_worker_safe_s
                     "action":"resume"
                 }}"#
             ),
-        ))
+        ).await)
         .await
         .expect("resume existing session");
     let resumed_status = resumed.status();
@@ -1554,9 +1553,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
 
     let print_resumed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             &format!(
                 r#"{{
@@ -1565,7 +1562,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
                     "action":"resume"
                 }}"#
             ),
-        ))
+        ).await)
         .await
         .expect("resume print");
     assert_eq!(print_resumed.status(), StatusCode::OK);

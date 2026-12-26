@@ -312,6 +312,22 @@ memory_map_scheduling! {
         MemoryProductionMapStore::put_order_run_session(self, session).await
     }
 
+    async fn resume_queue_heads(&self, pairs: &[(String, String)])
+        -> Result<Vec<(String, String, Option<String>)>, ProductionMapError> {
+        let events = self.queue_events.read().await;
+        Ok(pairs.iter().map(|(station, order)| {
+            let (latest, _) = crate::core::production_map::resume_guard::memory_lookup(
+                &events, station, order, None,
+            );
+            (station.clone(), order.clone(), latest)
+        }).collect())
+    }
+    async fn resume_guard_state(&self, station: &str, order: &str, operation: Option<&str>)
+        -> Result<(Option<String>, Option<serde_json::Value>), ProductionMapError> {
+        Ok(crate::core::production_map::resume_guard::memory_lookup(
+            &self.queue_events.read().await, station, order, operation,
+        ))
+    }
     async fn roll_output_receipt(&self, station: &str, order: &str, operation: &str)
         -> Result<Option<serde_json::Value>, ProductionMapError> {
         Ok(self.order_progress_events.read().await.iter().rev()

@@ -1,4 +1,5 @@
 async fn execute_queue_action(
+    resume: Option<&ResumeRequest>,
     roll: Option<&RollRequest>,
     state: &AppState,
     principal: &Principal,
@@ -71,6 +72,7 @@ async fn execute_queue_action(
         )
         .await
         .map_err(production_map_error)?;
+    let resume_receipt = resume.map(|request| request.bind(&mut prepared));
     let receipt = roll.map(|request| request.bind(&mut prepared)).transpose()?;
     // A roll can move after the request's initial material check.
     if !material_start_required && prepared.reacquires_print_transfer_materials() {
@@ -319,6 +321,10 @@ async fn execute_queue_action(
         "print": print,
         "prints": prints,
     });
+    if let Some(receipt) = resume_receipt {
+        response["resume_result"] = serde_json::json!("applied");
+        response["resume_receipt"] = receipt;
+    }
     if let Some(mut receipt) = receipt {
         receipt.as_object_mut().unwrap().remove("fingerprint");
         response["roll_result"] = serde_json::json!("created");

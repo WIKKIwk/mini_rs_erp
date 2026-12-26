@@ -192,9 +192,9 @@ async fn unfrozen_order_resumes_saved_resources_without_scans_in_both_queue_mode
                     ready
                 );
                 // No material, mold or WIP scans are supplied on Resume.
-                let resume = serde_json::json!({
+                let resume = resume_request_body(&state.production_maps, serde_json::json!({
                     "apparatus": STATION, "order_id": ORDER, "action": "resume",
-                })
+                })).await
                 .to_string();
                 if !ready {
                     let rejected = router

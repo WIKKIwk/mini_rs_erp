@@ -117,6 +117,17 @@ production_map_queue_methods! {
     async fn put_order_run_session(&self, _session: OrderRunSession) -> StoreResult<()> {
         Ok(())
     }
+    async fn resume_queue_heads(&self, pairs: &[(String, String)])
+        -> Result<Vec<(String, String, Option<String>)>, ProductionMapError> {
+        // Read-only stores without a queue event log cannot issue a token.
+        let _ = pairs;
+        Ok(Vec::new())
+    }
+    async fn resume_guard_state(&self, station: &str, order: &str, operation: Option<&str>)
+        -> Result<(Option<String>, Option<serde_json::Value>), ProductionMapError> {
+        let _ = (station, order, operation);
+        Err(ProductionMapError::StoreFailed)
+    }
     async fn roll_output_receipt(&self, _station: &str, _order: &str, _operation: &str)
         -> StoreResult<Option<serde_json::Value>> {
         Err(ProductionMapError::StoreFailed)

@@ -54,6 +54,16 @@ The mobile API retains the `/v1/mobile/*` namespace. Current endpoint definition
 are maintained in [the HTTP router](src/http/router), and the versioned database
 schema is maintained in [PostgreSQL migrations](migrations/postgres).
 
+### Resuming a paused order
+
+When the worker chooses Resume, send the displayed queue control's
+`pause_id` and a stable `operation_id` to `queue-action`. Reuse both on
+retries. A previously applied operation returns `resume_result: already_applied`
+with its original receipt and current queue state. A newer pause stays paused.
+If the pause changed before the first delivery, the server returns HTTP 409.
+Refresh the control and require a new tap before sending a different pause ID.
+Update mobile clients before enforcing this contract on the server.
+
 ### Retrying roll output
 
 For a whole roll on a print, lamination or cutting machine, capture

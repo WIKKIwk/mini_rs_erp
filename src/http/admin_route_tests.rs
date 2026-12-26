@@ -603,10 +603,26 @@ async fn roll_request(
     body: &str,
 ) -> Request<Body> {
     let mut input: serde_json::Value = serde_json::from_str(body).unwrap();
+    if input["action"] == "resume" {
+        input = resume_request_body(service, input).await;
+    }
     if matches!(input["action"].as_str(), Some("pause" | "detach_roll" | "roll_complete")) {
         bind_test_roll(service, &mut input).await;
     }
     request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", token, &input.to_string())
+}
+
+async fn resume_request_body(
+    service: &crate::core::production_map::ProductionMapService,
+    mut input: serde_json::Value,
+) -> serde_json::Value {
+    let station = input["apparatus"].as_str().unwrap();
+    let order = input["order_id"].as_str().unwrap();
+    // Also construct requests for negative cases where no button is shown.
+    let (pause, _) = service.resume_guard_state(station, order, None).await.unwrap();
+    input["pause_id"] = pause.into();
+    input["operation_id"] = format!("resume-{:032x}", rand::random::<u128>()).into();
+    input
 }
 
 async fn bind_test_roll(

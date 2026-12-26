@@ -115,16 +115,14 @@ async fn queue_pause_prints_progress_qr_and_resume_uses_lookup() {
     assert_eq!(lookup_body["batch"]["qr_payload"], qr_payload);
 
     let resumed = router
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-progress-route",
                 "action":"resume"
             }"#,
-        ))
+        ).await)
         .await
         .expect("resume");
     let resumed_body = json_body(resumed).await;

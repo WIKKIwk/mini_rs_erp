@@ -392,6 +392,7 @@ impl ProductionMapService {
             return Ok(None);
         };
         Ok(Some(ApparatusQueueOrderActionControl {
+            pause_id: None, // populated after combining cached and newly built controls
             roll_cycle_id: active_session
                 .filter(|s| (station.is_bosma || station.is_laminatsiya || station.is_rezka)
                     && s.status == crate::core::production_map::OrderRunStatus::Active)

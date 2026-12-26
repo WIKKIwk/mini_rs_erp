@@ -771,7 +771,8 @@ async fn assert_rezka_resume(
         .await
         .unwrap()
         .unwrap();
-    let body = json!({"apparatus":CUT,"order_id":ORDER,"action":"resume"});
+    let mut body = json!({"apparatus":CUT,"order_id":ORDER,"action":"resume",
+        "pause_id":control["pause_id"],"operation_id":"resume-mounted"});
     let (status, resumed) = call(
         &state,
         &token,
@@ -808,6 +809,7 @@ async fn assert_rezka_resume(
             .wip_status,
         OrderProgressBatchWipStatus::Waiting
     );
+    body["operation_id"] = json!("another-resume");
     let (repeat, _) = call(
         &state,
         &token,

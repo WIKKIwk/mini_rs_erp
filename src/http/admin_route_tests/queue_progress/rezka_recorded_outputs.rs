@@ -429,9 +429,9 @@ async fn verify_recorded_rezka_outputs(intermediate: bool, all_individual: bool,
         let (status, _) = super::rezka::queue_action_json(
             &router,
             &worker,
-            serde_json::json!({
+            resume_request_body(&roll_service, serde_json::json!({
                 "apparatus":apparatus,"order_id":order,"action":"resume"
-            }),
+            })).await,
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -653,9 +653,9 @@ async fn verify_recorded_rezka_issues(intermediate: bool, all_issues: bool, issu
     assert!(finished["progress_event"]["payload_json"]["rezka_previously_recorded_batches"]
         .as_array().unwrap().iter().all(|batch| batch.as_str().unwrap() != ""));
     if intermediate {
-        let (status,resumed) = super::rezka::queue_action_json(&router,&worker,serde_json::json!({
+        let (status,resumed) = super::rezka::queue_action_json(&router,&worker,resume_request_body(&roll_service, serde_json::json!({
             "apparatus":apparatus,"order_id":order,"action":"resume"
-        })).await;
+        })).await).await;
         assert_eq!(status,StatusCode::OK,"{resumed:?}");
         assert_eq!(resumed["states"][order],"in_progress");
         let (status,_) = super::rezka::queue_action_json(&router,&worker,serde_json::json!({

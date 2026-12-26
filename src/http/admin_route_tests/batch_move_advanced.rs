@@ -399,9 +399,7 @@ async fn paused_order_transfer_route_moves_state_and_is_idempotent() {
 
     let resumed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&state.production_maps,
             &worker_token,
             &format!(
                 r#"{{"apparatus":"apparatus:default:bosma_8","order_id":"{order_id}","action":"resume","progress_batch_id":"{}"}}"#,
@@ -409,7 +407,7 @@ async fn paused_order_transfer_route_moves_state_and_is_idempotent() {
                     .as_str()
                     .expect("progress batch id")
             ),
-        ))
+        ).await)
         .await
         .expect("resume on replacement apparatus");
     assert_eq!(resumed.status(), StatusCode::OK);

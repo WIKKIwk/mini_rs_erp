@@ -26,6 +26,7 @@ pub(crate) mod layer_remainder;
 pub use layer_remainder::{LaminationSettings, LaminationLabelSettingsPatch, LaminationRemainderWeights, LaminationRemainderSourceRevision, LayerRemainderInput, LayerRemainderSource, LayerRemainderRecord, LayerRemainderRawStock};
 #[path = "pechat/implementation.rs"]
 pub mod pechat;
+pub(crate) mod resume_guard;
 pub(crate) mod roll_output;
 mod prepared_queue_action;
 pub(crate) mod re_pause;

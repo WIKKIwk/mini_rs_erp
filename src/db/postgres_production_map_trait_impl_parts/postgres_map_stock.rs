@@ -133,6 +133,22 @@ postgres_map_execution! {
         PostgresProductionMapStore::put_order_run_session(self, session).await
     }
 
+    async fn resume_queue_heads(&self, pairs: &[(String, String)])
+        -> Result<Vec<(String, String, Option<String>)>, ProductionMapError> {
+        let (stations, orders): (Vec<_>, Vec<_>) = pairs.iter().cloned().unzip();
+        sqlx::query_as(
+            "SELECT pair.station, pair.ord, (SELECT event_id FROM mini_queue_action_events
+             WHERE canonical_apparatus_id=pair.station AND order_id=pair.ord ORDER BY id DESC LIMIT 1)
+             FROM unnest($1::text[], $2::text[]) AS pair(station, ord)")
+            .bind(stations).bind(orders).fetch_all(&self.pool).await
+            .map_err(|_| ProductionMapError::StoreFailed)
+    }
+    async fn resume_guard_state(&self, station: &str, order: &str, operation: Option<&str>)
+        -> Result<(Option<String>, Option<serde_json::Value>), ProductionMapError> {
+        sqlx::query_as(crate::core::production_map::resume_guard::LOOKUP)
+            .bind(station).bind(order).bind(operation).fetch_one(&self.pool)
+            .await.map_err(|_| ProductionMapError::StoreFailed)
+    }
     async fn roll_output_receipt(&self, station: &str, order: &str, operation: &str)
         -> Result<Option<serde_json::Value>, ProductionMapError> {
         sqlx::query_scalar(crate::core::production_map::roll_output::RECEIPT_SQL)

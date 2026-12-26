@@ -199,6 +199,14 @@ impl MemoryProductionMapStore {
         write: &QueueActionProgressWrite,
     ) -> Result<QueueActionProgressWriteResult, ProductionMapError> {
         let _queue_write_guard = self.queue_progress_lock.lock().await;
+        if let Some(receipt) = write.event.payload_json.get("resume_receipt") {
+            use crate::core::production_map::resume_guard;
+            let (latest, saved) = resume_guard::memory_lookup(
+                &self.queue_events.read().await, &write.event.apparatus,
+                &write.event.order_id, receipt["operation_id"].as_str(),
+            );
+            resume_guard::check_write(&write.event, latest, saved)?;
+        }
         if temporary_pause::validate_write(self, write).await? {
             return Ok(QueueActionProgressWriteResult::default());
         }

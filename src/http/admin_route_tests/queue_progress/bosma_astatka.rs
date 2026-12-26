@@ -113,13 +113,11 @@ async fn bosma_astatka_http_reports_without_changing_running_paused_or_completed
         if action == "complete" {
             let resumed = router
                 .clone()
-                .oneshot(request_with_body(
-                    "POST",
-                    "/v1/mobile/admin/production-maps/queue-action",
+                .oneshot(roll_request(&state.production_maps,
                     &worker,
                     &serde_json::json!({"apparatus":station,"order_id":order,"action":"resume"})
                         .to_string(),
-                ))
+                ).await)
                 .await
                 .unwrap();
             assert_eq!(resumed.status(), StatusCode::OK);

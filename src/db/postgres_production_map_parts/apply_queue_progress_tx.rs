@@ -69,6 +69,16 @@ pub(super) async fn apply_queue_progress_tx(
             }
             lock_orders_and_apparatuses_tx(tx, &locked_orders, &locked_apparatuses).await?;
         }
+        // Read the generation again under the same order and apparatus locks
+        // that protect the state transition and its durable acknowledgement.
+        if let Some(receipt) = write.event.payload_json.get("resume_receipt") {
+            use crate::core::production_map::resume_guard;
+            let (latest, saved) = sqlx::query_as(resume_guard::LOOKUP)
+                .bind(&write.event.apparatus).bind(&write.event.order_id)
+                .bind(receipt["operation_id"].as_str()).fetch_one(&mut **tx).await
+                .map_err(|_| ProductionMapError::StoreFailed)?;
+            resume_guard::check_write(&write.event, latest, saved)?;
+        }
         if queue_action_event_replay_tx(tx, &write.event).await? {
             // A matching queue event is not proof that this specific output
             // was inserted. Route it through the receipt lookup, so a replay

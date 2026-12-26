@@ -87,6 +87,108 @@ async fn exercise(pool: sqlx::PgPool, station: &str, queue: QueueDiscipline) {
     let action = |name: &str| json!({"apparatus":station,"order_id":order,"action":name,"include_control":true});
     let (status, start) = call(&router, &a, "queue-action", action("start")).await;
     assert_eq!(status, StatusCode::OK, "{start}");
+    let control = || async {
+        let controls = svc.queue_action_controls().await.unwrap();
+        json!(controls[station][&order])
+    };
+    let resume = |id: &Value, op: &str| {
+        json!({"apparatus":station,"order_id":order,
+        "action":"resume","pause_id":id,"operation_id":op,"include_control":true})
+    };
+    let suspend = |t: Value| {
+        json!({"apparatus":station,"order_id":order,
+        "session_id":t["session_id"],"token":t["token"]})
+    };
+    let (code, out) = call(
+        &router,
+        &a,
+        "temporary-pause",
+        suspend(control().await["temporary_pause"].clone()),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let p1 = control().await["pause_id"].clone();
+    let old = resume(&p1, "first-resume");
+    let (code, saved) = call(&router, &b, "queue-action", old.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{saved}");
+    let (code, out) = call(
+        &router,
+        &b,
+        "temporary-pause",
+        suspend(control().await["temporary_pause"].clone()),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let p2 = control().await["pause_id"].clone();
+    let paused = cross_role_db::execution_rows(&pool, &order).await;
+    state.production_maps = service();
+    let fresh = build_router(state.clone());
+    let (code, retry) = call(&fresh, &b, "queue-action", old.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{retry}");
+    assert_eq!(
+        paused,
+        cross_role_db::execution_rows(&pool, &order).await,
+        "stale resume changed {station}"
+    );
+    assert_eq!(retry["resume_result"], "already_applied");
+    assert_eq!(retry["states"][&order], "paused");
+    assert_eq!(retry["control_state"]["control"]["pause_id"], p2);
+    assert_eq!(saved["resume_receipt"], retry["resume_receipt"]);
+    assert_eq!(p1.as_str().unwrap().len(), 64);
+    assert_ne!(p1, p2);
+    let mut changed = old.clone();
+    changed["qr_payload"] = json!("different");
+    for (who, body) in [
+        (&a, old.clone()),
+        (&b, changed),
+        (&b, resume(&p1, "late")),
+        (&b, resume(&p2, "first-resume")),
+        (&b, action("resume")),
+    ] {
+        let (code, out) = call(&fresh, who, "queue-action", body).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{out}");
+    }
+    assert_eq!(paused, cross_role_db::execution_rows(&pool, &order).await);
+    // A failure after preparing the resume may not consume the operation.
+    sqlx::query("ALTER TABLE mini_order_progress_events ADD CONSTRAINT fail_resume CHECK (action <> 'resume') NOT VALID").execute(&pool).await.unwrap();
+    let second = resume(&p2, "second-resume");
+    let (code, _) = call(&fresh, &a, "queue-action", second.clone()).await;
+    assert!(!code.is_success());
+    sqlx::query("ALTER TABLE mini_order_progress_events DROP CONSTRAINT fail_resume")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(paused, cross_role_db::execution_rows(&pool, &order).await);
+    let gate = Arc::new(tokio::sync::Barrier::new(10));
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        state.production_maps = service();
+        let (r, t, q, g) = (
+            build_router(state.clone()),
+            a.clone(),
+            second.clone(),
+            gate.clone(),
+        );
+        tasks.spawn(async move {
+            g.wait().await;
+            call(&r, &t, "queue-action", q).await
+        });
+    }
+    let mut applied = 0;
+    while let Some(done) = tasks.join_next().await {
+        let (status, out) = done.unwrap();
+        assert_eq!(status, StatusCode::OK, "{station} {out}");
+        assert_eq!(out["resume_receipt"]["pause_id"], p2);
+        applied += usize::from(out["resume_result"] == "applied");
+    }
+    assert_eq!(applied, 1);
+    let active = cross_role_db::execution_rows(&pool, &order).await;
+    for key in ["actions", "history"] {
+        assert_eq!(
+            active[key].as_array().unwrap().len(),
+            paused[key].as_array().unwrap().len() + 1
+        );
+    }
     let cycle = || async {
         let controls = svc.queue_action_controls().await.unwrap();
         json!(controls[station][&order])["roll_cycle_id"].clone()
@@ -120,8 +222,53 @@ async fn exercise(pool: sqlx::PgPool, station: &str, queue: QueueDiscipline) {
     assert_eq!(started, cross_role_db::execution_rows(&pool, &order).await);
     let (code, first) = call(&router, &a, "queue-action", req.clone()).await;
     assert_eq!(code, StatusCode::OK, "{first}");
-    let (code, resumed) = call(&router, &b, "queue-action", action("resume")).await;
+    let p3 = control().await["pause_id"].clone();
+    assert_ne!(p3, p2);
+    let before_resume = cross_role_db::execution_rows(&pool, &order).await;
+    for _ in 0..20 {
+        let (code, replay) = call(&fresh, &b, "queue-action", old.clone()).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(replay["states"][&order], "paused");
+    }
+    assert_eq!(
+        before_resume,
+        cross_role_db::execution_rows(&pool, &order).await
+    );
+    let (code, resumed) = call(&router, &b, "queue-action", resume(&p3, "third-resume")).await;
     assert_eq!(code, StatusCode::OK, "{resumed}");
+    // Re-pause restores the previous payload. Its queue generation must
+    // still rotate, including on a reader that cached the earlier pause.
+    let checkpoint = control().await["re_pause"]["resume_id"].clone();
+    assert!(
+        checkpoint.is_string(),
+        "missing checkpoint {station}: {resumed}"
+    );
+    let (code, out) = call(
+        &fresh,
+        &b,
+        "re-pause",
+        json!({"apparatus":station,
+        "order_id":order,"resume_id":checkpoint}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{station}: {out}");
+    let restored = control().await["pause_id"].clone();
+    assert_ne!(restored, p3);
+    let snapshot = cross_role_db::execution_rows(&pool, &order).await;
+    let (code, out) = call(&router, &b, "queue-action", resume(&p3, "third-resume")).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    assert_eq!(out["states"][&order], "paused");
+    let (code, _) = call(&router, &b, "queue-action", resume(&p3, "third-late")).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(snapshot, cross_role_db::execution_rows(&pool, &order).await);
+    let (code, out) = call(
+        &router,
+        &b,
+        "queue-action",
+        resume(&restored, "after-repause"),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{station}: {out}");
     let before = cross_role_db::execution_rows(&pool, &order).await;
     state.production_maps = service();
     let other = build_router(state.clone());
@@ -210,8 +357,17 @@ async fn exercise(pool: sqlx::PgPool, station: &str, queue: QueueDiscipline) {
     assert_eq!(after, cross_role_db::execution_rows(&pool, &order).await);
     // Distinct operation IDs and different authorized workers still compete
     // for the same physical roll. Exactly one may produce it.
-    let (status, _) = call(&other, &a, "queue-action", action("resume")).await;
-    assert_eq!(status, StatusCode::OK);
+    let p4 = control().await["pause_id"].clone();
+    let (x, y) = tokio::join!(
+        call(&other, &a, "queue-action", resume(&p4, "fourth-a")),
+        call(&router, &b, "queue-action", resume(&p4, "fourth-b"))
+    );
+    assert_eq!(
+        usize::from(x.0.is_success()) + usize::from(y.0.is_success()),
+        1,
+        "{x:?} {y:?}"
+    );
+    assert!(x.0.is_client_error() || y.0.is_client_error());
     let resumed = cross_role_db::execution_rows(&pool, &order).await;
     next_req["printer"] = json!("alternate");
     next_req["include_control"] = json!(false);
@@ -241,5 +397,14 @@ async fn exercise(pool: sqlx::PgPool, station: &str, queue: QueueDiscipline) {
             .unwrap()
             .len(),
         3
+    );
+    // Revoked workers may not even read back an old success.
+    let before_revoked = cross_role_db::execution_rows(&pool, &order).await;
+    let _ = worker(&state, "vali", if station == CUT { PRESS } else { CUT }).await;
+    let (code, _) = call(&fresh, &b, "queue-action", old).await;
+    assert!(code.is_client_error());
+    assert_eq!(
+        before_revoked,
+        cross_role_db::execution_rows(&pool, &order).await
     );
 }

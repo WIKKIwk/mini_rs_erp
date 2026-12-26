@@ -339,6 +339,7 @@ async fn bosma_worker_issue_freezes_order_without_paint_report_or_completion_met
         "worker-bosma-freeze-issue",
     )
     .await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -432,16 +433,14 @@ async fn bosma_worker_issue_freezes_order_without_paint_report_or_completion_met
 
     let resume_while_frozen = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-bosma-freeze-issue",
                 "action":"resume"
             }"#,
-        ))
+        ).await)
         .await
         .expect("resume while frozen");
     assert_eq!(resume_while_frozen.status(), StatusCode::CONFLICT);
@@ -501,16 +500,14 @@ async fn bosma_worker_issue_freezes_order_without_paint_report_or_completion_met
 
     let resumed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-bosma-freeze-issue",
                 "action":"resume"
             }"#,
-        ))
+        ).await)
         .await
         .expect("resume after unfreeze");
     let resumed_status = resumed.status();

@@ -1317,16 +1317,14 @@ async fn raw_material_routes_assign_and_require_scan_for_queue_start() {
 
     let resumed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-raw-route",
                 "action":"resume"
             }"#,
-        ))
+        ).await)
         .await
         .expect("resume after roll detach");
     let resumed_status = resumed.status();

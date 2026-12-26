@@ -332,7 +332,7 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
             } else {
                 assert_eq!(requirements["qolip"]["required_qolip_codes"], json!([new]));
             }
-            let mut payload = json!({"apparatus":STATION,"order_id":order,"action":"resume"});
+            let mut payload = resume_request_body(&state.production_maps, json!({"apparatus":STATION,"order_id":order,"action":"resume"})).await;
             if automatic {
                 let ready = &requirements["qolip"]["sets"][if multiple { 1 } else { 0 }];
                 assert_eq!(ready["ready"], true);
@@ -432,9 +432,9 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
                 &worker,
                 "/v1/mobile/admin/production-maps/queue-action",
                 "POST",
-                json!({
+                resume_request_body(&state.production_maps, json!({
                     "apparatus":STATION,"order_id":order,"action":"resume",
-                }),
+                })).await,
             )
             .await;
             assert_eq!(status, StatusCode::OK, "resume {method}: {body}");
@@ -463,6 +463,9 @@ async fn action(
     let mut payload = json!({"apparatus":STATION,"order_id":order,"action":action});
     if action == "start" {
         payload["qolip_code"] = json!(test_qolip_code(order));
+    }
+    if action == "resume" {
+        payload = resume_request_body(&state.production_maps, payload).await;
     }
     if action == "pause" {
         bind_test_roll(&state.production_maps, &mut payload).await;

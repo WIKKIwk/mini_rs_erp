@@ -367,7 +367,7 @@ async fn ordinary_worker_pause_detaches_measured_frames_and_keeps_their_history(
             .ok(
                 id,
                 owner,
-                json!({"action":"resume","apparatus":CUT,"order_id":ORDER}),
+                resume_request_body(&f.state.production_maps, json!({"action":"resume","apparatus":CUT,"order_id":ORDER})).await,
             )
             .await;
         assert_eq!(resumed["states"][ORDER], "in_progress", "{id}");

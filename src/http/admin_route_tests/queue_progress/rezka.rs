@@ -731,16 +731,14 @@ async fn rezka_pause_records_quantities_without_waste_and_fans_out_frames() {
 
     let resumed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-010",
                 "order_id":"zakaz-rezka-pause",
                 "action":"resume"
             }"#,
-        ))
+        ).await)
         .await
         .expect("resume after pause");
     assert_eq!(resumed.status(), StatusCode::OK);
@@ -899,16 +897,14 @@ async fn rezka_consumes_laminatsiya_wip_and_creates_distinct_frame_wips() {
 
     let laminatsiya_resumed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&roll_service,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-007",
                 "order_id":"zakaz-rezka-wip-fanout",
                 "action":"resume"
             }"#,
-        ))
+        ).await)
         .await
         .expect("resume laminatsiya");
     assert_eq!(laminatsiya_resumed.status(), StatusCode::OK);

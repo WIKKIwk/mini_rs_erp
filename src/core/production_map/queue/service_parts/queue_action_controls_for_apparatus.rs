@@ -492,6 +492,22 @@ impl ProductionMapService {
                 result.insert(storage_key, apparatus_controls);
             }
         }
+        // Re-pause may restore the exact same session. Do not cache the
+        // generation with the UI fields. Read all resumable rows as one batch.
+        let pairs: Vec<_> = result.iter().flat_map(|(station, controls)| {
+            controls.iter().filter(|(_, c)| c.allowed_actions.contains(
+                &queue_state::ApparatusQueueAction::Resume
+            )).map(move |(order, _)| (station.clone(), order.clone()))
+        }).collect();
+        if !pairs.is_empty() {
+            for (station, order, latest) in self.store.resume_queue_heads(&pairs).await? {
+                if let Some(control) = result.get_mut(&station).and_then(|map| map.get_mut(&order)) {
+                    control.pause_id = Some(super::super::resume_guard::pause_id(
+                        &station, &order, latest.as_deref(),
+                    ));
+                }
+            }
+        }
         Ok(result)
     }
 }
