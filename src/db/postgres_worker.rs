@@ -256,7 +256,7 @@ impl WorkerStorePort for PostgresWorkerStore {
     }
 }
 
-async fn sync_phone_alias(
+pub(super) async fn sync_phone_alias(
     tx: &mut Transaction<'_, Postgres>,
     worker_id: &str,
     phone: &str,

@@ -13,6 +13,7 @@ use crate::core::auth::ports::{
 };
 
 mod account_checks;
+mod credentials;
 
 const CUTOVER: &str = "legacy_access_codes_v1";
 const CUTOVER_LOCK: i64 = 6_514_811_918_052_126_001;
@@ -167,7 +168,7 @@ impl PostgresAuthStore {
     /// Recover only a known, still-current code; never reset a user's credential.
     pub async fn recover_access_code(&self, ref_: &str, code: &str) -> Result<bool, String> {
         let mut tx = self.pool.begin().await.map_err(|_| "credential recovery unavailable")?;
-        let row = sqlx::query("SELECT a.credential_hash, EXISTS (
+        let row = sqlx::query("SELECT a.credential_hash, a.personal_code OR EXISTS (
             SELECT 1 FROM mini_auth_code_vault v WHERE v.principal_ref = a.principal_ref
             AND v.credential_hash = a.credential_hash) AS available
             FROM mini_auth_accounts a WHERE a.principal_ref = $1 FOR UPDATE OF a")
@@ -308,6 +309,7 @@ impl AdminStatePort for PostgresAuthStore {
         let mut tx = self.pool.begin().await.map_err(|_| AdminPortError::LookupFailed)?;
         sqlx::query("INSERT INTO mini_auth_accounts (principal_ref, credential_hash, access_state) VALUES ($1, $2, $3)
             ON CONFLICT (principal_ref) DO UPDATE SET access_state = EXCLUDED.access_state,
+            personal_code = CASE WHEN $4 THEN false ELSE mini_auth_accounts.personal_code END,
             credential_hash = CASE WHEN $4 THEN EXCLUDED.credential_hash ELSE mini_auth_accounts.credential_hash END,
             updated_at = now()")
             .bind(ref_.trim()).bind(&hash).bind(data).bind(replace_hash)

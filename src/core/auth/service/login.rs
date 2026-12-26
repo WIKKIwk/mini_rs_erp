@@ -7,6 +7,13 @@ use super::Proof;
 
 impl AuthService {
     pub async fn login(&self, phone: &str, code: &str) -> Result<Principal, AuthError> {
+        self.login_guarded(phone, code).await.map(|(actor, _)| actor)
+    }
+
+    // Keep the per-phone guard through token issuance or credential replacement.
+    // A login verified just before a change must not issue a token after revocation.
+    pub(crate) async fn login_guarded(&self, phone: &str, code: &str)
+        -> Result<(Principal, impl Send + use<>), AuthError> {
         let normalized_phone = normalize_phone(phone).map_err(|_| AuthError::InvalidCredentials)?;
         let attempts = self
             .login_throttle
@@ -15,7 +22,7 @@ impl AuthService {
             .for_phone(&normalized_phone, std::time::Instant::now())?;
         // Serialize authentication for this phone so parallel failures cannot
         // bypass the limit, without counting successful requests as attempts.
-        let mut attempts = attempts.lock().await;
+        let mut attempts = attempts.lock_owned().await;
         attempts.check(std::time::Instant::now())?;
         let result = self.authenticate(normalized_phone, code.trim()).await;
         match &result {
@@ -39,7 +46,7 @@ impl AuthService {
             }
             Err(_) => {}
         }
-        result
+        result.map(|actor| (actor, attempts))
     }
 
     async fn authenticate(

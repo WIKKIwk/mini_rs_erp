@@ -113,7 +113,7 @@ impl PostgresPreparationStore {
                     .map_err(|_| PreparationError::StoreFailed)?;
                 sqlx::query(
                     "UPDATE mini_preparation_worker_credentials
-                     SET credential_hash = $2, encrypted_code = $3
+                     SET credential_hash = $2, encrypted_code = $3, personal_code = false
                      WHERE worker_id = $1",
                 )
                 .bind(worker)
@@ -155,7 +155,7 @@ impl PreparationWorkerLookup for PostgresPreparationStore {
         phone: &str,
     ) -> Result<Option<PreparationWorkerCredential>, AuthPortError> {
         let row = sqlx::query_as::<_, (String, String, String, bool)>(
-            "SELECT w.id, w.name, c.credential_hash, c.encrypted_code IS NOT NULL
+            "SELECT w.id, w.name, c.credential_hash, (c.personal_code OR c.encrypted_code IS NOT NULL)
              FROM mini_preparation_worker_credentials c
              JOIN mini_workers w ON w.id = c.worker_id AND w.active AND w.preparation_only
              WHERE c.phone = $1 AND c.credential_hash IS NOT NULL",
@@ -187,7 +187,7 @@ impl PreparationWorkerLookup for PostgresPreparationStore {
             encrypt_code(worker, hash, code).map_err(|_| AuthPortError::LookupFailed)?;
         sqlx::query(
             "UPDATE mini_preparation_worker_credentials SET encrypted_code = $3
-             WHERE worker_id = $1 AND credential_hash = $2 AND encrypted_code IS NULL",
+             WHERE worker_id = $1 AND credential_hash = $2 AND encrypted_code IS NULL AND NOT personal_code",
         )
         .bind(worker)
         .bind(hash)

@@ -14,6 +14,7 @@ use crate::error::AppError;
 use crate::core::session::scoped_ticket::{TicketScope, issue_ticket};
 
 pub(crate) mod google;
+pub(crate) mod credentials;
 
 pub async fn login(
     State(state): State<AppState>,
@@ -25,9 +26,9 @@ pub async fn login(
         return Err(method_not_allowed());
     }
     let request: LoginRequest = parse_json(&body)?;
-    let principal = state
+    let (principal, _guard) = state
         .auth
-        .login(request.phone.trim(), request.code.trim())
+        .login_guarded(request.phone.trim(), request.code.trim())
         .await
         .map_err(login_error)?;
     finish_login(&state, &headers, principal, Some(request.code.trim())).await

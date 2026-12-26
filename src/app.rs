@@ -73,6 +73,7 @@ pub struct AppState {
     pub worker_show_all_apparatus_tabs: bool,
     pub admin: AdminService,
     pub auth: AuthService,
+    pub(crate) credentials: Option<Arc<dyn crate::core::auth::credentials::CredentialStore>>,
     pub(crate) google_auth: Option<crate::core::auth::google::GoogleAuth>,
     pub customer: CustomerService,
     pub profiles: ProfileService,
@@ -315,6 +316,7 @@ impl AppState {
             profile_store.clone(),
             customer_store,
         );
+        let credentials = credential_store.clone().map(|store| store as Arc<dyn crate::core::auth::credentials::CredentialStore>);
         if let Some(store) = credential_store {
             admin = admin.with_state_port(store);
         }
@@ -409,6 +411,7 @@ impl AppState {
             admin,
             auth,
             google_auth,
+            credentials,
             customer,
             profiles,
             production_maps,

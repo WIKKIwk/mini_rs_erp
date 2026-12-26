@@ -19,6 +19,7 @@ use crate::core::auth::ports::{
 };
 
 pub use self::helpers::normalize_phone;
+pub(crate) use self::helpers::requires_numeric_access_code;
 use self::helpers::{blank_default, normalize_config_phone};
 use crate::core::auth::password::{hash_password_sync, is_password_hash};
 

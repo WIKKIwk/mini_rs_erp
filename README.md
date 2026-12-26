@@ -54,6 +54,24 @@ The mobile API retains the `/v1/mobile/*` namespace. Current endpoint definition
 are maintained in [the HTTP router](src/http/router), and the versioned database
 schema is maintained in [PostgreSQL migrations](migrations/postgres).
 
+### Employee phone and password
+
+Apply migration `0268_personal_login_codes` before starting this version.
+`PUT /v1/mobile/profile/credentials` accepts the employee's bearer token,
+current `code`, and a new `phone`, `new_code`, or both. Send the full numeric
+code with the existing two-digit role prefix followed by 6–16 digits.
+The employee ID comes only from the session. This applies to numeric employee
+roles including preparation workers. Directory phones keep the existing
+per-role uniqueness rules. No SMS verification is performed.
+
+A successful change returns the normal login response with a replacement
+session. Replace the saved session under the same account ID. Previous
+sessions are revoked. Self-chosen codes are hash-only. An administrator can
+regenerate a code. Wrong current code returns 403, invalid input 400,
+duplicate phone or concurrent change 409, and rate limiting 429. If the
+response is lost or reports `credentials_saved_sign_in`, try signing in
+with the new credentials before making another change.
+
 ### Optional Google sign-in
 
 Apply migration `0267_google_account_links` and set `GOOGLE_WEB_CLIENT_ID`
@@ -71,9 +89,10 @@ tokens locally. No OAuth client secret or Firebase Admin key is required.
   without a session. Repeat the request with the selected `link_id`.
   An unknown Google subject cannot create a profile.
 
-Each role and employee ID must be linked separately. A reset of the access
-code invalidates the binding. After a change of login phone, sign in with
-the current phone and code to link again. Removing a link prevents future
+Each role and employee ID must be linked separately. An employee changing their
+own credentials retains a valid binding. An administrator resetting the code
+invalidates the binding. After an administrator changes the phone, sign in
+with the current phone and code to link again. Removing a link prevents future
 Google logins. Existing ERP sessions follow the usual session policy.
 
 ### Resuming a paused order

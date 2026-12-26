@@ -36,6 +36,10 @@ impl AuthService {
         &self,
         principal: &Principal,
     ) -> Result<Vec<u8>, AuthError> {
+        Ok(Sha256::digest(self.credential_hash(principal).await?.as_bytes()).to_vec())
+    }
+
+    pub(crate) async fn credential_hash(&self, principal: &Principal) -> Result<String, AuthError> {
         let hash = if principal.role == PrincipalRole::TayyorlovIshchisi {
             self.preparation_worker_lookup
                 .as_ref()
@@ -63,6 +67,6 @@ impl AuthService {
         if !is_password_hash(&hash) {
             return Err(AuthError::InvalidCredentials);
         }
-        Ok(Sha256::digest(hash.as_bytes()).to_vec())
+        Ok(hash)
     }
 }

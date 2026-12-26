@@ -1,5 +1,6 @@
 pub mod access_codes;
 pub mod code_vault;
+pub(crate) mod credentials;
 pub(crate) mod google;
 pub mod models;
 pub mod ports;

@@ -77,7 +77,7 @@ pub(super) async fn enforce_scope(
             PrincipalRole::TayyorlovIshchisi => matches!(
                 request.uri().path(),
                 "/v1/mobile/me" | "/v1/mobile/profile" | "/v1/mobile/profile/avatar"
-                    | "/v1/mobile/profile/avatar/view" | "/v1/mobile/profile/google" | "/v1/mobile/auth/logout"
+                    | "/v1/mobile/profile/avatar/view" | "/v1/mobile/profile/google" | "/v1/mobile/profile/credentials" | "/v1/mobile/auth/logout"
             ) || allows_preparation_cutting(request.method(), request.uri().path()),
             PrincipalRole::RezkaMaster => {
                 super::rezka_master::allows(request.method(), request.uri().path())
