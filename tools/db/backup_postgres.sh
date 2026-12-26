@@ -122,7 +122,7 @@ qolip_tables_validated=true
 scope=full_recovery
 EOF
 
-python3 "$SCRIPT_DIR/recovery_bundle.py" create \
+MINI_ERP_BACKUP_DIR="$BACKUP_ROOT" python3 "$SCRIPT_DIR/recovery_bundle.py" create \
 	--root "$REPO_ROOT" \
 	--runtime "${MINI_ERP_BACKUP_RUNTIME_ROOT:-$PWD}" \
 	--dump "$CUSTOM_DUMP" \

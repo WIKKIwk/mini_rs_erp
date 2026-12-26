@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
@@ -21,6 +22,8 @@ class RemoteTests(unittest.TestCase):
         self.stage = Path(self.temporary.name)
         self.objects = {"chat_media/a video+1": b"first-video", "chat_media/b": b"second-video"}
         self.puts = []
+        self.gets = []
+        self.modified = "2026-01-01T00:00:00.000Z"
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -67,7 +70,8 @@ class RemoteTests(unittest.TestCase):
                     page = 1 if query.get("continuation-token") == ["next + token"] else 0
                     key = keys[page]
                     body = ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
-                            f'<Contents><Key>{escape(key)}</Key><ETag>"etag"</ETag>'
+                            f'<Contents><Key>{escape(key)}</Key><ETag>"{hashlib.sha256(fixture.objects[key]).hexdigest()}"</ETag>'
+                            f'<LastModified>{fixture.modified}</LastModified>'
                             f'<Size>{len(fixture.objects[key])}</Size></Contents>'
                             f'<IsTruncated>{str(page == 0).lower()}</IsTruncated>'
                             + ('<NextContinuationToken>next + token</NextContinuationToken>' if page == 0 else "")
@@ -75,6 +79,7 @@ class RemoteTests(unittest.TestCase):
                     self.respond(200, body, "application/xml")
                     return
                 key = unquote(parsed.path.removeprefix("/bucket/"))
+                fixture.gets.append(key)
                 if key not in fixture.objects:
                     self.respond(404)
                     return
@@ -108,6 +113,96 @@ class RemoteTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join()
 
+    def test_cache_revalidates_listing_metadata_and_bytes_before_reuse(self):
+        from test_recovery_bundle import RecoveryFixture, bundle
+
+        class Fixture(RecoveryFixture, unittest.TestCase):
+            pass
+
+        fixture = Fixture()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        root = fixture.base / "backups"
+        cache = fixture.base / ".backups-r2-cache"
+        env = {**fixture.env, **self.env, "MINI_ERP_BACKUP_DIR": str(root)}
+
+        def snapshot(index, expected):
+            self.gets.clear()
+            fixture.output = root / str(index) / "fixture.accord-backup.tar.gz"
+            fixture.create(env)
+            self.assertCountEqual(self.gets, expected)
+            destination = fixture.base / f"extract-{index}"
+            destination.mkdir()
+            manifest = bundle.verify(fixture.output, destination)
+            items = manifest["remote"][0]["objects"]
+            self.assertEqual({item["key"]: (destination / item["payload"]).read_bytes()
+                              for item in items}, self.objects)
+            self.assertTrue(all(item["content_type"] == "video/mp4" for item in items))
+            self.assertFalse(any("r2-cache" in path for path in manifest["files"]))
+
+        snapshot(1, self.objects)
+        snapshot(2, [])
+        key = "chat_media/b"
+        bad = next(path for path in cache.glob("*.blob") if path.read_bytes() == self.objects[key])
+        bad.write_bytes(b"x" * len(self.objects[key]))
+        snapshot(3, [key])
+        self.objects[key] = b"y" * len(self.objects[key])
+        snapshot(4, [key])
+        self.modified = "2026-02-01T00:00:00.000Z"
+        snapshot(5, self.objects)
+        env["MOBILE_CHAT_MEDIA_R2_ACCESS_KEY_ID"] = "second-fixture"
+        snapshot(6, self.objects)
+        del self.objects[key]
+        self.objects["chat_media/new"] = b"new"
+        snapshot(7, ["chat_media/new"])
+        self.assertEqual(len(list(cache.glob("*.blob"))), 2)
+        (cache / "index.json").write_text("{")
+        snapshot(8, self.objects)
+        with patch("recovery_remote.R2.objects", side_effect=RuntimeError("listing failed")):
+            with self.assertRaisesRegex(RuntimeError, "listing failed"):
+                snapshot(9, [])
+        self.assertFalse(fixture.output.exists())
+        with patch("recovery_media_cache.shutil.disk_usage") as usage:
+            usage.return_value.free = 0
+            snapshot(10, [])
+        self.assertEqual(list(cache.glob("*.blob")), [])
+        snapshot(11, self.objects)
+        self.modified = ""
+        snapshot(12, self.objects)
+        snapshot(13, self.objects)
+
+    def test_adaptive_window_and_retries_keep_order_and_reject_stale_objects(self):
+        from recovery_remote import DownloadWindow
+        window = DownloadWindow()
+        self.assertEqual(window.limit, 8)
+        for _ in range(64):
+            window.success()
+        self.assertEqual(window.limit, 16)
+        window.slow_down()
+        self.assertEqual(window.limit, 8)
+        listed = [(key, "etag", len(data), None) for key, data in self.objects.items()]
+        calls = []
+
+        def throttled(method, key, headers):
+            calls.append(key)
+            if calls.count(key) == 1:
+                raise HTTPError("fixture", 429, "slow down", {}, io.BytesIO())
+            data = io.BytesIO(self.objects[key])
+            data.headers = {}
+            return data
+
+        with patch("recovery_remote.R2.objects", return_value=iter(listed)), \
+                patch("recovery_remote.R2.request", side_effect=throttled):
+            items = capture_remote(self.env, self.stage)[0]["objects"]
+        self.assertEqual([item["key"] for item in items], list(self.objects))
+        self.assertCountEqual(calls, list(self.objects) * 2)
+        with patch("recovery_remote.R2.objects", return_value=iter(listed[:1])), \
+                patch("recovery_remote.R2.request", side_effect=HTTPError(
+                    "fixture", 412, "changed", {}, io.BytesIO())) as request:
+            with self.assertRaises(HTTPError):
+                capture_remote(self.env, self.stage / "changed")
+            self.assertEqual(request.call_count, 1)
+
     def test_downloads_overlap_but_inventory_keeps_listing_order(self):
         barrier = threading.Barrier(2, timeout=3)
 
@@ -118,7 +213,7 @@ class RemoteTests(unittest.TestCase):
             body.headers = {}
             return body
 
-        listed = [(key, "etag-" + key, len(data)) for key, data in self.objects.items()]
+        listed = [(key, "etag-" + key, len(data), None) for key, data in self.objects.items()]
         with patch("recovery_remote.R2.objects", return_value=iter(listed)), \
                 patch("recovery_remote.R2.request", side_effect=download):
             items = capture_remote(self.env, self.stage)[0]["objects"]
@@ -127,7 +222,7 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual((self.stage / item["payload"]).read_bytes(), self.objects[item["key"]])
 
     def test_short_object_rejects_entire_inventory(self):
-        listed = [(key, "etag", len(data) + i)
+        listed = [(key, "etag", len(data) + i, None)
                   for i, (key, data) in enumerate(self.objects.items())]
         with patch("recovery_remote.R2.objects", return_value=iter(listed)):
             with self.assertRaisesRegex(RuntimeError, "size changed"):

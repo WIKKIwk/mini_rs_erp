@@ -22,6 +22,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from recovery_state import capture_source, capture_state, copy_file, private_json
 from recovery_remote import capture_remote, restore_remote
+from recovery_media_cache import MediaCache
 from recovery_assets import validate_media
 
 FORMAT = "accord-full-recovery"
@@ -76,7 +77,8 @@ def create(root, runtime, dump, output, inherited):
         for name in ("backup.meta", "globals.sql", "database-roles.json", "database-info.json"):
             if (dump.parent / name).is_file():
                 copy_file(dump.parent / name, stage / "database" / name)
-        remote = capture_remote(env, stage)
+        cache = MediaCache(inherited.get("MINI_ERP_BACKUP_DIR"))
+        remote = capture_remote(env, stage, cache)
         validate_media(dump, stage, bindings, remote, pg_tool("pg_restore"))
         files = {}
         for path in sorted(stage.rglob("*")):
@@ -118,6 +120,7 @@ def create(root, runtime, dump, output, inherited):
             })
         finally:
             partial.unlink(missing_ok=True)
+        cache.publish(stage, remote, files, output.stat().st_size)
     return manifest
 
 

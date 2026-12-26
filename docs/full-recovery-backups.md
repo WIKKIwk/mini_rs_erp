@@ -33,6 +33,20 @@ Media references from the actual PostgreSQL snapshot are checked against the
 copied local files/R2 inventory. If concurrent cleanup removed a required file,
 the backup fails and must be retried instead of publishing incomplete media.
 
+R2 backups always list the live bucket. Downloads start with up to eight
+requests, grow to sixteen after successful batches and back off on throttling
+or transient failures. A changed object that fails its If-Match check aborts
+the backup.
+
+After verification, the backup script can retain one local copy of the
+current media in the private sibling directory `.<backup-directory-name>-r2-cache`.
+Treat it as sensitive data. Reuse requires matching endpoint, bucket, access
+key ID, category, object key, ETag, size and LastModified, plus a local SHA-256
+check. Missing metadata, unreadable files or corruption cause a fresh download.
+The cache is disposable and may be removed between runs. If disk space is low,
+the refresh drops cached copies. Every archive contains the complete media
+payload and can be restored without any earlier snapshot or cache.
+
 The versioned manifest includes SHA-256 and size for every file. Archives are
 validated before publication; downloads recheck the outer checksum.
 Old database-only backups remain downloadable but do not satisfy the

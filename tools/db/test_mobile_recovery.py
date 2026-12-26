@@ -193,11 +193,17 @@ class LiveSwitchTests(unittest.TestCase):
 
         process = launch()
         auth = login()
+        # Warm the cache, then exercise the archive produced entirely from hits.
+        wait_job(json.loads(call("POST", path, 202, **auth))["id"])
+        self.assertCountEqual(remote.gets, remote.objects)
+        remote.gets.clear()
         job = json.loads(call("POST", path, 202, **auth))["id"]
         snapshot = wait_job(job)
         data = call("GET", f"{path}/{job}/download", 200,
                     **auth, **{"X-Backup-Sha256": snapshot["checksum_sha256"]})
         self.assertEqual(len(data), snapshot["size_bytes"])
+        self.assertEqual(remote.gets, [])
+        shutil.rmtree(fixture.base / ".backups-r2-cache")
         # Only the recovered ERP should accept the original phone on both boots.
         bundle.psql(fixture.source, """
             UPDATE recovery_sentinel SET value='newer';

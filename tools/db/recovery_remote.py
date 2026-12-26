@@ -1,21 +1,51 @@
 """Copy application R2 objects into the recovery archive, never just URLs."""
 from __future__ import annotations
 
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 import hashlib
 import hmac
 from pathlib import Path
 import shutil
+import threading
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
+from recovery_media_cache import MediaCache
+
+
+class R2NetworkError(RuntimeError):
+    pass
+
+
+class DownloadWindow:
+    """Bound outstanding requests. Grow after a healthy window and halve on congestion."""
+    maximum = 16
+
+    def __init__(self):
+        self.limit = 8
+        self.completed = 0
+        self.lock = threading.Lock()
+
+    def success(self):
+        with self.lock:
+            self.completed += 1
+            if self.completed >= self.limit:
+                self.limit = min(self.maximum, self.limit + 4)
+                self.completed = 0
+
+    def slow_down(self):
+        with self.lock:
+            self.limit = max(1, self.limit // 2)
+            self.completed = 0
+
 
 class R2:
     def __init__(self, env, prefix):
+        self.window = DownloadWindow()
         self.endpoint = env[prefix + "_ENDPOINT"].rstrip("/")
         self.bucket = env[prefix + "_BUCKET"]
         self.access = env[prefix + "_ACCESS_KEY_ID"]
@@ -59,10 +89,31 @@ class R2:
         except HTTPError:
             raise
         except (URLError, OSError) as error:
-            raise RuntimeError("R2 recovery request failed") from error
+            raise R2NetworkError("R2 recovery request failed") from error
         finally:
             if stream:
                 stream.close()
+
+    def backup_get(self, *args, **kwargs):
+        # Only retry transient GET failures. A failed If-Match invalidates the snapshot.
+        for attempt in range(3):
+            delay = 0.25 * 2 ** attempt
+            try:
+                return self.request("GET", *args, **kwargs)
+            except HTTPError as error:
+                error.close()
+                if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                    raise
+                retry = (error.headers or {}).get("Retry-After", "")
+                if retry.isdigit():
+                    if int(retry) > 30:
+                        raise
+                    delay = max(delay, int(retry))
+            except (R2NetworkError, TimeoutError, ConnectionError):
+                if attempt == 2:
+                    raise
+            self.window.slow_down()
+            time.sleep(delay)
 
     def objects(self, prefix):
         token = None
@@ -71,7 +122,7 @@ class R2:
             query = {"list-type": "2", "prefix": prefix}
             if token:
                 query["continuation-token"] = token
-            with self.request("GET", query=query) as response:
+            with self.backup_get(query=query) as response:
                 tree = ET.fromstring(response.read())
             ns = {"s": tree.tag.partition("}")[0][1:]} if "}" in tree.tag else {}
             def field(element, name):
@@ -80,7 +131,7 @@ class R2:
                 key, etag, size = field(item, "Key"), field(item, "ETag"), field(item, "Size")
                 if not key or not key.startswith(prefix) or not etag or size is None:
                     raise RuntimeError("Invalid R2 inventory")
-                yield key, etag, int(size)
+                yield key, etag, int(size), field(item, "LastModified")
             if field(tree, "IsTruncated") != "true":
                 return
             token = field(tree, "NextContinuationToken")
@@ -89,20 +140,30 @@ class R2:
             seen.add(token)
 
 
-def _capture_object(client, stage, name, key, etag, size):
-    payload = "remote/" + name + "/" + hashlib.sha256(key.encode()).hexdigest()
+def _capture_object(client, stage, payload, key, etag, size, cache, identity):
     path = stage / payload
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with client.request("GET", key, headers={"if-match": etag}) as response:
-        content_type = response.headers.get("Content-Type", "application/octet-stream")
-        with path.open("xb") as target:
-            shutil.copyfileobj(response, target, 1024 * 1024)
-    if path.stat().st_size != size:
-        raise RuntimeError("R2 object size changed during backup")
+    content_type = cache.copy(identity, path, size) if identity else None
+    if content_type is None:
+        with client.backup_get(key, headers={"if-match": etag}) as response:
+            content_type = response.headers.get("Content-Type", "application/octet-stream")
+            with path.open("xb") as target:
+                shutil.copyfileobj(response, target, 1024 * 1024)
+        if path.stat().st_size != size:
+            raise RuntimeError("R2 object size changed during backup")
+        client.window.success()
     return {"key": key, "payload": payload, "content_type": content_type, "size": size}
 
 
-def capture_remote(env, stage):
+def _collect(pending, objects):
+    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+    for future in done:
+        objects[pending.pop(future)] = future.result()
+
+
+def capture_remote(env, stage, cache=None):
+    if cache is None:
+        cache = MediaCache(None)
     inventories = []
     for name, object_prefix in (("MOBILE_CHAT_MEDIA_R2", "chat_media/"),
                                 ("MOBILE_PROFILE_AVATAR_R2", "profile_avatars/")):
@@ -114,14 +175,19 @@ def capture_remote(env, stage):
             raise RuntimeError("Incomplete R2 configuration: " + name)
         client = R2(env, name)
         objects = []
-        # Bound both connections and queued requests, including paginated listings.
-        pending = deque()
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for key, etag, size in client.objects(object_prefix):
-                pending.append(pool.submit(_capture_object, client, stage, name, key, etag, size))
-                if len(pending) >= 8:
-                    objects.append(pending.popleft().result())
-            objects.extend(task.result() for task in pending)
+        # Refill on any completion, but preserve listing order in the manifest.
+        pending = {}
+        with ThreadPoolExecutor(max_workers=client.window.maximum) as pool:
+            for key, etag, size, modified in client.objects(object_prefix):
+                while len(pending) >= client.window.limit:
+                    _collect(pending, objects)
+                payload = "remote/" + name + "/" + hashlib.sha256(key.encode()).hexdigest()
+                identity = cache.register(client, payload, key, etag, size, modified)
+                future = pool.submit(_capture_object, client, stage, payload, key, etag, size, cache, identity)
+                pending[future] = len(objects)
+                objects.append(None)
+            while pending:
+                _collect(pending, objects)
         inventories.append({"configuration": name, "objects": objects})
     return inventories
 
