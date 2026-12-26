@@ -23,6 +23,7 @@ pub(super) fn scheduled_backup_due(
     };
     if snapshots.iter().any(|snapshot| {
         snapshot.status == "ready"
+            && snapshot.verified
             && snapshot.recovery_ready
             && snapshot.completed_at_unix > 0
             && is_today(snapshot.completed_at_unix)
@@ -166,6 +167,8 @@ mod tests {
         snapshot.source = "manual".to_string();
         snapshot.status = "ready".to_string();
         snapshot.recovery_ready = true;
+        assert!(due(&[snapshot.clone()], at(24, 8, 0)));
+        snapshot.verified = true;
         assert!(!due(&[snapshot.clone()], at(24, 8, 0)));
         snapshot.recovery_ready = false;
         assert!(due(&[snapshot], at(24, 8, 0)));

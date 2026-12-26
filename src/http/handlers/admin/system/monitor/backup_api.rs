@@ -116,18 +116,38 @@ fn download_stream(
     }
 }
 
+// Dropping the HTTP future on a disconnect bypasses stream error handling.
+// Keep the reservation only after the restore worker has taken ownership.
+struct PendingUpload<'a> {
+    doctor: &'a BackupDoctor,
+    id: Option<String>,
+}
+
+impl Drop for PendingUpload<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            self.doctor.abort_import(&id, "backup upload oqimi uzildi");
+        }
+    }
+}
+
 pub async fn system_backup_import(
     State(state): State<AppState>,
     headers: HeaderMap,
     mut body: Body,
 ) -> Result<Response, AdminError> {
     let principal = authorize_capability(&state, &headers, Capability::AdminAccess).await?;
-    if headers
+    let declared = headers
         .get(CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .is_some_and(|length| length > MAX_BACKUP_IMPORT_BYTES)
-    {
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .ok_or_else(|| bad_request("backup_import_invalid"))
+        })
+        .transpose()?;
+    if declared.is_some_and(|length| length > MAX_BACKUP_IMPORT_BYTES) {
         return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(AdminErrorResponse::new("backup_import_too_large")),
@@ -140,9 +160,17 @@ pub async fn system_backup_import(
     };
     let filename = headers
         .get("x-backup-filename")
-        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value
+                .to_str()
+                .map_err(|_| bad_request("backup_import_invalid"))
+        })
+        .transpose()?
         .unwrap_or("mini_rs_erp.dump");
-    if headers.contains_key("x-backup-total") || headers.contains_key("x-backup-offset") {
+    if headers.contains_key("x-backup-total")
+        || headers.contains_key("x-backup-offset")
+        || headers.contains_key("x-backup-upload-id")
+    {
         let number = |key: &str| {
             headers
                 .get(key)
@@ -152,15 +180,19 @@ pub async fn system_backup_import(
         };
         let total = number("x-backup-total")?;
         let offset = number("x-backup-offset")?;
-        if !filename.to_ascii_lowercase().ends_with(".tar.gz")
-            || total == 0
-            || total > MAX_BACKUP_IMPORT_BYTES
-        {
+        if total > MAX_BACKUP_IMPORT_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(AdminErrorResponse::new("backup_import_too_large")),
+            ));
+        }
+        if !filename.to_ascii_lowercase().ends_with(".tar.gz") || total == 0 {
             return Err(bad_request("backup_import_invalid"));
         }
         let id = headers
             .get("x-backup-upload-id")
-            .and_then(|v| v.to_str().ok());
+            .map(|v| v.to_str().map_err(|_| bad_request("backup_import_invalid")))
+            .transpose()?;
         let bytes = timeout(
             BACKUP_IMPORT_IDLE_TIMEOUT,
             axum::body::to_bytes(body, 8 * 1024 * 1024),
@@ -168,6 +200,9 @@ pub async fn system_backup_import(
         .await
         .map_err(|_| server_error("backup_import_upload_timeout"))?
         .map_err(|_| bad_request("backup_import_invalid"))?;
+        if declared.is_some_and(|length| length != bytes.len() as u64) {
+            return Err(bad_request("backup_import_invalid"));
+        }
         let job = state
             .backup_doctor
             .archive_chunk(&principal.ref_, &requested_by, id, offset, total, &bytes)
@@ -190,7 +225,11 @@ pub async fn system_backup_import(
         .backup_doctor
         .prepare_import(requested_by, filename)
         .map_err(backup_error)?;
-    let upload_id = upload.job.id.clone();
+    let mut pending = PendingUpload {
+        doctor: &state.backup_doctor,
+        id: Some(upload.job.id.clone()),
+    };
+    let upload_id = &upload.job.id;
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -200,7 +239,7 @@ pub async fn system_backup_import(
         Err(_) => {
             state
                 .backup_doctor
-                .abort_import(&upload_id, "backup upload fayli yaratilmadi");
+                .abort_import(upload_id, "backup upload fayli yaratilmadi");
             return Err(server_error("backup_import_upload_failed"));
         }
     };
@@ -212,7 +251,7 @@ pub async fn system_backup_import(
             Err(_) => {
                 state
                     .backup_doctor
-                    .abort_import(&upload_id, "backup upload oqimi vaqtida uzildi");
+                    .abort_import(upload_id, "backup upload oqimi vaqtida uzildi");
                 return Err(server_error("backup_import_upload_timeout"));
             }
         };
@@ -221,7 +260,7 @@ pub async fn system_backup_import(
             Err(_) => {
                 state
                     .backup_doctor
-                    .abort_import(&upload_id, "backup upload oqimi uzildi");
+                    .abort_import(upload_id, "backup upload oqimi uzildi");
                 return Err(server_error("backup_import_upload_failed"));
             }
         };
@@ -232,7 +271,7 @@ pub async fn system_backup_import(
         if received > MAX_BACKUP_IMPORT_BYTES {
             state
                 .backup_doctor
-                .abort_import(&upload_id, "backup fayli hajmi limitdan oshdi");
+                .abort_import(upload_id, "backup fayli hajmi limitdan oshdi");
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
                 Json(AdminErrorResponse::new("backup_import_too_large")),
@@ -241,32 +280,28 @@ pub async fn system_backup_import(
         if file.write_all(&data).await.is_err() {
             state
                 .backup_doctor
-                .abort_import(&upload_id, "backup upload fayliga yozilmadi");
+                .abort_import(upload_id, "backup upload fayliga yozilmadi");
             return Err(server_error("backup_import_upload_failed"));
         }
     }
     if file.flush().await.is_err() || file.sync_all().await.is_err() {
         state
             .backup_doctor
-            .abort_import(&upload_id, "backup upload fayli yopilmadi");
+            .abort_import(upload_id, "backup upload fayli yopilmadi");
         return Err(server_error("backup_import_upload_failed"));
     }
-    if received == 0 {
+    if received == 0 || declared.is_some_and(|length| length != received) {
         state
             .backup_doctor
-            .abort_import(&upload_id, "backup fayli bo‘sh");
+            .abort_import(upload_id, "backup fayli bo‘sh yoki chala");
         return Err(bad_request("backup_import_invalid"));
     }
     drop(file);
-    let job = match state.backup_doctor.complete_import(upload) {
-        Ok(job) => job,
-        Err(error) => {
-            state
-                .backup_doctor
-                .abort_import(&upload_id, "backup import jobi boshlanmadi");
-            return Err(backup_error(error));
-        }
-    };
+    let job = state
+        .backup_doctor
+        .complete_import(upload)
+        .map_err(backup_error)?;
+    pending.id = None;
     Ok((StatusCode::ACCEPTED, Json(job)).into_response())
 }
 

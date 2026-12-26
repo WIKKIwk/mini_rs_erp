@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import errno
 import gzip
 import hashlib
 import json
@@ -66,8 +67,10 @@ def safe_name(value):
 
 
 def create(root, runtime, dump, output, inherited):
-    root, runtime, dump, output = (p.resolve() for p in (root, runtime, dump, output))
-    if output.exists():
+    root, runtime, dump = (p.resolve() for p in (root, runtime, dump))
+    output = output.parent.resolve() / output.name
+    summary = output.with_name(output.name + ".json")
+    if any(path.exists() or path.is_symlink() for path in (output, summary)):
         raise RuntimeError("Recovery archive already exists")
     output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix=".recovery-", dir=output.parent) as temporary:
@@ -107,23 +110,34 @@ def create(root, runtime, dump, output, inherited):
                 with (stage / name).open("rb") as stream:
                     archive.addfile(info, stream)
 
-        partial = output.with_name(output.name + ".part")
+        # Keep intermediate files private to this writer, even for concurrent
+        # invocations targeting the same filename. Publish the archive last.
+        partial = stage / "archive.part"
+        receipt = stage / "summary.part"
+        write_tar_gz(partial, add_members)
+        with partial.open("rb") as stream:
+            reader = _ArchiveReader(stream)
+            if verify(reader) != manifest or stream.tell() != os.fstat(stream.fileno()).st_size:
+                raise RuntimeError("Incomplete recovery archive verification")
+            os.fsync(stream.fileno())
+        private_json(receipt, {
+            "format": FORMAT, "version": 1, "sha256": reader.digest.hexdigest(),
+            "recovery_ready": True, "restore_tested": False,
+        })
+        # Claim this name exclusively before either file becomes visible.
+        # The summary also serializes writers on volumes without hard links.
+        summary.touch(mode=0o600, exist_ok=False)
         try:
-            write_tar_gz(partial, add_members)
-            os.chmod(partial, 0o600)
-            with partial.open("rb") as stream:
-                reader = _ArchiveReader(stream)
-                verify(reader)
-                if stream.tell() != os.fstat(stream.fileno()).st_size:
-                    raise RuntimeError("Incomplete recovery archive verification")
-                os.fsync(stream.fileno())
-            partial.rename(output)
-            private_json(output.with_name(output.name + ".json"), {
-                "format": FORMAT, "version": 1, "sha256": reader.digest.hexdigest(),
-                "recovery_ready": True, "restore_tested": False,
-            })
-        finally:
-            partial.unlink(missing_ok=True)
+            receipt.replace(summary)
+            try:
+                os.link(partial, output)
+            except OSError as error:
+                if error.errno not in (errno.ENOTSUP, errno.ENOSYS, errno.EPERM) or os.path.lexists(output):
+                    raise
+                partial.rename(output)
+        except OSError:
+            summary.unlink(missing_ok=True)
+            raise
         cache.publish(stage, remote, files, output.stat().st_size)
     return manifest
 
@@ -295,7 +309,8 @@ def restore(archive, target, inherited, replace_database=False, service_stopped=
                 raise RuntimeError("Recovery database encoding/collation does not match the backup")
         recovered = stage / "source"
         env = json.loads((stage / manifest["environment_file"]).read_text())
-        restore_remote(env, stage, manifest["remote"])
+        if supervised_manifest is None:
+            restore_remote(env, stage, manifest["remote"])
         state = stage / "state"
         if (state / "data").is_dir():
             shutil.move(state / "data", recovered / "data")
@@ -303,7 +318,8 @@ def restore(archive, target, inherited, replace_database=False, service_stopped=
             shutil.move(state, recovered / "recovery-state")
         for binding in manifest["state"]:
             relative = binding["payload"].removeprefix("state/")
-            relocated = target / (relative if relative.startswith("data/") else "recovery-state/" + relative)
+            in_data = relative == "data" or relative.startswith("data/")
+            relocated = target / (relative if in_data else "recovery-state/" + relative)
             env[binding["key"]] = str(relocated)
             if binding.get("directory") and binding["exists"]:
                 source_path = recovered / relocated.relative_to(target)
@@ -333,6 +349,11 @@ def restore(archive, target, inherited, replace_database=False, service_stopped=
                                 env=pg_env, capture_output=True)
         if result.returncode:
             raise RuntimeError("Database restore failed atomically; recovery target was not installed")
+        if supervised_manifest is not None:
+            expected = unquote(urlsplit(url).path.lstrip("/"))
+            if psql(env["MINI_ERP_DATABASE_URL"], "SELECT current_database();", env) != expected:
+                raise RuntimeError("Recovered database login failed")
+            restore_remote(env, stage, manifest["remote"])
         # Source, state, key and launcher are complete before committing their
         # final directory. Restore never modifies the original application's files.
         recovered.rename(target)

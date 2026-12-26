@@ -30,6 +30,49 @@ class SwitchTests(unittest.TestCase):
                                             artifact_name="test.accord-backup.tar.gz",
                                             checksum_sha256=bundle.checksum(self.archive), size_bytes=7)))
 
+    def test_missing_upload_does_not_interrupt_healthy_process(self):
+        self.archive.unlink()
+        with patch.object(mobile, "stop") as stop, patch.object(self.launcher, "start") as start, \
+                patch.object(mobile, "ready"):
+            self.launcher.handle()
+            stop.assert_not_called()
+            start.assert_not_called()
+        self.assertEqual(json.loads(self.job.read_text())["status"], "failed")
+        self.assertFalse(self.launcher.request.exists())
+
+    def test_invalid_request_or_damaged_job_never_stops_erp(self):
+        with patch.object(mobile, "stop") as stop, patch.object(self.launcher, "prepare") as prepare:
+            self.launcher.request.write_text("../outside")
+            self.launcher.handle()
+            self.assertFalse(self.launcher.request.exists())
+            self.assertTrue(self.archive.is_file())
+            self.launcher.request.write_text(self.job_id)
+            self.job.write_text("{")
+            self.launcher.handle()
+            self.assertFalse(self.launcher.request.exists())
+            self.assertFalse(self.archive.exists())
+            self.assertEqual(json.loads(self.job.read_text())["status"], "failed")
+            stop.assert_not_called()
+            prepare.assert_not_called()
+
+    def test_installed_pending_job_only_finishes_status_after_publish_failure(self):
+        real_publish = mobile.publish
+        def fail_status(path, value):
+            if path == self.job.resolve():
+                raise OSError("fixture failure after cutover")
+            real_publish(path, value)
+        with patch.object(self.launcher, "prepare") as prepare, patch.object(self.launcher, "start") as start, \
+                patch.object(mobile, "stop"), patch.object(mobile, "ready"):
+            with patch.object(mobile, "publish", side_effect=fail_status):
+                self.launcher.handle()
+            self.assertTrue(self.launcher.request.exists())
+            self.assertEqual(self.launcher.installed(), self.job_id)
+            self.launcher.handle()
+            self.assertFalse(self.launcher.request.exists())
+            self.assertEqual(prepare.call_count, 1)
+            self.assertEqual(start.call_count, 1)
+            self.assertTrue(json.loads(self.job.read_text())["verified"])
+
     def test_unknown_origin_unchanged(self):
         with patch.object(mobile, "stop") as stop, patch.object(bundle, "psql") as psql:
             self.launcher.handle()
@@ -102,6 +145,7 @@ class LiveSwitchTests(unittest.TestCase):
         import socket
         import subprocess
         import sys
+        import tarfile
         import time
         from test_recovery_remote import RemoteTests
 
@@ -210,7 +254,6 @@ class LiveSwitchTests(unittest.TestCase):
             UPDATE mini_auth_builtin_identities SET phone='+998901234568' WHERE principal_ref='admin';
         """, env)
         media.write_bytes(b"newer")
-        # The paginated test endpoint returns two objects per backup.
         missing = "chat_media/a video+1"
         original = remote.objects.pop(missing)
         remote.objects["chat_media/new"] = b"newer"
@@ -227,6 +270,8 @@ class LiveSwitchTests(unittest.TestCase):
         self.assertTrue(restored["recovery_ready"])
         active = root.parent / ".backups-installations" / result["id"]
         saved = json.loads((active / "recovery-environment.json").read_text())
+        self.assertEqual(bundle.checksum(binary), bundle.checksum(active / "bin/mini_rs_erp"))
+        self.assertEqual((active / "data/access-code.key").read_text(), fixture.key)
         self.assertEqual((active / "data/fixture.bin").read_bytes(), b"snapshot")
         self.assertEqual(media.read_bytes(), b"newer")
         self.assertEqual(remote.puts, [missing])
@@ -238,4 +283,20 @@ class LiveSwitchTests(unittest.TestCase):
         login()
         mobile.stop(process)
         launch()
-        login()
+        auth = login()
+        # A restored installation must also be able to produce the next complete backup.
+        followup = wait_job(json.loads(call("POST", path, 202, **auth))["id"])
+        self.assertTrue(followup["recovery_ready"])
+        followup_archive = root / followup["id"] / followup["artifact_name"]
+        self.assertEqual(bundle.checksum(followup_archive), followup["checksum_sha256"])
+        manifest = bundle.verify(followup_archive)
+        with tarfile.open(followup_archive, "r:gz") as contents:
+            with contents.extractfile(manifest["database_dump"]) as dump:
+                sentinel = subprocess.run([bundle.pg_tool("pg_restore"), "--data-only", "--file=-",
+                                           "--table=recovery_sentinel"], input=dump.read(),
+                                          check=True, capture_output=True)
+                self.assertIn(b"\nsnapshot\n", sentinel.stdout)
+        files = manifest["files"]
+        self.assertEqual(files["state/data/fixture.bin"]["sha256"], bundle.checksum(active / "data/fixture.bin"))
+        self.assertEqual(files["bin/mini_rs_erp"]["sha256"], bundle.checksum(binary))
+        self.assertEqual({item["key"] for item in manifest["remote"][0]["objects"]}, set(remote.objects))

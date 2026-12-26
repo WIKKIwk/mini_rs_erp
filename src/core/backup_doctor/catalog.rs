@@ -75,8 +75,12 @@ pub(super) fn scan_backup_root(
     let mut snapshots = Vec::new();
     for (directory, mut files) in by_directory {
         files.sort_by_key(|file| std::cmp::Reverse(file.modified));
-        let manifest = read_manifest(&directory.join(MANIFEST_NAME));
-        let mut snapshot = manifest.unwrap_or_else(|| legacy_snapshot(&directory, &files));
+        let manifest = directory.join(MANIFEST_NAME);
+        let mut snapshot = match read_manifest(&manifest) {
+            Some(snapshot) => snapshot,
+            None if manifest.exists() => continue,
+            None => legacy_snapshot(&directory, &files),
+        };
         if snapshot.id.trim().is_empty() {
             snapshot.id = legacy_snapshot_id(&directory);
         }
@@ -92,12 +96,21 @@ pub(super) fn scan_backup_root(
             if snapshot.size_bytes == 0 {
                 snapshot.size_bytes = artifact_file.size_bytes;
             }
-            if snapshot.size_bytes != artifact_file.size_bytes {
+            if artifact_file.size_bytes == 0 || snapshot.size_bytes != artifact_file.size_bytes {
                 snapshot.status = "failed".to_string();
                 snapshot.verified = false;
                 snapshot.recovery_ready = false;
                 snapshot.error = "backup artifact hajmi o‘zgargan".to_string();
             }
+            if snapshot.status == "ready"
+                && snapshot.verified
+                && !valid_checksum(&snapshot.checksum_sha256)
+            {
+                snapshot.verified = false;
+                snapshot.status = "failed".to_string();
+                snapshot.error = "backup SHA-256 qiymati noto‘g‘ri".to_string();
+            }
+            snapshot.recovery_ready &= is_recovery_artifact(&artifact_file.path);
             if snapshot.status == "ready" && snapshot.verified {
                 artifacts.insert(
                     snapshot.id.clone(),
@@ -113,6 +126,7 @@ pub(super) fn scan_backup_root(
             snapshot.verified = false;
             snapshot.error = "backup artifact topilmadi".to_string();
         }
+        snapshot.recovery_ready &= snapshot.status == "ready" && snapshot.verified;
         snapshots.push(snapshot);
     }
     if let Some(active) = active_job.clone() {
@@ -157,6 +171,12 @@ pub(super) fn scan_backup_root(
     BackupScan { report, artifacts }
 }
 
+fn private_backup_directory(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|name| name.starts_with(".recovery-") || name == ".full-recovery-trust")
+}
+
 fn collect_backup_entries(
     directory: &Path,
     files: &mut Vec<BackupDataFile>,
@@ -169,7 +189,8 @@ fn collect_backup_entries(
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if file_type.is_symlink() {
+        if file_type.is_symlink() || (file_type.is_dir() && private_backup_directory(&entry.path()))
+        {
             continue;
         }
         let path = entry.path();
@@ -209,7 +230,8 @@ pub(super) fn collect_manifest_paths(directory: &Path, manifests: &mut Vec<PathB
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if file_type.is_symlink() {
+        if file_type.is_symlink() || (file_type.is_dir() && private_backup_directory(&entry.path()))
+        {
             continue;
         }
         let path = entry.path();
@@ -236,16 +258,10 @@ fn legacy_snapshot(directory: &Path, files: &[BackupDataFile]) -> AdminServerMon
         .unwrap_or_default()
         .to_string();
     let checksum = read_checksum(directory, &artifact_name).unwrap_or_default();
-    let recovery_ready = fs::read(directory.join(format!("{artifact_name}.json")))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|summary| {
-            artifact.is_some_and(|file| is_recovery_artifact(&file.path))
-                && summary["format"] == "accord-full-recovery"
-                && summary["recovery_ready"] == true
-                && summary["sha256"].as_str() == Some(checksum.as_str())
-                && !checksum.is_empty()
-        });
+    let full = artifact.is_some_and(|file| is_recovery_artifact(&file.path));
+    let recovery_ready = full && has_recovery_summary(directory, &artifact_name, &checksum);
+    let verified =
+        !checksum.is_empty() && (recovery_ready || (!full && !expects_full_backup(directory)));
     AdminServerMonitorBackupSnapshot {
         id: legacy_snapshot_id(directory),
         status: "ready".to_string(),
@@ -257,7 +273,7 @@ fn legacy_snapshot(directory: &Path, files: &[BackupDataFile]) -> AdminServerMon
         size_bytes: artifact.map(|file| file.size_bytes).unwrap_or(0),
         artifact_name,
         checksum_sha256: checksum.clone(),
-        verified: !checksum.is_empty(),
+        verified,
         recovery_ready,
         error: String::new(),
     }
@@ -301,12 +317,75 @@ fn extension_rank(path: &Path) -> u8 {
     }
 }
 
+pub(super) fn valid_checksum(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn has_recovery_summary(directory: &Path, name: &str, checksum: &str) -> bool {
+    valid_checksum(checksum)
+        && fs::read(directory.join(format!("{name}.json")))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|summary| {
+                summary["format"] == "accord-full-recovery"
+                    && summary["recovery_ready"] == true
+                    && summary["sha256"].as_str() == Some(checksum)
+            })
+}
+
+fn expects_full_backup(directory: &Path) -> bool {
+    fs::read_to_string(directory.join("backup.meta")).is_ok_and(|body| {
+        body.lines()
+            .any(|line| line.trim() == "scope=full_recovery")
+    })
+}
+
+// Only the producer's successfully verified full archive can earn an origin receipt.
+// Keep supporting custom database-only scripts that do not generate sidecars.
+pub(super) fn verified_backup_checksum(path: &Path) -> std::io::Result<String> {
+    let full = is_recovery_artifact(path);
+    let directory = path.parent().ok_or_else(invalid_backup)?;
+    if !full && expects_full_backup(directory) {
+        return Err(invalid_backup());
+    }
+    let digest = checked_file_digest(path, full)?;
+    if full && !has_recovery_summary(directory, artifact_name(path)?, &digest) {
+        return Err(invalid_backup());
+    }
+    Ok(digest)
+}
+
+fn invalid_backup() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "unverified backup")
+}
+
+fn artifact_name(path: &Path) -> std::io::Result<&str> {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(invalid_backup)
+}
+
+pub(super) fn checked_file_digest(path: &Path, require_sums: bool) -> std::io::Result<String> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(invalid_backup());
+    }
+    let directory = path.parent().ok_or_else(invalid_backup)?;
+    let digest = sha256_file(path)?;
+    if (require_sums || directory.join("SHA256SUMS").try_exists()?)
+        && read_checksum(directory, artifact_name(path)?).as_deref() != Some(&digest)
+    {
+        return Err(invalid_backup());
+    }
+    Ok(digest)
+}
+
 fn read_checksum(directory: &Path, artifact_name: &str) -> Option<String> {
     let body = fs::read_to_string(directory.join("SHA256SUMS")).ok()?;
     body.lines().find_map(|line| {
         let (checksum, name) = line.split_once(char::is_whitespace)?;
         let name = name.trim().trim_start_matches('*');
-        (name == artifact_name && checksum.len() == 64).then(|| checksum.to_string())
+        (name == artifact_name && valid_checksum(checksum)).then(|| checksum.to_ascii_lowercase())
     })
 }
 

@@ -127,12 +127,20 @@ class R2:
             ns = {"s": tree.tag.partition("}")[0][1:]} if "}" in tree.tag else {}
             def field(element, name):
                 return element.findtext(("s:" if ns else "") + name, namespaces=ns)
-            for item in tree.findall(("s:" if ns else "") + "Contents", ns):
+            truncated = field(tree, "IsTruncated")
+            items = tree.findall(("s:" if ns else "") + "Contents", ns)
+            count = field(tree, "KeyCount")
+            if (tree.tag.rsplit("}", 1)[-1] != "ListBucketResult" or truncated not in ("true", "false")
+                    or field(tree, "Prefix") not in (None, prefix)
+                    or (count is not None and count != str(len(items)))
+                    or field(tree, "CommonPrefixes") is not None):
+                raise RuntimeError("Invalid R2 listing; complete inventory required")
+            for item in items:
                 key, etag, size = field(item, "Key"), field(item, "ETag"), field(item, "Size")
-                if not key or not key.startswith(prefix) or not etag or size is None:
+                if not key or not key.startswith(prefix) or not etag or not size or not size.isdecimal():
                     raise RuntimeError("Invalid R2 inventory")
                 yield key, etag, int(size), field(item, "LastModified")
-            if field(tree, "IsTruncated") != "true":
+            if truncated == "false":
                 return
             token = field(tree, "NextContinuationToken")
             if not token or token in seen:
@@ -192,28 +200,44 @@ def capture_remote(env, stage, cache=None):
     return inventories
 
 
+def _matches_remote(client, item, path):
+    try:
+        with client.backup_get(item["key"]) as response:
+            existing = hashlib.sha256()
+            for block in iter(lambda: response.read(1024 * 1024), b""):
+                existing.update(block)
+    except HTTPError as error:
+        if error.code == 404:
+            return False
+        raise RuntimeError("Cannot validate R2 recovery destination") from error
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    if existing.digest() != digest.digest():
+        raise RuntimeError("R2 recovery found conflicting existing content; no object overwritten")
+    return True
+
+
 def restore_remote(env, stage, inventories):
-    """Reuse identical objects; recover missing objects without overwriting."""
+    """Check all destinations before writing any missing object, then verify each upload."""
+    missing = []
     for inventory in inventories:
         client = R2(env, inventory["configuration"])
         for item in inventory["objects"]:
             path = stage / item["payload"]
-            try:
-                with client.request("GET", item["key"]) as response:
-                    existing = hashlib.sha256()
-                    for block in iter(lambda: response.read(1024 * 1024), b""):
-                        existing.update(block)
-                digest = hashlib.sha256()
-                with path.open("rb") as stream:
-                    for block in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(block)
-                local = digest.hexdigest()
-                if existing.hexdigest() != local:
-                    raise RuntimeError("R2 recovery found conflicting existing content; no object overwritten")
-            except HTTPError as error:
-                if error.code != 404:
-                    raise RuntimeError("Cannot validate R2 recovery destination") from error
-                headers = {"if-none-match": "*", "content-type": item["content_type"],
-                           "content-length": str(path.stat().st_size)}
-                with client.request("PUT", item["key"], headers=headers, content=path):
-                    pass
+            if not _matches_remote(client, item, path):
+                missing.append((client, item, path))
+    for client, item, path in missing:
+        headers = {"if-none-match": "*", "content-type": item["content_type"],
+                   "content-length": str(path.stat().st_size)}
+        try:
+            with client.request("PUT", item["key"], headers=headers, content=path):
+                pass
+        except HTTPError as error:
+            error.close()
+            if error.code != 412:
+                raise
+            # A concurrent writer may have restored identical bytes first.
+        if not _matches_remote(client, item, path):
+            raise RuntimeError("R2 object missing after recovery upload")

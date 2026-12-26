@@ -126,34 +126,62 @@ class Supervisor:
         recovery_env = {**self.env, "MINI_ERP_RESTORE_DATABASE_URL": target}
         recovery_env.pop("MINI_ERP_RECOVERY_RUNTIME_DATABASE_URL", None)
         bundle.restore(archive, install, recovery_env, supervised_manifest=manifest)
-        saved = json.loads((install / "recovery-environment.json").read_text())
-        if bundle.psql(saved["MINI_ERP_DATABASE_URL"], "SELECT current_database();", saved) != name:
-            raise RuntimeError("Recovered database login failed")
 
     def handle(self, interrupted=False):
-        name = self.request.read_text()
+        # A damaged handoff or a status write failure must not take down a
+        # healthy ERP. Leave the marker for retry on transient storage errors.
+        try:
+            self._handle(interrupted)
+        except OSError as exc:
+            print("Full restore handoff failed:", type(exc).__name__, file=sys.stderr, flush=True)
+
+    def _handle(self, interrupted):
+        try:
+            name = self.request.read_text(encoding="ascii") if not self.request.is_symlink() else ""
+        except UnicodeDecodeError:
+            name = ""
         if not JOB.fullmatch(name):
-            raise RuntimeError("Invalid restore request")
-        directory = self.root / name
-        path = directory / "backup-doctor.json"
-        job = json.loads(path.read_text())
-        filename = job["artifact_name"]
-        if (job["id"] != name or job["source"] != "imported"
-                or not re.fullmatch(r"[A-Za-z0-9_.-]+\.accord-backup\.tar\.gz", filename)):
-            raise RuntimeError("Invalid restore job")
-        previous = self.installed()
-        archive = directory / "uploaded.archive.part"
-        if job["status"] in ("ready", "failed"):
-            self.request.unlink()
+            self.request.unlink(missing_ok=True)
             return
+        directory = self.root / name
+        if not directory.is_dir() or directory.is_symlink():
+            self.request.unlink(missing_ok=True)
+            return
+        path = directory / "backup-doctor.json"
+        archive = directory / "uploaded.archive.part"
+        try:
+            if path.is_symlink():
+                raise ValueError("Invalid restore manifest")
+            job = json.loads(path.read_text())
+            filename = job["artifact_name"]
+            if (job["id"] != name or job["source"] != "imported"
+                    or job["status"] not in ("running", "ready", "failed")
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]+\.accord-backup\.tar\.gz", filename)):
+                raise ValueError("Invalid restore job")
+        except (ValueError, TypeError, KeyError, FileNotFoundError):
+            archive.unlink(missing_ok=True)
+            publish(path, dict(id=name, source="imported", status="failed", requested_by="",
+                               created_at_unix=0, started_at_unix=0, completed_at_unix=int(time.time()),
+                               artifact_name="", size_bytes=0, checksum_sha256="", verified=False,
+                               recovery_ready=False, error="Tiklash so‘rovi yaroqsiz."))
+            self.request.unlink(missing_ok=True)
+            return
+        if job["status"] in ("ready", "failed"):
+            self.request.unlink(missing_ok=True)
+            return
+        previous = self.installed()
         error = "To‘liq tiklash uzildi. Avvalgi tizim saqlandi."
         switched = previous == name
-        if not interrupted:
+        if not interrupted and not switched:
+            cutover_started = False
             try:
                 error = "Arxiv, server mosligi, media yoki yangi bazani tekshirish muvaffaqiyatsiz tugadi."
+                if archive.is_symlink() or not archive.is_file():
+                    raise RuntimeError("Missing restore upload")
                 self.prepare(job, archive)
                 archive.rename(directory / filename)
                 error = "Tiklangan ERP ishga tushmadi. Avvalgi tizimga qaytildi."
+                cutover_started = True
                 stop(self.process)
                 self.start(name)
                 ready(self.process, self.addr)
@@ -161,9 +189,9 @@ class Supervisor:
                 switched = True
             except Exception as exc:
                 print("Full restore failed:", name, type(exc).__name__, file=sys.stderr, flush=True)
-                if self.installed() != previous:
-                    raise
-                if self.process is None or self.process.poll() is not None or not archive.exists():
+                # The pointer may already be committed if only directory fsync failed.
+                switched = self.installed() == name
+                if cutover_started and not switched:
                     stop(self.process)
                     self.start(previous)
                     ready(self.process, self.addr)
@@ -173,7 +201,7 @@ class Supervisor:
                    recovery_ready=switched, completed_at_unix=int(time.time()),
                    error="" if switched else error)
         publish(path, job)
-        self.request.unlink()
+        self.request.unlink(missing_ok=True)
 
     def run(self):
         with (self.storage / "supervisor.lock").open("a") as lock:

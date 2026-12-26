@@ -823,3 +823,108 @@ async fn admin_archive_chunks_require_auth_and_exact_sequence_before_queueing() 
     }
     panic!("untrusted archive was not rejected");
 }
+
+#[tokio::test]
+async fn admin_import_cancelled_body_releases_reservation_and_removes_partial_file() {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("unused.sh");
+    std::fs::write(&script, "exit 1").unwrap();
+    let mut state = test_state();
+    state.backup_doctor = crate::core::backup_doctor::BackupDoctor::for_test_with_restore(
+        root.path(),
+        &script,
+        &script,
+        "postgres://test",
+    );
+    let token = session(&state, PrincipalRole::Admin).await;
+    let router = build_router(state.clone());
+    let (notified, received) = tokio::sync::oneshot::channel::<()>();
+    let stream = async_stream::stream! {
+        yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"PGDMP"));
+        let _ = notified.send(());
+        std::future::pending::<()>().await;
+    };
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/mobile/admin/system/backups/import")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-backup-filename", "fixture.dump")
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let task = tokio::spawn(router.oneshot(request));
+    tokio::time::timeout(std::time::Duration::from_secs(3), received)
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    let _ = task.await;
+    let report = state.backup_doctor.report(time::OffsetDateTime::now_utc());
+    assert!(report.active_job.is_none());
+    assert_eq!(report.snapshots[0].status, "failed");
+    assert!(
+        !root
+            .path()
+            .join(&report.snapshots[0].id)
+            .join("uploaded.dump.part")
+            .exists()
+    );
+    assert!(
+        state
+            .backup_doctor
+            .prepare_import("Admin", "new.dump")
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn admin_import_rejects_short_body_and_oversized_archive_before_restore() {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("unused.sh");
+    std::fs::write(&script, "exit 1").unwrap();
+    let mut state = test_state();
+    state.backup_doctor = crate::core::backup_doctor::BackupDoctor::for_test_with_restore(
+        root.path(),
+        &script,
+        &script,
+        "postgres://test",
+    )
+    .with_supervisor();
+    let token = session(&state, PrincipalRole::Admin).await;
+    let router = build_router(state.clone());
+    let base = || {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/mobile/admin/system/backups/import")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+    };
+    let oversized = base()
+        .header("x-backup-filename", "archive.tar.gz")
+        .header("x-backup-total", "8589934593")
+        .header("x-backup-offset", "0")
+        .body(Body::from("abc"))
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(oversized).await.unwrap().status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let short = base()
+        .header("x-backup-filename", "old.dump")
+        .header(header::CONTENT_LENGTH, "30")
+        .body(Body::from("PGDMP"))
+        .unwrap();
+    assert_eq!(
+        router.oneshot(short).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let report = state.backup_doctor.report(time::OffsetDateTime::now_utc());
+    assert!(report.active_job.is_none());
+    assert_eq!(report.snapshots.len(), 1);
+    assert_eq!(report.snapshots[0].status, "failed");
+    assert!(
+        !root
+            .path()
+            .join(&report.snapshots[0].id)
+            .join("uploaded.dump.part")
+            .exists()
+    );
+}

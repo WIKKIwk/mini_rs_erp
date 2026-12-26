@@ -68,13 +68,16 @@ class RemoteTests(unittest.TestCase):
                 if "list-type" in query:
                     keys = sorted(key for key in fixture.objects if key.startswith(query["prefix"][0]))
                     page = 1 if query.get("continuation-token") == ["next + token"] else 0
-                    key = keys[page]
+                    selected = keys[1:] if page else keys[:1]
+                    more = not page and len(keys) > 1
+                    contents = "".join(
+                        f'<Contents><Key>{escape(key)}</Key><ETag>"{hashlib.sha256(fixture.objects[key]).hexdigest()}"</ETag>'
+                        f'<LastModified>{fixture.modified}</LastModified>'
+                        f'<Size>{len(fixture.objects[key])}</Size></Contents>' for key in selected)
                     body = ('<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
-                            f'<Contents><Key>{escape(key)}</Key><ETag>"{hashlib.sha256(fixture.objects[key]).hexdigest()}"</ETag>'
-                            f'<LastModified>{fixture.modified}</LastModified>'
-                            f'<Size>{len(fixture.objects[key])}</Size></Contents>'
-                            f'<IsTruncated>{str(page == 0).lower()}</IsTruncated>'
-                            + ('<NextContinuationToken>next + token</NextContinuationToken>' if page == 0 else "")
+                            f'<KeyCount>{len(selected)}</KeyCount>{contents}'
+                            f'<IsTruncated>{str(more).lower()}</IsTruncated>'
+                            + ('<NextContinuationToken>next + token</NextContinuationToken>' if more else "")
                             + '</ListBucketResult>').encode()
                     self.respond(200, body, "application/xml")
                     return
@@ -240,6 +243,42 @@ class RemoteTests(unittest.TestCase):
         restore_remote(self.env, self.stage, inventory)
         self.assertEqual(self.puts, ["chat_media/a video+1"])
         self.assertEqual(self.objects["chat_media/a video+1"], b"first-video")
+
+    def test_missing_object_must_actually_be_recovered_after_successful_put(self):
+        from recovery_remote import R2
+        inventory = capture_remote(self.env, self.stage)
+        del self.objects["chat_media/a video+1"]
+        request = R2.request
+
+        def drop_write(client, method, *args, **kwargs):
+            if method == "PUT":
+                return io.BytesIO()
+            return request(client, method, *args, **kwargs)
+
+        with patch.object(R2, "request", drop_write):
+            with self.assertRaisesRegex(RuntimeError, "missing after recovery"):
+                restore_remote(self.env, self.stage, inventory)
+
+    def test_missing_object_is_not_written_before_detecting_later_conflict(self):
+        inventory = capture_remote(self.env, self.stage)
+        del self.objects["chat_media/a video+1"]
+        self.objects["chat_media/b"] = b"other"
+        with self.assertRaisesRegex(RuntimeError, "conflicting"):
+            restore_remote(self.env, self.stage, inventory)
+        self.assertEqual(self.puts, [])
+        self.assertNotIn("chat_media/a video+1", self.objects)
+        self.assertEqual(self.objects["chat_media/b"], b"other")
+
+    def test_incomplete_listing_cannot_be_used_as_empty_or_final_page(self):
+        for body in (b"<Error><Code>SlowDown</Code></Error>", b"<ListBucketResult/>",
+                     b"<ListBucketResult><IsTruncated>?</IsTruncated></ListBucketResult>",
+                     b"<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount>1</KeyCount></ListBucketResult>"):
+            with self.subTest(body=body), patch("recovery_remote.R2.backup_get", return_value=io.BytesIO(body)):
+                with self.assertRaisesRegex(RuntimeError, "R2"):
+                    capture_remote(self.env, self.stage)
+        empty = b"<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount>0</KeyCount></ListBucketResult>"
+        with patch("recovery_remote.R2.backup_get", return_value=io.BytesIO(empty)):
+            self.assertEqual(capture_remote(self.env, self.stage)[0]["objects"], [])
 
     def test_existing_different_object_is_never_overwritten(self):
         inventory = capture_remote(self.env, self.stage)

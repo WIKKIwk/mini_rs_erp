@@ -6,7 +6,6 @@ impl BackupDoctor {
 
         if job.artifact_name.ends_with(".accord-backup.tar.gz") {
             if let Err(error) = self.queue_full_import(&mut job, &staged_path).await {
-                let _ = tokio::fs::remove_file(&staged_path).await;
                 self.finish_failed(job, error);
             } else {
                 // The supervisor owns the persisted job across the process switch.
@@ -189,7 +188,7 @@ impl BackupDoctor {
             return Err(error);
         };
         let checksum_path = artifact_path.clone();
-        let checksum = match tokio::task::spawn_blocking(move || sha256_file(&checksum_path)).await
+        let checksum = match tokio::task::spawn_blocking(move || catalog::verified_backup_checksum(&checksum_path)).await
         {
             Ok(Ok(checksum)) => checksum,
             _ => {
@@ -224,6 +223,15 @@ impl BackupDoctor {
         // PostgreSQL. The live process still owns its LMDB and in-memory state.
         let rollback_path = database_artifact_in(&job_dir)
             .ok_or_else(|| "safety backup database dump topilmadi".to_string())?;
+        if job.recovery_ready && !is_recovery_artifact(std::path::Path::new(&import_job.artifact_name)) {
+            // A database-only restore rolls back from the separate .dump.
+            // Verifying the full archive alone does not verify those bytes.
+            let path = rollback_path.clone();
+            tokio::task::spawn_blocking(move || catalog::checked_file_digest(&path, true))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|_| "Qaytarish uchun olingan baza nusxasi tekshiruvdan o‘tmadi".to_string())?;
+        }
         let rollback_size = fs::metadata(&rollback_path)
             .map_err(|error| error.to_string())?
             .len();
@@ -352,9 +360,23 @@ impl BackupDoctor {
         job.completed_at_unix = OffsetDateTime::now_utc().unix_timestamp();
         job.error = truncate_error(&error);
         job.verified = false;
+        job.recovery_ready = false;
+        if job.source == "imported" {
+            Self::remove_partial_upload(&self.inner.config.backup_root.join(&job.id));
+        }
         self.publish_job(&job);
         self.clear_active(&job.id);
         tracing::error!(backup_id = %job.id, error = %job.error, "backup doctor backup failed");
+    }
+
+    fn remove_partial_upload(directory: &std::path::Path) {
+        for name in ["uploaded.dump.part", "uploaded.archive.part", "handoff.part"] {
+            if let Err(error) = fs::remove_file(directory.join(name))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "partial backup import cleanup failed");
+            }
+        }
     }
 
     fn clear_active(&self, id: &str) {
@@ -403,7 +425,8 @@ impl BackupDoctor {
         if !root.is_dir() {
             return;
         }
-        let pending = self.inner.supervised.then(|| fs::read_to_string(root.join(FULL_RESTORE_REQUEST)).ok()).flatten();
+        let request = root.join(FULL_RESTORE_REQUEST);
+        let pending = fs::read_to_string(&request).ok();
         let mut manifests = Vec::new();
         collect_manifest_paths(root, &mut manifests);
         for manifest_path in manifests {
@@ -415,15 +438,32 @@ impl BackupDoctor {
             else {
                 continue;
             };
-            if terminal_status(&snapshot.status) || pending.as_deref() == Some(&snapshot.id) {
+            let Some(directory) = manifest_path.parent() else {
+                continue;
+            };
+            let local_import = snapshot.source == "imported"
+                && directory.parent() == Some(root)
+                && directory.file_name().and_then(|s| s.to_str()) == Some(snapshot.id.as_str());
+            let handoff = local_import && pending.as_deref() == Some(&snapshot.id);
+            if handoff && self.inner.supervised {
                 continue;
             }
-            snapshot.status = "failed".to_string();
-            snapshot.completed_at_unix = OffsetDateTime::now_utc().unix_timestamp();
-            snapshot.error = "server qayta ishga tushgani uchun backup uzildi".to_string();
-            snapshot.verified = false;
-            if let Some(directory) = manifest_path.parent() {
-                let _ = write_manifest(directory, &snapshot);
+            if !terminal_status(&snapshot.status) {
+                snapshot.status = "failed".to_string();
+                snapshot.completed_at_unix = OffsetDateTime::now_utc().unix_timestamp();
+                snapshot.error = "server qayta ishga tushgani uchun backup uzildi".to_string();
+                snapshot.verified = false;
+                snapshot.recovery_ready = false;
+                if local_import {
+                    Self::remove_partial_upload(directory);
+                }
+                if write_manifest(directory, &snapshot).is_err() {
+                    continue;
+                }
+            }
+            if handoff {
+                // No supervisor will consume this interrupted request on this boot.
+                let _ = fs::remove_file(&request);
             }
         }
     }

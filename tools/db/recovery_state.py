@@ -276,8 +276,13 @@ def capture_source(root, stage, executable=None):
     if not (destination / "Cargo.lock").is_file() or not (destination / "src/main.rs").is_file():
         raise RuntimeError("Exact backend source and Cargo.lock must be available for recovery")
     binary = Path(executable) if executable else root / "target/release/mini_rs_erp"
+    if executable and not binary.is_file():
+        raise RuntimeError("Configured ERP executable is missing")
     if binary.is_file():
-        copy_file(binary, stage / "bin/mini_rs_erp")
+        packaged = stage / "bin/mini_rs_erp"
+        copy_file(binary, packaged)
+        if not packaged.stat().st_size or not packaged.stat().st_mode & 0o111:
+            raise RuntimeError("Invalid ERP executable in recovery archive")
         for name in ("mini_rs_migrate", "mini_rs_backup_state"):
             if (binary.parent / name).is_file():
                 copy_file(binary.parent / name, stage / "bin" / name)

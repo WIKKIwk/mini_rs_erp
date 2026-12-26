@@ -150,7 +150,8 @@ fn safe_import_name(value: &str) -> Option<String> {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".tar.gz") {
         // Files apps commonly add a copy number before .tar.gz.
-        return Some(if cleaned.ends_with(".accord-backup.tar.gz") && cleaned.len() <= 200 {
+        return Some(if cleaned.len() <= 200
+            && cleaned.strip_suffix(".accord-backup.tar.gz").is_some_and(|prefix| !prefix.is_empty()) {
             cleaned
         } else {
             "import.accord-backup.tar.gz".to_string()

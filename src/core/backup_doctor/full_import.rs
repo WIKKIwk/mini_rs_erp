@@ -42,6 +42,9 @@ impl BackupDoctor {
                 })
                 .ok_or("Arxiv buzilgan yoki bu serverda yaratilmagan")?;
             self.record_full_origin(original);
+            if !root.join(".full-recovery-trust").join(&digest).is_file() {
+                return Err("Arxiv kelib chiqishi tasdiqlanmadi".into());
+            }
         }
         let safety = self.create_pre_restore_backup(job).await?;
         if !safety.job.recovery_ready {
@@ -128,29 +131,33 @@ impl BackupDoctor {
         if write.is_err() {
             let failed = pending.take().unwrap();
             self.abort_import(&failed.upload.job.id, "Arxiv diskka yozilmadi");
-            let _ = tokio::fs::remove_file(failed.upload.path).await;
             return Err(BackupDoctorError::Storage);
         }
         state.received = end;
         state.touched = tokio::time::Instant::now();
         if end == total {
-            return self.complete_import(pending.take().unwrap().upload);
+            let upload = pending.take().unwrap().upload;
+            let id = upload.job.id.clone();
+            return self.complete_import(upload).inspect_err(|_| {
+                self.abort_import(&id, "Arxiv importi boshlanmadi");
+            });
         }
         Ok(state.upload.job.clone())
     }
 
     async fn expire_archive(&self, id: String) {
         let idle = StdDuration::from_secs(180);
+        let mut deadline = tokio::time::Instant::now() + idle;
         loop {
-            tokio::time::sleep(idle).await;
+            tokio::time::sleep_until(deadline).await;
             let mut pending = self.inner.partial_archive.lock().await;
             let Some(state) = pending.as_ref().filter(|p| p.upload.job.id == id) else {
                 return;
             };
-            if state.touched.elapsed() >= idle {
-                let expired = pending.take().unwrap();
+            deadline = state.touched + idle;
+            if tokio::time::Instant::now() >= deadline {
+                pending.take();
                 self.abort_import(&id, "Arxiv yuborish uzildi");
-                let _ = tokio::fs::remove_file(expired.upload.path).await;
                 return;
             }
         }

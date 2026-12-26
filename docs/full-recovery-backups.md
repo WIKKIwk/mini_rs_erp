@@ -56,10 +56,12 @@ startup or parallel compression runs out of resources, it discards the partial
 stream and uses standard gzip on the same staged snapshot. No external gzip tool
 or mobile format change is required.
 
-The versioned manifest includes SHA-256 and size for every file. Archives are
-validated before publication; downloads recheck the outer checksum.
-Old database-only backups remain downloadable but do not satisfy the
-full-recovery health indicator.
+The versioned manifest includes SHA-256 and size for every file. Before marking
+a new full backup ready, BackupDoctor matches the archive bytes against both
+the verified JSON summary and `SHA256SUMS`. Downloads recheck the outer checksum.
+Only a verified full backup satisfies the daily schedule. Retention skips
+unfinished jobs and keeps the most recent intact full copy even after failures
+or database-only imports.
 
 ## Build and back up
 
@@ -141,19 +143,24 @@ cached configuration and network sessions. In-app `.dump` import remains databas
 explicit `--replace-database --service-stopped` and an independent pre-restore
 backup. Prefer a new database and switch services after checking it.
 
-R2 recovery reuses identical objects and uploads missing ones; it refuses
-conflicting overwrites. Remote configuration must still identify the intended
-buckets, with upload permission when objects need recovery.
+R2 recovery checks all destination keys for conflicting content before
+uploading any missing objects. Each write is conditional and read back for
+verification. A network failure can leave some previously missing objects
+restored. A retry reuses identical objects. Keep the intended bucket settings
+and grant upload permission when objects need recovery.
 
 ## Full restore from the mobile admin screen
 
 On a single ERP node, use **Server Monitor → Import backup** and select the
 downloaded `.accord-backup.tar.gz` directly. Confirm the full restore only if
 you intend to return the data, keys, files and ERP executable to that version.
-The app uploads up to 8 GiB in ordered parts of at most 8 MiB. A queued job
-is not a successful restore. Wait for its verified result. The saved sessions
-also return to the backup date, so sign in again if necessary. A `.dump`
-continues to use the separate PostgreSQL-only confirmation and import path.
+On mobile, repeated downloads with the same filename get a numeric prefix
+so each saved archive remains available. The app uploads up to 8 GiB in
+ordered parts of at most 8 MiB. An interrupted chunked upload expires after
+three idle minutes. Wait for a verified result after the upload is queued.
+Saved sessions also return to the backup date, so sign in again if necessary.
+A `.dump` continues to use the separate PostgreSQL-only confirmation and
+import path.
 
 ### One-time deployment
 
@@ -183,10 +190,11 @@ different architecture, use the offline recovery procedure above after verifying
 its provenance. Without the supervisor an archive import fails closed.
 
 The server first takes a full safety backup. The supervisor checks the archive,
-restores the application, local stores, keys and missing R2 objects, and loads
-a fresh database named `accord_import_…`. Existing R2 objects are never
-overwritten. The previous ERP keeps running during staging. Avoid writes
-during the operation as later changes stay with the old database. The launcher
+stages the application, local stores and keys, and restores a fresh database
+named `accord_import_…`. It verifies the recovered application's database
+login before writing missing R2 objects. The previous ERP keeps running
+during staging. Avoid writes during the operation as later changes stay
+with the old database. The launcher
 then stops its own child, launches the restored executable on the same address
 and waits for `/readyz`. A failed launch returns to the previous installation.
 The sibling directory `.<backup-directory-name>-installations` contains

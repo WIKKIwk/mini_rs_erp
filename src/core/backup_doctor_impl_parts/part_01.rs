@@ -227,13 +227,17 @@ impl BackupDoctor {
             .lock()
             .ok()
             .and_then(|active| active.clone());
-        scan_backup_root(
-            &self.inner.config.backup_root,
-            now,
-            self.inner.config.health_max_age_hours,
-            active_job,
-        )
-        .report
+        let root = &self.inner.config.backup_root;
+        let mut report = scan_backup_root(root, now, self.inner.config.health_max_age_hours, active_job).report;
+        if report.active_job.is_none()
+            && self.inner.supervised
+            && let Ok(id) = fs::read_to_string(root.join(FULL_RESTORE_REQUEST))
+        {
+            report.active_job = report.snapshots.iter().find(|job| {
+                job.id == id && job.source == "imported" && !terminal_status(&job.status)
+            }).cloned();
+        }
+        report
     }
 
     pub fn artifact(&self, id: &str) -> Result<BackupArtifact, BackupDoctorError> {
@@ -403,7 +407,7 @@ impl BackupDoctor {
             return;
         };
         let checksum_path = artifact_path.clone();
-        let checksum = match tokio::task::spawn_blocking(move || sha256_file(&checksum_path)).await
+        let checksum = match tokio::task::spawn_blocking(move || catalog::verified_backup_checksum(&checksum_path)).await
         {
             Ok(Ok(checksum)) => checksum,
             _ => {

@@ -121,6 +121,54 @@ class BundleTests(RecoveryFixture, unittest.TestCase):
                          Path(bindings["MOBILE_API_TELEGRAM_STORE_PATH"]["payload"]).parent)
         self.assertTrue(bindings["MOBILE_PROFILE_AVATAR_STORE_DIR"]["directory"])
 
+    def test_explicit_server_binary_must_be_present_and_executable(self):
+        binary = self.base / "mini_rs_erp"
+        for case in ("missing", "non-executable", "empty"):
+            if case == "non-executable":
+                binary.write_bytes(b"fixture executable")
+                binary.chmod(0o600)
+            if case == "empty":
+                binary.write_bytes(b"")
+                binary.chmod(0o700)
+            with self.subTest(case=case), self.assertRaisesRegex(RuntimeError, "executable"):
+                self.create({**self.env, "MINI_ERP_BACKUP_EXECUTABLE": str(binary)})
+            self.assertFalse(self.output.exists())
+
+    def test_publish_failure_does_not_replace_existing_summary_or_leave_archive(self):
+        summary = self.output.with_name(self.output.name + ".json")
+        summary.write_bytes(b"reserved")
+        with self.assertRaises((RuntimeError, FileExistsError)):
+            self.create()
+        self.assertEqual(summary.read_bytes(), b"reserved")
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.base.glob(".recovery-*")), [])
+
+    def test_archive_created_during_compression_is_preserved(self):
+        writer = bundle.write_tar_gz
+
+        def competing_writer(partial, populate):
+            writer(partial, populate)
+            self.output.write_bytes(b"other writer")
+
+        with patch.object(bundle, "write_tar_gz", competing_writer):
+            with self.assertRaises(FileExistsError):
+                self.create()
+        self.assertEqual(self.output.read_bytes(), b"other writer")
+        self.assertFalse(self.output.with_name(self.output.name + ".json").exists())
+
+    def test_publication_works_on_storage_without_hard_links(self):
+        import errno
+        with patch.object(bundle.os, "link", side_effect=OSError(errno.ENOTSUP, "links unavailable")):
+            self.create()
+        self.assertEqual(bundle.verify(self.output)["format"], bundle.FORMAT)
+
+    def test_other_writers_partial_file_is_never_deleted(self):
+        other = self.output.with_name(self.output.name + ".part")
+        other.write_bytes(b"other writer")
+        self.create()
+        self.assertEqual(other.read_bytes(), b"other writer")
+        self.assertEqual(bundle.verify(self.output)["format"], bundle.FORMAT)
+
     def test_missing_required_encryption_key_cannot_produce_ready_archive(self):
         (self.root / "data/access-code.key").unlink()
         with self.assertRaisesRegex(RuntimeError, "encryption key is missing"):
@@ -333,6 +381,8 @@ SELECT nextval('mini_production_order_number_seq');
         shutil.copy2(self.root / "data/mobile_telegram.json", custom)
         shutil.copy2(self.root / "data/mobile_telegram.key", custom.with_suffix(".key"))
         self.env["MOBILE_API_TELEGRAM_STORE_PATH"] = str(custom)
+        self.env["MOBILE_PROFILE_AVATAR_STORE_DIR"] = "data"
+        (self.root / "data/avatar.bin").write_bytes(b"original-avatar")
         self.create()
         # Simulate total loss of the original runtime, including its encryption key.
         shutil.rmtree(self.root / "data")
@@ -345,11 +395,25 @@ SELECT nextval('mini_production_order_number_seq');
         env = json.loads((target / "recovery-environment.json").read_text())
         self.assertEqual(env["MINI_ERP_ACCESS_CODE_KEY"], self.key)
         self.assertEqual(env["MINI_ERP_DATABASE_URL"], self.target)
+        self.assertEqual(Path(env["MOBILE_PROFILE_AVATAR_STORE_DIR"]), target / "data")
+        self.assertEqual((Path(env["MOBILE_PROFILE_AVATAR_STORE_DIR"]) / "avatar.bin").read_bytes(),
+                         b"original-avatar")
         self.assertEqual(Path(env["MOBILE_API_TELEGRAM_STORE_PATH"]).with_suffix(".key").read_text(),
                          "separate-telegram-key")
         self.assertEqual((target / "run-restored.sh").stat().st_mode & 0o777, 0o700)
         self.assertEqual(bundle.psql(self.target, "SELECT ciphertext FROM mini_auth_code_vault;", self.pg_env),
                          "encrypted-with-original-key")
+
+    def test_wrong_runtime_database_does_not_touch_remote_media(self):
+        manifest = self.create()
+        target = self.base / "wrong-database"
+        env = {**self.pg_env, "MINI_ERP_RESTORE_DATABASE_URL": self.target,
+               "MINI_ERP_RECOVERY_RUNTIME_DATABASE_URL": self.source}
+        with patch.object(bundle, "restore_remote") as media:
+            with self.assertRaisesRegex(RuntimeError, "login failed"):
+                bundle.restore(self.output, target, env, supervised_manifest=manifest)
+            media.assert_not_called()
+        self.assertFalse(target.exists())
 
     def test_nonempty_destination_is_not_replaced(self):
         self.create()
