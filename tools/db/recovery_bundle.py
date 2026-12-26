@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import os
@@ -29,11 +30,28 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def checksum(path):
-    value = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            value.update(block)
+        return stream_checksum(stream)
+
+
+def stream_checksum(stream):
+    value = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        value.update(block)
     return value.hexdigest()
+
+
+class _ArchiveReader:
+    """Hash the exact compressed bytes consumed by the forward verification pass."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
+        block = self.stream.read(size)
+        self.digest.update(block)
+        return block
 
 
 def safe_name(value):
@@ -87,12 +105,15 @@ def create(root, runtime, dump, output, inherited):
                     with (stage / name).open("rb") as stream:
                         archive.addfile(info, stream)
             os.chmod(partial, 0o600)
-            verify(partial)
             with partial.open("rb") as stream:
+                reader = _ArchiveReader(stream)
+                verify(reader)
+                if stream.tell() != os.fstat(stream.fileno()).st_size:
+                    raise RuntimeError("Incomplete recovery archive verification")
                 os.fsync(stream.fileno())
             partial.rename(output)
             private_json(output.with_name(output.name + ".json"), {
-                "format": FORMAT, "version": 1, "sha256": checksum(output),
+                "format": FORMAT, "version": 1, "sha256": reader.digest.hexdigest(),
                 "recovery_ready": True, "restore_tested": False,
             })
         finally:
@@ -102,16 +123,28 @@ def create(root, runtime, dump, output, inherited):
 
 def verify(path, destination=None):
     """Validate every byte before extraction or any restore-side mutations."""
-    with tarfile.open(path, "r:gz") as archive:
+    # Read in physical order so gzip never rewinds to hash an earlier member.
+    with gzip.open(path, "rb") as raw, tarfile.open(fileobj=raw, mode="r:") as archive:
         members = {}
+        digests = {}
+        manifest = None
         for member in archive:
             safe_name(member.name)
             if not member.isfile() or member.name in members:
                 raise RuntimeError("Recovery archive has links, special files or duplicate members")
             members[member.name] = member
-        if MANIFEST not in members or members[MANIFEST].size > 32 * 1024 * 1024:
+            with archive.extractfile(member) as stream:
+                if member.name == MANIFEST:
+                    if member.size > 32 * 1024 * 1024:
+                        raise RuntimeError("Recovery manifest missing or too large")
+                    manifest = json.load(stream)
+                else:
+                    digests[member.name] = stream_checksum(stream)
+        # tar ends before the gzip trailer. Consume it to validate CRC and length.
+        while raw.read(1024 * 1024):
+            pass
+        if manifest is None:
             raise RuntimeError("Recovery manifest missing or too large")
-        manifest = json.load(archive.extractfile(members[MANIFEST]))
         if manifest.get("format") != FORMAT or manifest.get("version") != 1:
             raise RuntimeError("Unsupported recovery archive format")
         files = manifest["files"]
@@ -141,11 +174,7 @@ def verify(path, destination=None):
             member = members[name]
             if member.size != expected["size"]:
                 raise RuntimeError("Recovery member size mismatch: " + name)
-            digest = hashlib.sha256()
-            with archive.extractfile(member) as stream:
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
-            if digest.hexdigest() != expected["sha256"]:
+            if digests[name] != expected["sha256"]:
                 raise RuntimeError("Recovery member checksum mismatch: " + name)
         if destination:
             for name, member in members.items():
@@ -342,7 +371,7 @@ def main():
             print("Recovery installed: " + str(args.target))
         else:
             run(args.root.resolve())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
             tarfile.TarError, subprocess.SubprocessError) as error:
         # urllib/subprocess errors can contain signed URLs or secrets. Keep those
         # diagnostics out of server logs and the administrator's API response.

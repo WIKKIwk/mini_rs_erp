@@ -133,6 +133,29 @@ class BundleTests(RecoveryFixture, unittest.TestCase):
         saved = json.loads((destination / "runtime/environment.json").read_text())
         self.assertEqual(saved["MINI_ERP_ACCESS_CODE_KEY"], replacement)
 
+    def test_outer_checksum_matches_large_incompressible_archive(self):
+        self.dump.write_bytes(b"PGDMP-fixture" + os.urandom(1024 * 1024 + 1))
+        self.create()
+        summary = json.loads(self.output.with_name(self.output.name + ".json").read_text())
+        self.assertEqual(summary["sha256"], bundle.checksum(self.output))
+        destination, _ = self.extract()
+        self.assertEqual((destination / "database/database.dump").read_bytes(), self.dump.read_bytes())
+
+    def test_rejects_truncated_gzip_even_if_all_members_are_readable(self):
+        self.create()
+        with self.output.open("r+b") as stream:
+            stream.truncate(self.output.stat().st_size - 4)
+        with self.assertRaises((EOFError, OSError, tarfile.TarError, RuntimeError)):
+            bundle.verify(self.output)
+
+    def test_verification_supports_old_archives_in_different_member_order(self):
+        manifest = self.create()
+        reordered = self.base / "reordered.tar.gz"
+        with tarfile.open(self.output, "r:gz") as source, tarfile.open(reordered, "w:gz") as target:
+            for member in reversed(source.getmembers()):
+                target.addfile(member, source.extractfile(member))
+        self.assertEqual(bundle.verify(reordered), manifest)
+
     def test_same_size_corruption_is_rejected_before_extraction(self):
         self.create()
         def corrupt(member, data):
@@ -140,7 +163,8 @@ class BundleTests(RecoveryFixture, unittest.TestCase):
                 data = b"X" * len(data)
             return member, data
         with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
-            bundle.verify(self.rewrite(corrupt))
+            bundle.verify(self.rewrite(corrupt), self.base / "unpacked")
+        self.assertFalse((self.base / "unpacked").exists())
 
     def test_archive_traversal_and_symlinks_are_rejected(self):
         self.create()

@@ -1,9 +1,11 @@
 use super::*;
-use crate::core::backup_doctor::BackupDoctorError;
+use crate::core::admin::models::AdminServerMonitorBackupSnapshot;
+use crate::core::backup_doctor::{BackupArtifact, BackupDoctor, BackupDoctorError};
 use axum::body::Body;
 use axum::extract::Path;
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use http_body_util::BodyExt;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Duration, timeout};
 
@@ -34,30 +36,31 @@ pub async fn system_backup_download(
 ) -> Result<Response, AdminError> {
     authorize_capability(&state, &headers, Capability::AdminAccess).await?;
     let doctor = state.backup_doctor.clone();
-    let artifact = tokio::task::spawn_blocking(move || doctor.artifact(&id))
-        .await
-        .map_err(|_| server_error("backup_verification_failed"))?
-        .map_err(backup_error)?;
-    let mut file = tokio::fs::File::open(&artifact.path)
+    // Older clients expect a 409 before any bytes on corruption. Only clients
+    // pinning the catalog checksum opt into verification during transfer.
+    let pinned = headers.get("x-backup-sha256").cloned();
+    let (artifact, snapshot) = tokio::task::spawn_blocking(move || {
+        let Some(pinned) = pinned else {
+            return doctor.artifact(&id).map(|artifact| (artifact, None));
+        };
+        let (artifact, snapshot) = doctor.download_snapshot(&id)?;
+        if artifact.size_bytes == 0
+            || pinned.as_bytes().len() != 64
+            || pinned.as_bytes() != snapshot.checksum_sha256.as_bytes()
+        {
+            return Err(BackupDoctorError::NotReady);
+        }
+        Ok((artifact, Some(snapshot)))
+    })
+    .await
+    .map_err(|_| server_error("backup_verification_failed"))?
+    .map_err(backup_error)?;
+    let file = tokio::fs::File::open(&artifact.path)
         .await
         .map_err(|_| server_error("backup_download_open_failed"))?;
-    let stream = async_stream::stream! {
-        let mut buffer = vec![0_u8; 64 * 1024];
-        loop {
-            match file.read(&mut buffer).await {
-                Ok(0) => break,
-                Ok(read) => {
-                    yield Ok::<Bytes, std::io::Error>(Bytes::copy_from_slice(&buffer[..read]));
-                }
-                Err(error) => {
-                    yield Err(error);
-                    break;
-                }
-            }
-        }
-    };
     let filename = safe_download_name(&artifact.filename);
-    let mut response = Response::new(Body::from_stream(stream));
+    let size = artifact.size_bytes;
+    let mut response = Response::new(Body::from_stream(download_stream(file, artifact, snapshot)));
     response.headers_mut().insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
@@ -69,13 +72,48 @@ pub async fn system_backup_download(
     );
     response.headers_mut().insert(
         CONTENT_LENGTH,
-        HeaderValue::from_str(&artifact.size_bytes.to_string())
+        HeaderValue::from_str(&size.to_string())
             .map_err(|_| server_error("backup_download_size_failed"))?,
     );
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+fn download_stream(
+    mut file: tokio::fs::File,
+    artifact: BackupArtifact,
+    snapshot: Option<AdminServerMonitorBackupSnapshot>,
+) -> impl futures_core::Stream<Item = std::io::Result<Bytes>> {
+    let size = artifact.size_bytes;
+    async_stream::try_stream! {
+        let mut digest = Sha256::new();
+        let mut remaining = size;
+        while remaining > 0 {
+            let mut chunk = vec![0_u8; remaining.min(256 * 1024) as usize];
+            file.read_exact(&mut chunk).await?;
+            remaining -= chunk.len() as u64;
+            if snapshot.is_some() {
+                digest.update(&chunk);
+            }
+            // Never send the final chunk of an invalid response. Content-Length
+            // makes a failed stream incomplete even through an HTTP proxy.
+            if remaining == 0 && let Some(snapshot) = snapshot.as_ref()
+                && (format!("{:x}", digest.finalize_reset()) != snapshot.checksum_sha256
+                    || file.metadata().await?.len() != size)
+            {
+                let failed = snapshot.clone();
+                let invalid = artifact.clone();
+                tokio::task::spawn_blocking(move || {
+                    BackupDoctor::reject_corrupt_artifact(&invalid, failed)
+                }).await.map_err(std::io::Error::other)?
+                    .map_err(std::io::Error::other)?;
+                Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "backup checksum mismatch"))?;
+            }
+            yield Bytes::from(chunk);
+        }
+    }
 }
 
 pub async fn system_backup_import(

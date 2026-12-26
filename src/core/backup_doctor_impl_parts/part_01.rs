@@ -232,55 +232,48 @@ impl BackupDoctor {
     }
 
     pub fn artifact(&self, id: &str) -> Result<BackupArtifact, BackupDoctorError> {
+        let (artifact, snapshot) = self.download_snapshot(id)?;
+        let actual = sha256_file(&artifact.path).map_err(|_| BackupDoctorError::Storage)?;
+        if actual != snapshot.checksum_sha256 {
+            Self::reject_corrupt_artifact(&artifact, snapshot)?;
+            return Err(BackupDoctorError::NotReady);
+        }
+        Ok(artifact)
+    }
+
+    pub(crate) fn download_snapshot(
+        &self,
+        id: &str,
+    ) -> Result<(BackupArtifact, AdminServerMonitorBackupSnapshot), BackupDoctorError> {
         let id = id.trim();
         if id.is_empty() {
             return Err(BackupDoctorError::NotFound);
         }
-        let scan = scan_backup_root(
+        let mut scan = scan_backup_root(
             &self.inner.config.backup_root,
             OffsetDateTime::now_utc(),
             self.inner.config.health_max_age_hours,
             None,
         );
-        if let Some(artifact) = scan.artifacts.get(id) {
-            let expected = scan
-                .report
-                .snapshots
-                .iter()
-                .find(|snapshot| snapshot.id == id)
-                .map(|snapshot| snapshot.checksum_sha256.as_str())
-                .ok_or(BackupDoctorError::NotReady)?;
-            let actual = sha256_file(&artifact.path).map_err(|_| BackupDoctorError::Storage)?;
-            if actual != expected {
-                if let Some(mut snapshot) = scan
-                    .report
-                    .snapshots
-                    .iter()
-                    .find(|snapshot| snapshot.id == id)
-                    .cloned()
-                {
-                    snapshot.status = "failed".to_string();
-                    snapshot.verified = false;
-                    snapshot.recovery_ready = false;
-                    snapshot.error = "backup SHA-256 tekshiruvidan o‘tmadi".to_string();
-                    if let Some(directory) = artifact.path.parent() {
-                        write_manifest(directory, &snapshot)
-                            .map_err(|_| BackupDoctorError::Storage)?;
-                    }
-                }
-                return Err(BackupDoctorError::NotReady);
-            }
-            return Ok(artifact.clone());
+        let snapshot = scan.report.snapshots.into_iter()
+            .find(|snapshot| snapshot.id == id)
+            .ok_or(BackupDoctorError::NotFound)?;
+        let artifact = scan.artifacts.remove(id).ok_or(BackupDoctorError::NotReady)?;
+        Ok((artifact, snapshot))
+    }
+
+    pub(crate) fn reject_corrupt_artifact(
+        artifact: &BackupArtifact,
+        mut snapshot: AdminServerMonitorBackupSnapshot,
+    ) -> Result<(), BackupDoctorError> {
+        snapshot.status = "failed".to_string();
+        snapshot.verified = false;
+        snapshot.recovery_ready = false;
+        snapshot.error = "backup SHA-256 tekshiruvidan o‘tmadi".to_string();
+        if let Some(directory) = artifact.path.parent() {
+            write_manifest(directory, &snapshot).map_err(|_| BackupDoctorError::Storage)?;
         }
-        if scan
-            .report
-            .snapshots
-            .iter()
-            .any(|snapshot| snapshot.id == id)
-        {
-            return Err(BackupDoctorError::NotReady);
-        }
-        Err(BackupDoctorError::NotFound)
+        Ok(())
     }
 
     fn start_backup(

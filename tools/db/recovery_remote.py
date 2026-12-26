@@ -1,6 +1,8 @@
 """Copy application R2 objects into the recovery archive, never just URLs."""
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -87,6 +89,19 @@ class R2:
             seen.add(token)
 
 
+def _capture_object(client, stage, name, key, etag, size):
+    payload = "remote/" + name + "/" + hashlib.sha256(key.encode()).hexdigest()
+    path = stage / payload
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with client.request("GET", key, headers={"if-match": etag}) as response:
+        content_type = response.headers.get("Content-Type", "application/octet-stream")
+        with path.open("xb") as target:
+            shutil.copyfileobj(response, target, 1024 * 1024)
+    if path.stat().st_size != size:
+        raise RuntimeError("R2 object size changed during backup")
+    return {"key": key, "payload": payload, "content_type": content_type, "size": size}
+
+
 def capture_remote(env, stage):
     inventories = []
     for name, object_prefix in (("MOBILE_CHAT_MEDIA_R2", "chat_media/"),
@@ -99,17 +114,14 @@ def capture_remote(env, stage):
             raise RuntimeError("Incomplete R2 configuration: " + name)
         client = R2(env, name)
         objects = []
-        for key, etag, size in client.objects(object_prefix):
-            payload = "remote/" + name + "/" + hashlib.sha256(key.encode()).hexdigest()
-            path = stage / payload
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with client.request("GET", key, headers={"if-match": etag}) as response:
-                content_type = response.headers.get("Content-Type", "application/octet-stream")
-                with path.open("xb") as target:
-                    shutil.copyfileobj(response, target, 1024 * 1024)
-            if path.stat().st_size != size:
-                raise RuntimeError("R2 object size changed during backup")
-            objects.append({"key": key, "payload": payload, "content_type": content_type, "size": size})
+        # Bound both connections and queued requests, including paginated listings.
+        pending = deque()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for key, etag, size in client.objects(object_prefix):
+                pending.append(pool.submit(_capture_object, client, stage, name, key, etag, size))
+                if len(pending) >= 8:
+                    objects.append(pending.popleft().result())
+            objects.extend(task.result() for task in pending)
         inventories.append({"configuration": name, "objects": objects})
     return inventories
 

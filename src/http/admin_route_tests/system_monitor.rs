@@ -403,6 +403,73 @@ printf '%s\n' "$dir"
 }
 
 #[tokio::test]
+async fn admin_streams_backup_only_to_completion_if_checksum_matches() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("backup-stream");
+    std::fs::create_dir(&dir).unwrap();
+    let bytes = vec![42u8; 1024 * 1024 + 1];
+    let path = dir.join("test.accord-backup.tar.gz");
+    std::fs::write(&path, &bytes).unwrap();
+    let checksum = format!("{:x}", Sha256::digest(&bytes));
+    std::fs::write(
+        dir.join("backup-doctor.json"),
+        serde_json::to_vec(
+            &crate::core::admin::models::AdminServerMonitorBackupSnapshot {
+                id: "backup-stream".into(),
+                status: "ready".into(),
+                artifact_name: "test.accord-backup.tar.gz".into(),
+                size_bytes: bytes.len() as u64,
+                checksum_sha256: checksum.clone(),
+                verified: true,
+                recovery_ready: true,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut state = test_state();
+    state.backup_doctor = crate::core::backup_doctor::BackupDoctor::for_test(
+        root.path(),
+        "unused.sh",
+        "postgres://test",
+    );
+    let token = session(&state, PrincipalRole::Admin).await;
+    let router = build_router(state.clone());
+    let download = |expected: &str| {
+        let mut req = request(
+            "GET",
+            "/v1/mobile/admin/system/backups/backup-stream/download",
+            &token,
+        );
+        req.headers_mut()
+            .insert("x-backup-sha256", expected.parse().unwrap());
+        router.clone().oneshot(req)
+    };
+    let stale = download(&"0".repeat(64)).await.unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let good = download(&checksum).await.unwrap();
+    assert_eq!(good.status(), StatusCode::OK);
+    assert_eq!(
+        good.headers()[header::CONTENT_LENGTH],
+        bytes.len().to_string()
+    );
+    assert_eq!(
+        &to_bytes(good.into_body(), usize::MAX).await.unwrap()[..],
+        &bytes
+    );
+    std::fs::write(&path, vec![43u8; bytes.len()]).unwrap();
+    let corrupt = download(&checksum).await.unwrap();
+    assert_eq!(corrupt.status(), StatusCode::OK);
+    assert!(to_bytes(corrupt.into_body(), usize::MAX).await.is_err());
+    assert_eq!(
+        download(&checksum).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
 async fn admin_imports_mobile_dump_and_exposes_verified_snapshot() {
     let backup_dir = tempfile::tempdir().expect("backup dir");
     let backup_script_dir = tempfile::tempdir().expect("backup script dir");

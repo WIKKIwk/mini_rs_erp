@@ -1,4 +1,5 @@
 """Exercise signed R2 backup/recovery against an isolated HTTP fixture."""
+import io
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -6,6 +7,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
@@ -105,6 +107,31 @@ class RemoteTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+
+    def test_downloads_overlap_but_inventory_keeps_listing_order(self):
+        barrier = threading.Barrier(2, timeout=3)
+
+        def download(method, key, headers):
+            self.assertEqual(headers["if-match"], "etag-" + key)
+            barrier.wait()
+            body = io.BytesIO(self.objects[key])
+            body.headers = {}
+            return body
+
+        listed = [(key, "etag-" + key, len(data)) for key, data in self.objects.items()]
+        with patch("recovery_remote.R2.objects", return_value=iter(listed)), \
+                patch("recovery_remote.R2.request", side_effect=download):
+            items = capture_remote(self.env, self.stage)[0]["objects"]
+        self.assertEqual([item["key"] for item in items], list(self.objects))
+        for item in items:
+            self.assertEqual((self.stage / item["payload"]).read_bytes(), self.objects[item["key"]])
+
+    def test_short_object_rejects_entire_inventory(self):
+        listed = [(key, "etag", len(data) + i)
+                  for i, (key, data) in enumerate(self.objects.items())]
+        with patch("recovery_remote.R2.objects", return_value=iter(listed)):
+            with self.assertRaisesRegex(RuntimeError, "size changed"):
+                capture_remote(self.env, self.stage)
 
     def test_paginated_objects_are_saved_and_missing_objects_are_recovered(self):
         inventory = capture_remote(self.env, self.stage)
