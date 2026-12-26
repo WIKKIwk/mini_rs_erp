@@ -67,6 +67,7 @@ mod app_update_settings;
 mod apparatus_aasx;
 mod apparatus_collections;
 mod auth_roles;
+mod google_auth;
 mod batch_move_advanced;
 mod batch_move_basic;
 mod boyoqchi_returned_paint;

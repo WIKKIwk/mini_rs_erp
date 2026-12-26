@@ -187,6 +187,8 @@ pub(super) fn routes() -> Router<AppState> {
             get(app_update::android_apk),
         )
         .route("/v1/mobile/auth/login", any(auth::login))
+        .route("/v1/mobile/auth/google", post(auth::google::login))
+        .route("/v1/mobile/profile/google", get(auth::google::status).put(auth::google::change))
         .route("/v1/telegram/start", any(telegram::start))
         .route("/v1/mobile/auth/logout", any(auth::logout))
         .route("/v1/mobile/me", any(auth::me))

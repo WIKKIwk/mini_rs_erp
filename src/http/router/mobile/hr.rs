@@ -7,7 +7,7 @@ pub(super) fn allows(method: &Method, path: &str) -> bool {
     match path {
         "people/card" | "people/incident" => method == Method::POST,
         "people/staff" | "people/incidents" => method == Method::GET,
-        "profile" | "profile/avatar" | "auth/logout" | "push/token" => true,
+        "profile" | "profile/google" | "profile/avatar" | "auth/logout" | "push/token" => true,
         "me" | "profile/avatar/view" | "server/handshake" | "iroh-ticket" | "push-config" => {
             method == Method::GET
         }

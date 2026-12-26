@@ -1,3 +1,4 @@
+use super::Proof;
 use crate::core::auth::models::{Principal, PrincipalRole};
 
 use super::helpers::{local_phone_query, phone_matches_normalized};
@@ -7,7 +8,7 @@ impl AuthService {
     pub(super) async fn login_supplier(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         let supplier_lookup = self
             .supplier_lookup
@@ -52,7 +53,7 @@ impl AuthService {
                 continue;
             }
 
-            if super::helpers::code_matches(&state.custom_code, code).await? {
+            if code.accepts(&supplier.id, &state.custom_code).await? {
                 return Ok(Principal {
                     role: PrincipalRole::Supplier,
                     display_name: supplier.name.clone(),

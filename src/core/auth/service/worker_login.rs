@@ -1,3 +1,4 @@
+use super::Proof;
 use crate::core::auth::models::{Principal, PrincipalRole};
 use crate::core::auth::ports::{SystemUserLookup, SystemUserRecord, WorkerLookup, WorkerRecord};
 
@@ -8,7 +9,7 @@ impl AuthService {
     pub(crate) async fn login_preparation_worker(
         &self,
         phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         let lookup = self.preparation_worker_lookup.as_ref().ok_or(AuthError::InvalidCredentials)?;
         let credential = lookup
@@ -16,11 +17,12 @@ impl AuthService {
             .await
             .map_err(|_| AuthError::Internal)?
             .ok_or(AuthError::InvalidCredentials)?;
-        if !super::helpers::code_matches(&credential.hash, code).await? {
+        if !code.accepts(&credential.worker.id, &credential.hash).await? {
             return Err(AuthError::InvalidCredentials);
         }
         let worker = credential.worker;
-        if !credential.has_encrypted_code
+        if let Proof::Code(code) = code
+            && !credential.has_encrypted_code
             && lookup
                 .remember_preparation_worker_code(&worker.id, &credential.hash, code)
                 .await
@@ -41,7 +43,7 @@ impl AuthService {
     pub(super) async fn login_aparatchi(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         match self
             .login_worker_by_role(normalized_phone, code, PrincipalRole::Aparatchi)
@@ -59,7 +61,7 @@ impl AuthService {
     pub(super) async fn login_qolipchi(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         self.login_system_user_by_role(normalized_phone, code, PrincipalRole::Qolipchi)
             .await
@@ -68,7 +70,7 @@ impl AuthService {
     pub(super) async fn login_boyoqchi(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         self.login_system_user_by_role(normalized_phone, code, PrincipalRole::Boyoqchi)
             .await
@@ -77,7 +79,7 @@ impl AuthService {
     pub(super) async fn login_system_user_by_role(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
         role: PrincipalRole,
     ) -> Result<Principal, AuthError> {
         let lookup = self
@@ -107,7 +109,7 @@ impl AuthService {
                 continue;
             }
             if !state.custom_code.trim().is_empty()
-                && super::helpers::code_matches(&state.custom_code, code).await?
+                && code.accepts(&user.id, &state.custom_code).await?
             {
                 return Ok(Principal {
                     role,
@@ -126,7 +128,7 @@ impl AuthService {
     async fn login_worker_by_role(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
         role: PrincipalRole,
     ) -> Result<Principal, AuthError> {
         let worker_lookup = self
@@ -159,7 +161,7 @@ impl AuthService {
             if code_value.is_empty() {
                 continue;
             }
-            if super::helpers::code_matches(code_value, code).await? {
+            if code.accepts(&worker.id, code_value).await? {
                 return Ok(Principal {
                     role,
                     display_name: worker.name.clone(),

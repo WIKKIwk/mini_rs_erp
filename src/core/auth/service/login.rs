@@ -3,6 +3,8 @@ use crate::core::auth::models::{Principal, PrincipalRole};
 use super::helpers::{is_numeric_access_code, normalize_phone, requires_numeric_access_code};
 use super::{AuthError, AuthIdentity, AuthService};
 
+use super::Proof;
+
 impl AuthService {
     pub async fn login(&self, phone: &str, code: &str) -> Result<Principal, AuthError> {
         let normalized_phone = normalize_phone(phone).map_err(|_| AuthError::InvalidCredentials)?;
@@ -52,7 +54,7 @@ impl AuthService {
                 "admin",
                 PrincipalRole::Admin,
                 &normalized_phone,
-                code,
+                Proof::Code(code),
                 (
                     &identity.admin_phone,
                     &identity.admin_name,
@@ -69,9 +71,29 @@ impl AuthService {
             return Err(AuthError::InvalidCredentials);
         }
 
+        self.resolve_role(normalized_phone, role, Proof::Code(code), &identity).await
+    }
+
+    pub(crate) async fn linked_principal(
+        &self, role: PrincipalRole, id: &str, phone: &str, version: &[u8],
+    ) -> Result<Principal, AuthError> {
+        let phone = normalize_phone(phone)?;
+        let identity = self.identity.read().expect("auth identity lock").clone();
+        let proof = Proof::Linked { id, version };
+        if role == PrincipalRole::Admin {
+            return self.login_builtin("admin", role, &phone, proof, (
+                &identity.admin_phone, &identity.admin_name, &self.admin_code,
+            )).await?.ok_or(AuthError::InvalidCredentials);
+        }
+        self.resolve_role(phone, role, proof, &identity).await
+    }
+
+    async fn resolve_role(
+        &self, normalized_phone: String, role: PrincipalRole, code: Proof<'_>, identity: &AuthIdentity,
+    ) -> Result<Principal, AuthError> {
         match role {
             PrincipalRole::Supplier => self.login_supplier(&normalized_phone, code).await,
-            PrincipalRole::Werka => self.login_werka(normalized_phone, code, &identity).await,
+            PrincipalRole::Werka => self.login_werka(normalized_phone, code, identity).await,
             PrincipalRole::Customer => self.login_customer(&normalized_phone, code).await,
             PrincipalRole::Aparatchi => self.login_aparatchi(&normalized_phone, code).await,
             PrincipalRole::Qolipchi => self.login_qolipchi(&normalized_phone, code).await,
@@ -93,7 +115,7 @@ impl AuthService {
                     .await
             }
             PrincipalRole::MaterialTaminotchi => {
-                self.login_material_taminotchi(normalized_phone, code, &identity)
+                self.login_material_taminotchi(normalized_phone, code, identity)
                     .await
             }
             PrincipalRole::Admin => Err(AuthError::InvalidRole),
@@ -103,7 +125,7 @@ impl AuthService {
     async fn login_werka(
         &self,
         normalized_phone: String,
-        code: &str,
+        code: Proof<'_>,
         identity: &AuthIdentity,
     ) -> Result<Principal, AuthError> {
         self.login_builtin(
@@ -124,7 +146,7 @@ impl AuthService {
     async fn login_material_taminotchi(
         &self,
         normalized_phone: String,
-        code: &str,
+        code: Proof<'_>,
         identity: &AuthIdentity,
     ) -> Result<Principal, AuthError> {
         if let Some(principal) = self
@@ -149,7 +171,7 @@ impl AuthService {
             .await
         {
             Ok(principal) => Ok(principal),
-            Err(AuthError::InvalidCredentials) if code.trim().starts_with("60") => {
+            Err(AuthError::InvalidCredentials) if code.permits_material_customer() => {
                 self.login_customer_party(
                     &normalized_phone,
                     code,
@@ -166,7 +188,7 @@ impl AuthService {
         ref_: &str,
         role: PrincipalRole,
         phone: &str,
-        code: &str,
+        code: Proof<'_>,
         fallback: (&str, &str, &str),
     ) -> Result<Option<Principal>, AuthError> {
         let (name, hash) = if let Some(lookup) = &self.admin_state_lookup
@@ -189,7 +211,7 @@ impl AuthService {
             }
             (fallback.1.to_owned(), fallback.2.to_owned())
         };
-        if !super::helpers::code_matches(&hash, code).await? {
+        if !code.accepts(ref_, &hash).await? {
             return Ok(None);
         }
         Ok(Some(Principal {

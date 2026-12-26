@@ -1,3 +1,4 @@
+use super::Proof;
 use crate::core::auth::models::{Principal, PrincipalRole};
 use crate::core::auth::ports::{CustomerLookup, CustomerRecord};
 
@@ -8,7 +9,7 @@ impl AuthService {
     pub(super) async fn login_customer(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         self.login_customer_party(normalized_phone, code, PrincipalRole::Customer)
             .await
@@ -17,7 +18,7 @@ impl AuthService {
     pub(super) async fn login_customer_party(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
         role: PrincipalRole,
     ) -> Result<Principal, AuthError> {
         let customer_lookup = self
@@ -49,7 +50,7 @@ impl AuthService {
             if code_value.is_empty() {
                 continue;
             }
-            if super::helpers::code_matches(code_value, code).await? {
+            if code.accepts(&customer.id, code_value).await? {
                 return Ok(Principal {
                     role,
                     display_name: customer.name.clone(),

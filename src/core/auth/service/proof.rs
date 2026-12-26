@@ -1,0 +1,68 @@
+use super::{AuthError, AuthService, helpers, is_password_hash};
+use crate::core::auth::models::{Principal, PrincipalRole};
+use sha2::{Digest, Sha256};
+
+/// Only the server's persisted binding, after Google token verification, can
+/// supply a Linked proof. Directory, role and access checks remain shared.
+#[derive(Clone, Copy)]
+pub(crate) enum Proof<'a> {
+    Code(&'a str),
+    Linked { id: &'a str, version: &'a [u8] },
+}
+
+impl Proof<'_> {
+    pub(super) fn permits_material_customer(self) -> bool {
+        match self {
+            Self::Code(code) => code.trim().starts_with("60"),
+            Self::Linked { .. } => true,
+        }
+    }
+
+    pub(super) async fn accepts(self, candidate: &str, hash: &str) -> Result<bool, AuthError> {
+        match self {
+            Self::Code(code) => helpers::code_matches(hash, code).await,
+            Self::Linked { id, version } => Ok(!id.is_empty()
+                && id == candidate
+                && is_password_hash(hash)
+                && &Sha256::digest(hash.as_bytes())[..] == version),
+        }
+    }
+}
+
+impl AuthService {
+    // Invalidate an old binding when a code is reset or a directory ID is reused.
+    // Never persist the worker's code or their password verifier in a Google link.
+    pub(crate) async fn credential_version(
+        &self,
+        principal: &Principal,
+    ) -> Result<Vec<u8>, AuthError> {
+        let hash = if principal.role == PrincipalRole::TayyorlovIshchisi {
+            self.preparation_worker_lookup
+                .as_ref()
+                .ok_or(AuthError::Internal)?
+                .preparation_worker_credentials(&helpers::normalize_phone(&principal.phone)?)
+                .await
+                .map_err(|_| AuthError::Internal)?
+                .filter(|c| c.worker.id == principal.ref_)
+                .ok_or(AuthError::InvalidCredentials)?
+                .hash
+        } else {
+            let lookup = self
+                .admin_state_lookup
+                .as_ref()
+                .ok_or(AuthError::Internal)?;
+            lookup
+                .states_for_refs(&[&principal.ref_])
+                .await
+                .map_err(|_| AuthError::Internal)?
+                .remove(&principal.ref_)
+                .filter(|s| !s.blocked && !s.removed)
+                .ok_or(AuthError::InvalidCredentials)?
+                .custom_code
+        };
+        if !is_password_hash(&hash) {
+            return Err(AuthError::InvalidCredentials);
+        }
+        Ok(Sha256::digest(hash.as_bytes()).to_vec())
+    }
+}

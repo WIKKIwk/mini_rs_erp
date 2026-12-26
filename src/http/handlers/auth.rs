@@ -13,6 +13,8 @@ use crate::core::authz::Capability;
 use crate::error::AppError;
 use crate::core::session::scoped_ticket::{TicketScope, issue_ticket};
 
+pub(crate) mod google;
+
 pub async fn login(
     State(state): State<AppState>,
     method: Method,
@@ -23,12 +25,18 @@ pub async fn login(
         return Err(method_not_allowed());
     }
     let request: LoginRequest = parse_json(&body)?;
-    let mut principal = state
+    let principal = state
         .auth
         .login(request.phone.trim(), request.code.trim())
         .await
         .map_err(login_error)?;
-    principal = state.profiles.refresh(principal).await;
+    finish_login(&state, &headers, principal, Some(request.code.trim())).await
+}
+
+async fn finish_login(
+    state: &AppState, headers: &HeaderMap, principal: Principal, code: Option<&str>,
+) -> Result<Json<LoginResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let principal = state.profiles.refresh(principal).await;
     if principal.role == PrincipalRole::Qolipchi
         && !state
             .admin
@@ -115,7 +123,7 @@ pub async fn login(
     };
     let capabilities = state.admin.principal_capability_codes(&principal).await;
     let assigned_apparatus = state.principal_assigned_apparatus(&principal).await;
-    let assigned_apparatus_labels = assigned_apparatus_labels(&state, &assigned_apparatus).await;
+    let assigned_apparatus_labels = assigned_apparatus_labels(state, &assigned_apparatus).await;
     let assigned_item_groups = state.admin.principal_assigned_item_groups(&principal).await;
     let assigned_warehouses = state
         .warehouses
@@ -136,9 +144,9 @@ pub async fn login(
         .await
         .map_err(session_error)?;
 
-    if principal.role == PrincipalRole::TayyorlovIshchisi {
+    if principal.role == PrincipalRole::TayyorlovIshchisi && let Some(code) = code {
         // A credential change may have committed between verification and token creation.
-        let current = state.auth.login_preparation_worker(&principal.phone, request.code.trim()).await;
+        let current = state.auth.login_preparation_worker(&principal.phone, crate::core::auth::service::Proof::Code(code)).await;
         if !matches!(current, Ok(ref worker) if worker.ref_ == principal.ref_) {
             state.sessions.delete(&token).await.map_err(session_error)?;
             return Err(login_error(current.err().unwrap_or(AuthError::InvalidCredentials)));
@@ -146,7 +154,7 @@ pub async fn login(
     }
 
     Ok(Json(LoginResponse {
-        profile: with_avatar_proxy(&headers, principal, &token),
+        profile: with_avatar_proxy(headers, principal, &token),
         token,
         capabilities,
         assigned_apparatus,

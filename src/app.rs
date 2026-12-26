@@ -73,6 +73,7 @@ pub struct AppState {
     pub worker_show_all_apparatus_tabs: bool,
     pub admin: AdminService,
     pub auth: AuthService,
+    pub(crate) google_auth: Option<crate::core::auth::google::GoogleAuth>,
     pub customer: CustomerService,
     pub profiles: ProfileService,
     pub production_maps: ProductionMapService,
@@ -374,6 +375,12 @@ impl AppState {
         let waste_bins = werka_pool.as_ref().map(|pool|
             crate::db::postgres_waste_bins::PostgresWasteBinStore::new(pool.clone())
         );
+        let google_auth = werka_pool.as_ref().and_then(|pool| {
+            Some(crate::core::auth::google::GoogleAuth {
+                verifier: crate::core::auth::google::GoogleVerifier::configured()?,
+                links: Arc::new(crate::db::postgres_google_links::PostgresGoogleLinks(pool.clone())),
+            })
+        });
         let werka = build_werka_service(&config, werka_pool);
         let worker_groups = build_worker_group_service();
         let sessions = session_security::protect_sessions(&mut admin, build_session_manager(&config));
@@ -401,6 +408,7 @@ impl AppState {
             config: Arc::new(config),
             admin,
             auth,
+            google_auth,
             customer,
             profiles,
             production_maps,

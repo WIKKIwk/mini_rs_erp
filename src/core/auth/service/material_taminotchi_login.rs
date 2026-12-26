@@ -1,3 +1,4 @@
+use super::Proof;
 use crate::core::auth::models::{Principal, PrincipalRole};
 use crate::core::auth::ports::{MaterialTaminotchiLookup, MaterialTaminotchiRecord};
 
@@ -10,7 +11,7 @@ impl AuthService {
     pub(super) async fn login_material_taminotchi_party(
         &self,
         normalized_phone: &str,
-        code: &str,
+        code: Proof<'_>,
     ) -> Result<Principal, AuthError> {
         let lookup = self
             .material_taminotchi_lookup
@@ -42,7 +43,7 @@ impl AuthService {
             if code_value.is_empty() {
                 continue;
             }
-            if super::helpers::code_matches(code_value, code).await? {
+            if code.accepts(&material.id, code_value).await? {
                 return Ok(Principal {
                     role: PrincipalRole::MaterialTaminotchi,
                     display_name: material.name.clone(),

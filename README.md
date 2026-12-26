@@ -54,6 +54,28 @@ The mobile API retains the `/v1/mobile/*` namespace. Current endpoint definition
 are maintained in [the HTTP router](src/http/router), and the versioned database
 schema is maintained in [PostgreSQL migrations](migrations/postgres).
 
+### Optional Google sign-in
+
+Apply migration `0267_google_account_links` and set `GOOGLE_WEB_CLIENT_ID`
+to the OAuth Web client ID shared with the mobile build. Leave it unset
+to disable Google sign-in. The phone and access code endpoint works independently.
+The service fetches Google's public signing keys over HTTPS and verifies ID
+tokens locally. No OAuth client secret or Firebase Admin key is required.
+
+- `GET /v1/mobile/profile/google` returns the current account's email and link revision.
+- `PUT /v1/mobile/profile/google` requires a bearer session and the current access
+  `code`. Send `action=link` with `id_token` to link. Send the displayed `revision`
+  to replace an existing link or to remove it with `action=unlink`. Refresh on HTTP 409.
+- `POST /v1/mobile/auth/google` accepts `id_token`. A single match returns the
+  regular login response plus `google_link_id`. Multiple matches return `profiles`
+  without a session. Repeat the request with the selected `link_id`.
+  An unknown Google subject cannot create a profile.
+
+Each role and employee ID must be linked separately. A reset of the access
+code invalidates the binding. After a change of login phone, sign in with
+the current phone and code to link again. Removing a link prevents future
+Google logins. Existing ERP sessions follow the usual session policy.
+
 ### Resuming a paused order
 
 When the worker chooses Resume, send the displayed queue control's

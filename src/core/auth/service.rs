@@ -1,6 +1,8 @@
 mod customer_login;
 mod helpers;
 mod login;
+mod proof;
+pub(crate) use proof::Proof;
 mod material_taminotchi_login;
 mod runtime;
 mod supplier_login;

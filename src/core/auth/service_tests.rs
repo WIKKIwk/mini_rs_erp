@@ -946,3 +946,31 @@ async fn brigader_login_uses_its_numeric_passport_prefix_and_rejects_blocked_or_
         }
     }
 }
+
+#[tokio::test]
+async fn google_binding_obeys_worker_identity_block_and_credential_reset() {
+    let make = |hash: String, blocked, removed| {
+        AuthService::new(&config()).with_worker_dependencies(
+            Arc::new(FakeWorkerLookup { workers: vec![WorkerRecord {
+                id: "worker".into(), name: "Employee".into(), phone: "+998901112233".into(),
+            }] }),
+            Arc::new(FakeStateLookup { states: BTreeMap::from([("worker".into(),
+                AdminAccessState { custom_code: hash, blocked, removed })]) }),
+        )
+    };
+    let hash = super::password::hash_password_sync("401234567890").unwrap();
+    let auth = make(hash.clone(), false, false);
+    let worker = auth.login("901112233", "401234567890").await.unwrap();
+    let version = auth.credential_version(&worker).await.unwrap();
+    let role = worker.role;
+    assert_eq!(auth.linked_principal(role, "worker", &worker.phone, &version).await.unwrap(), worker);
+    assert!(auth.linked_principal(role, "other", &worker.phone, &version).await.is_err());
+    assert!(auth.linked_principal(PrincipalRole::Admin, "worker", &worker.phone, &version).await.is_err());
+    assert!(auth.linked_principal(role, "worker", "900000000", &version).await.is_err());
+    for denied in [make(hash.clone(), true, false), make(hash, false, true),
+        make(super::password::hash_password_sync("409999999999").unwrap(), false, false)] {
+        assert!(denied.linked_principal(role, "worker", &worker.phone, &version).await.is_err());
+    }
+    assert!(auth.login("901112233", "wrong").await.is_err());
+    assert_eq!(auth.login("901112233", "401234567890").await.unwrap(), worker);
+}
