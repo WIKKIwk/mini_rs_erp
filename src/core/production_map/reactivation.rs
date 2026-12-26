@@ -22,6 +22,18 @@ pub struct ReactivationRecloseTarget {
     pub token: String,
 }
 
+/// A continuation has no output until its first production cycle. Its
+/// provenance belongs to the session; only Reclose is private to the opener.
+pub(super) fn resumable_continuation(session: &OrderRunSession) -> bool {
+    let payload = &session.payload_json;
+    session.status == OrderRunStatus::Paused
+        && payload.get("reactivation_token").and_then(serde_json::Value::as_str)
+            .is_some_and(|token| token.len() == 64)
+        && payload.get("_reactivation_of_session_id").and_then(serde_json::Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty() && id != session.session_id)
+        && (reclose_control(session).is_some() || payload["_reactivation_started"] == true)
+}
+
 /// Only a paused continuation that has never started can undo its reopening.
 pub(crate) fn reclose_control(session: &OrderRunSession) -> Option<ReactivationRecloseControl> {
     if session.status != OrderRunStatus::Paused

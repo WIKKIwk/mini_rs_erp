@@ -14,6 +14,8 @@ const CUT: &str = "apparatus:default:asset-010";
 mod cross_role_db;
 #[path = "work_reactivation/cross_role.rs"]
 mod cross_role;
+#[path = "work_reactivation/print_handoff.rs"]
+mod print_handoff;
 #[path = "work_reactivation/reclose.rs"]
 mod reclose;
 #[path = "work_reactivation/continuation.rs"]

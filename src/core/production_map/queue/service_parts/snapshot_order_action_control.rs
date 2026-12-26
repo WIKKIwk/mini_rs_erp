@@ -333,6 +333,14 @@ impl ProductionMapService {
             start_ready,
         });
         use queue_state::ApparatusQueueAction::{Resume, Start};
+        if allowed_actions.contains(&Resume)
+            && let Some(session) = active_session
+            && session.payload_json.get("_reactivation_reclose").is_some()
+            && !super::super::reactivation::resumable_continuation(session)
+        {
+            allowed_actions.retain(|action| *action != Resume);
+            interaction.blocking_reason_code = "reactivation_resume_unavailable".into();
+        }
         if allowed_actions.iter().any(|a| matches!(a, Start | Resume))
             && let Err(reason) = capacity.check(order_id.trim())
         {

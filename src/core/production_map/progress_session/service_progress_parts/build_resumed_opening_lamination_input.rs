@@ -292,14 +292,21 @@ impl ProductionMapService {
                     && batch.status.is_resumable()
                     && super::types::apparatus_ids_match(&batch.apparatus, apparatus)
             });
-        let reopened_work = session.worker_role == actor.role
-            && session.worker_ref == actor.ref_
-            && session.payload_json.get("reactivation_token").and_then(serde_json::Value::as_str).is_some_and(|token| token.len() == 64)
-            && session.payload_json.get("_reactivation_of_session_id").and_then(serde_json::Value::as_str).is_some_and(|id| !id.is_empty())
-            && (crate::core::production_map::reactivation::reclose_control(&session).is_some()
-                || session.payload_json.get("_reactivation_started").and_then(serde_json::Value::as_bool) == Some(true));
-        if !has_output && !reopened_work && !session.is_print_transfer_continuation() {
-            return Err(ProductionMapError::ProgressBatchNotResumable);
+        if !has_output && !session.is_print_transfer_continuation() {
+            if session.payload_json.get("_reactivation_of_session_id").is_none() {
+                return Err(ProductionMapError::ProgressBatchNotResumable);
+            }
+            if !super::reactivation::resumable_continuation(&session) {
+                return Err(ProductionMapError::ReactivationDenied("resume_unavailable".into()));
+            }
+            // The queue already checked the actor's apparatus assignment.
+            // Never turn a supervisor or a non-cutting master into the operator.
+            if actor.ref_.trim().is_empty()
+                || !(actor.role == "aparatchi"
+                    || (actor.role == "rezka_master" && apparatus::is_rezka_apparatus(context.canonical)))
+            {
+                return Err(ProductionMapError::ReactivationDenied("worker_not_allowed".into()));
+            }
         }
         session.payload_json = resumed_handoff_session_payload(&session, &links);
         // Ordinary resume begins a new output cycle, including legacy sessions
