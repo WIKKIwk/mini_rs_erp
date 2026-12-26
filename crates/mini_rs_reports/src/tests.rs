@@ -65,6 +65,100 @@ fn read(data: &[u8], name: &str) -> String {
     out
 }
 #[test]
+fn alternative_stage_filters_ignore_unused_peers_in_every_family() {
+    for family in ["pechat", "laminatsiya", "rezka", "paket", "kley", "other"] {
+        let catalog = || {
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|id| Machine {
+                    id: id.into(),
+                    name: id.into(),
+                    family: family.into(),
+                })
+                .collect()
+        };
+        for (state, expected) in [
+            ("completed", "completed"),
+            ("in_progress", "running"),
+            ("paused", "paused"),
+            ("roll_detached", "paused"),
+            ("frozen", "frozen"),
+        ] {
+            let mut raw = json!({
+                "orders": [{"oid":"o","stages":[
+                    {"node":"1","machine":"a","alternative_group_id":"g"},
+                    {"node":"2","machine":"b","alternative_group_id":"g"},
+                    {"node":"3","machine":"c","alternative_group_id":"g"}
+                ]}],
+                "states": [
+                    {"oid":"o","node":"2","machine":"b","state":state},
+                    {"oid":"o","node":"3","machine":"c","state":"pending"}
+                ]
+            });
+            let criteria = |statuses: &[&str], machines: &[&str]| -> Vec<Criteria> {
+                serde_json::from_value(json!([{
+                    "family":family, "statuses":statuses, "machines":machines
+                }]))
+                .unwrap()
+            };
+            let pending = criteria(&["pending"], &[]);
+            assert!(
+                matching_ids(raw.clone(), catalog(), &pending).is_empty(),
+                "{family} {state}"
+            );
+            assert!(
+                filter::Report::new(&mut raw, catalog(), &pending, true)
+                    .orders
+                    .is_empty()
+            );
+            assert_eq!(
+                matching_ids(raw.clone(), catalog(), &criteria(&[expected], &["b"])),
+                ["o"]
+            );
+            assert!(
+                matching_ids(raw.clone(), catalog(), &criteria(&[expected], &["a"])).is_empty()
+            );
+            assert!(matching_ids(raw, catalog(), &criteria(&["pending"], &["c"])).is_empty());
+        }
+    }
+}
+
+#[test]
+fn alternative_groups_are_scoped_to_each_order_and_occurrence() {
+    let stages = json!([
+        {"node":"1","machine":"a","alternative_group_id":"first"},
+        {"node":"2","machine":"b","alternative_group_id":"first"}
+    ]);
+    let mut repeated = stages.clone();
+    repeated.as_array_mut().unwrap().extend([
+        json!({"node":"3","machine":"a","alternative_group_id":"second"}),
+        json!({"node":"4","machine":"b","alternative_group_id":"second"}),
+    ]);
+    let raw = json!({
+        "orders":[
+            {"oid":"0390","stages":stages},
+            {"oid":"0529","stages":repeated},
+            {"oid":"untouched","stages":stages},
+            {"oid":"separate","stages":[{"node":"1","machine":"a"},{"node":"2","machine":"b"}]}
+        ],
+        "states":[
+            {"oid":"0390","machine":"b","state":"completed"},
+            {"oid":"0529","machine":"b","node":"2","state":"completed"},
+            {"oid":"separate","machine":"b","node":"2","state":"completed"}
+        ]
+    });
+    let filters: Vec<Criteria> = serde_json::from_value(json!([
+        {"statuses":["pending","running","paused"]}, {"statuses":["completed"]}
+    ]))
+    .unwrap();
+    assert_eq!(
+        matching_ids(raw.clone(), vec![], &filters[..1]),
+        ["0529", "untouched", "separate"]
+    );
+    assert_eq!(matching_ids(raw, vec![], &filters), ["0529", "separate"]);
+}
+
+#[test]
 fn personal_export_and_stage_intersection() {
     let mut conditions: Vec<Criteria> = serde_json::from_value(json!([
         {"workers":["1"],"machines":["a"],"statuses":["completed"],"family":"pechat"},
