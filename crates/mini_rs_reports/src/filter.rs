@@ -180,8 +180,15 @@ impl<'a> Report<'a> {
             }
         }
         let mut routes: HashMap<&str, Vec<(&Key, &V)>> = HashMap::new();
+        // Resolve alternatives before machine/worker filters can hide the peer
+        // that performed the work. Group IDs are local to one order's map.
+        let mut started_groups = HashSet::new();
         for (k, v) in &stages {
             routes.entry(&k.0).or_default().push((k, v));
+            let group = s(v, "alternative_group_id");
+            if !group.is_empty() && status(v) != "pending" {
+                started_groups.insert((k.0.as_str(), group));
+            }
         }
         let requested: HashSet<&str> = conditions
             .iter()
@@ -228,10 +235,17 @@ impl<'a> Report<'a> {
                         .as_ref()
                         .is_some_and(|f| machines.get(&k.1).is_none_or(|a| a.family != *f))
                         || !c.machines.is_empty() && !c.machines.contains(&k.1)
-                        || !c.statuses.is_empty() && !c.statuses.contains(status(r))
                         || !worked(Some(k))
                     {
                         continue;
+                    }
+                    if !c.statuses.is_empty() {
+                        let state = status(r);
+                        let unused_peer = state == "pending"
+                            && started_groups.contains(&(id, s(r, "alternative_group_id")));
+                        if unused_peer || !c.statuses.contains(state) {
+                            continue;
+                        }
                     }
                     any = true;
                     matched.entry(k.clone()).or_default().push(c);

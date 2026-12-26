@@ -85,14 +85,20 @@ fn decode(text: String) -> Result<Value, ProductionMapError> {
                 .map(|s| {
                     let previous = chain::previous_work_stages_for_node(&map, &s.node_id);
                     let next = chain::next_work_stages_for_node(&map, &s.node_id);
-                    json!({
+                    let mut stage = json!({
                         "node": s.node_id,
                         "machine": s.apparatus_id,
                         "title": s.station_title,
                         "previous": previous.iter().map(|n| &n.node_id).collect::<Vec<_>>(),
                         "next": next.iter().map(|n| &n.node_id).collect::<Vec<_>>(),
                         "final": chain::is_final_work_stage_node(&map, &s.node_id)
-                    })
+                    });
+                    if let Some(node) = map.nodes.iter().find(|n| n.id == s.node_id)
+                        && !node.alternative_group_id.trim().is_empty()
+                    {
+                        stage["alternative_group_id"] = node.alternative_group_id.trim().into();
+                    }
+                    stage
                 })
                 .collect(),
         );
@@ -103,4 +109,50 @@ fn decode(text: String) -> Result<Value, ProductionMapError> {
 fn failure(err: sqlx::Error) -> ProductionMapError {
     tracing::error!(%err, "production report failed");
     ProductionMapError::StoreFailed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mini_rs_reports::{Criteria, Machine, matching_ids};
+
+    #[test]
+    fn completed_alternative_excludes_order_from_unfinished_stage_report() {
+        let data = decode(json!({
+            "orders": [{"oid":"0390","map":{
+                "id":"0390","product_code":"p","title":"Order",
+                "nodes":[
+                    {"id":"start","title":"Start","kind":"start"},
+                    {"id":"p","title":"Print","kind":"apparatus","apparatus_id":"apparatus:test:p"},
+                    {"id":"a","title":"A","kind":"apparatus","apparatus_id":"apparatus:test:a","alternative_group_id":"lam"},
+                    {"id":"b","title":"B","kind":"apparatus","apparatus_id":"apparatus:test:b","alternative_group_id":"lam"},
+                    {"id":"end","title":"End","kind":"end"}
+                ],
+                "edges":[{"from":"start","to":"p"},{"from":"p","to":"a"},{"from":"p","to":"b"},
+                         {"from":"a","to":"end"},{"from":"b","to":"end"}]
+            }}],
+            "states":[
+                {"oid":"0390","machine":"apparatus:test:p","node":"p","state":"completed"},
+                {"oid":"0390","machine":"apparatus:test:b","node":"b","state":"completed"}
+            ]
+        }).to_string()).unwrap();
+        let catalog = || {
+            [("p", "pechat"), ("a", "laminatsiya"), ("b", "laminatsiya")]
+                .into_iter()
+                .map(|(id, family)| Machine {
+                    id: format!("apparatus:test:{id}"),
+                    name: id.into(),
+                    family: family.into(),
+                })
+                .collect()
+        };
+        let mut conditions: Vec<Criteria> = serde_json::from_value(json!([
+            {"family":"pechat","statuses":["completed","paused","running"]},
+            {"family":"laminatsiya","statuses":["pending","running","paused"]}
+        ]))
+        .unwrap();
+        assert!(matching_ids(data.clone(), catalog(), &conditions).is_empty());
+        conditions[1].statuses = ["completed".to_string()].into();
+        assert_eq!(matching_ids(data, catalog(), &conditions), ["0390"]);
+    }
 }
