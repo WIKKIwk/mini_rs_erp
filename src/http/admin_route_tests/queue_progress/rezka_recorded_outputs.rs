@@ -122,6 +122,7 @@ async fn verify_recorded_rezka_outputs(intermediate: bool, all_individual: bool,
     let admin = session(&state, PrincipalRole::Admin).await;
     let worker = session_for(&state, PrincipalRole::Aparatchi, "recorded-rezka-worker").await;
     let service = state.production_maps.clone();
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let apparatus = "apparatus:default:asset-010";
     let order = "zakaz-rezka-recorded";
@@ -382,10 +383,16 @@ async fn verify_recorded_rezka_outputs(intermediate: bool, all_individual: bool,
         "finish the printed output group before changing lineage"
     );
     let action = if intermediate { "pause" } else { "complete" };
-    let (status, finished) = super::rezka::queue_action_json(&router, &worker, serde_json::json!({
+    let mut finish = serde_json::json!({
         "apparatus":apparatus,"order_id":order,"action":action, "rezka_output_cycle":cycle,
         "rezka_frames":frames, "total_waste":1.5, "printer":"zebra", "print_mode":"rfid", "print_transport":"offline"
-    })).await;
+    });
+    if intermediate {
+        let controls = roll_service.queue_action_controls().await.unwrap();
+        finish["roll_cycle_id"] = serde_json::json!(controls[apparatus][order].roll_cycle_id);
+        finish["operation_id"] = "finish-group".into();
+    }
+    let (status, finished) = super::rezka::queue_action_json(&router, &worker, finish).await;
     assert_eq!(status, StatusCode::OK, "{finished:?}");
     assert_eq!(
         finished["progress_batches"].as_array().unwrap().len(),
@@ -526,6 +533,7 @@ async fn verify_recorded_rezka_issues(intermediate: bool, all_issues: bool, issu
         .unwrap();
     let admin = session(&state, PrincipalRole::Admin).await;
     let worker = session_for(&state, PrincipalRole::Aparatchi, "recorded-rezka-worker").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let apparatus = "apparatus:default:asset-010";
     let order = "zakaz-rezka-recorded";
@@ -624,11 +632,17 @@ async fn verify_recorded_rezka_issues(intermediate: bool, all_issues: bool, issu
     let snapshot = json_body(response).await.to_string();
     assert!(snapshot.contains("Kadr yirtilgan") && snapshot.contains(cycle));
     let action = if intermediate {"pause"} else {"complete"};
-    let (status, finished) = super::rezka::queue_action_json(&router,&worker,serde_json::json!({
+    let mut finish = serde_json::json!({
         "apparatus":apparatus,"order_id":order,"action":action,
         "rezka_output_cycle":cycle,"rezka_frames":frames,"total_waste":1.5,
         "printer":"zebra","print_mode":"rfid","print_transport":"offline"
-    })).await;
+    });
+    if intermediate {
+        let controls = roll_service.queue_action_controls().await.unwrap();
+        finish["roll_cycle_id"] = serde_json::json!(controls[apparatus][order].roll_cycle_id);
+        finish["operation_id"] = "finish-group".into();
+    }
+    let (status, finished) = super::rezka::queue_action_json(&router,&worker,finish).await;
     assert_eq!(status,StatusCode::OK,"{finished:?}");
     let remaining_healthy = if all_issues || intermediate {0} else {1};
     assert_eq!(finished["progress_batches"].as_array().unwrap().len(),remaining_healthy);

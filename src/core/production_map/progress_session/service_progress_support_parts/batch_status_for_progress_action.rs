@@ -297,6 +297,7 @@ pub(super) fn preserve_qolip_lineage(
         REZKA_ACTIVE_PARTIAL_ROLLS_PAYLOAD_FIELD,
         "rezka_output_report",
         "rezka_reference_frame_index",
+        "roll_generation",
         "rezka_output_cycle",
         "rezka_output_revision",
         "rezka_recorded_kadr_counts",

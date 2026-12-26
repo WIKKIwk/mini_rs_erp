@@ -301,6 +301,7 @@ async fn progress_qr_history_lists_own_batches_and_reprints_existing_qr() {
     let worker_a_token = session_for(&state, PrincipalRole::Aparatchi, "worker-qr-history-a").await;
     let worker_b_token = session_for(&state, PrincipalRole::Aparatchi, "worker-qr-history-b").await;
     let werka_token = session_for(&state, PrincipalRole::Werka, "werka-qr-reprint").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let mut other_qr = String::new();
@@ -362,10 +363,7 @@ async fn progress_qr_history_lists_own_batches_and_reprints_existing_qr() {
 
         let paused = router
             .clone()
-            .oneshot(request_with_body(
-                "POST",
-                "/v1/mobile/admin/production-maps/queue-action",
-                token,
+            .oneshot(roll_request(&roll_service, token,
                 &format!(
                     r#"{{
                         "apparatus":"{apparatus}",
@@ -377,7 +375,7 @@ async fn progress_qr_history_lists_own_batches_and_reprints_existing_qr() {
                         "print_mode":"rfid"
                     }}"#
                 ),
-            ))
+            ).await)
             .await
             .expect("pause");
         let paused_status = paused.status();

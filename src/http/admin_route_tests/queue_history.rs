@@ -85,7 +85,7 @@ async fn worker_completed_orders_are_apparatus_scoped_and_latest_first() {
     let worker_one = session_for(&state, PrincipalRole::Aparatchi, "worker-complete-1").await;
     let worker_two = session_for(&state, PrincipalRole::Aparatchi, "worker-complete-2").await;
     let foreign_worker = session_for(&state, PrincipalRole::Aparatchi, "worker-foreign-history").await;
-    let router = build_router(state);
+    let router = build_router(state.clone());
 
     for (id, number) in [
         ("zakaz-complete-1", "9101"),
@@ -169,12 +169,10 @@ async fn worker_completed_orders_are_apparatus_scoped_and_latest_first() {
     assert_eq!(start_response.status(), StatusCode::OK);
     let pause_response = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&state.production_maps,
             &worker_one,
             r#"{"apparatus":"apparatus:default:bosma_7","order_id":"zakaz-partial-pause","action":"pause","produced_qty":1,"uom":"kg","return_ink_kg":1,"total_waste":1,"finished_goods_kg":1,"finished_goods_meter":1}"#,
-        ))
+        ).await)
         .await
         .expect("partial pause");
     assert_eq!(pause_response.status(), StatusCode::OK);
@@ -273,7 +271,7 @@ async fn closed_orders_return_only_fully_completed_maps_with_action_logs() {
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let pechat_worker = session_for(&state, PrincipalRole::Aparatchi, "worker-closed-pechat").await;
     let lamin_worker = session_for(&state, PrincipalRole::Aparatchi, "worker-closed-lamin").await;
-    let router = build_router(state);
+    let router = build_router(state.clone());
 
     let saved = router
         .clone()
@@ -309,12 +307,10 @@ async fn closed_orders_return_only_fully_completed_maps_with_action_logs() {
         };
         let response = router
             .clone()
-            .oneshot(request_with_body(
-                "POST",
-                "/v1/mobile/admin/production-maps/queue-action",
+            .oneshot(roll_request(&state.production_maps,
                 &pechat_worker,
                 &body,
-            ))
+            ).await)
             .await
             .expect("pechat action");
         let status = response.status();

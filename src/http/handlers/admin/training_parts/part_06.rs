@@ -167,6 +167,7 @@ fn training_queue_action_controls(
                 ApparatusQueueOrderActionControl {
                     stage_control_state: String::new(),
                     re_pause: None,
+                    roll_cycle_id: None,
                     temporary_pause: None,
                     cancel_start: None,
                     temporarily_paused: false,

@@ -10,6 +10,7 @@ async fn bosma_closing_http_keeps_output_and_persists_accounting() {
     }).await.unwrap();
     let admin = session(&state, PrincipalRole::Admin).await;
     let worker = session_for(&state, PrincipalRole::Aparatchi, "bosma-closer").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let order = "zakaz-bosma-closing-http";
     let station = "apparatus:default:bosma_8";
@@ -20,8 +21,8 @@ async fn bosma_closing_http_keeps_output_and_persists_accounting() {
     let start = with_test_qolip(&serde_json::json!({"apparatus":station,"order_id":order,"action":"start"}).to_string(), order);
     let response = router.clone().oneshot(request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", &worker, &start)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let response = router.clone().oneshot(request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", &worker,
-        &serde_json::json!({"apparatus":station,"order_id":order,"action":"pause","finished_goods_kg":12,"finished_goods_meter":80}).to_string())).await.unwrap();
+    let response = router.clone().oneshot(roll_request(&roll_service, &worker,
+        &serde_json::json!({"apparatus":station,"order_id":order,"action":"pause","finished_goods_kg":12,"finished_goods_meter":80}).to_string()).await).await.unwrap();
     let status = response.status();
     let detached = json_body(response).await;
     assert_eq!(status, StatusCode::OK, "{detached}");
@@ -249,6 +250,7 @@ async fn bosma_pause_does_not_persist_completion_metrics() {
         .expect("assignment");
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token = session_for(&state, PrincipalRole::Aparatchi, "worker-bosma-pause").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -291,10 +293,7 @@ async fn bosma_pause_does_not_persist_completion_metrics() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_8",
                 "order_id":"zakaz-bosma-pause",
@@ -306,7 +305,7 @@ async fn bosma_pause_does_not_persist_completion_metrics() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause with completion metrics ignored");
     let paused_status = paused.status();

@@ -287,7 +287,7 @@ async fn paused_order_transfer_route_moves_state_and_is_idempotent() {
         "worker-apparatus-transfer",
     )
     .await;
-    let router = build_router(state);
+    let router = build_router(state.clone());
     let order_id = "zakaz-apparatus-transfer-route";
 
     let saved = router
@@ -359,14 +359,12 @@ async fn paused_order_transfer_route_moves_state_and_is_idempotent() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&state.production_maps,
             &admin_token,
             &format!(
                 r#"{{"apparatus":"apparatus:default:bosma_7","order_id":"{order_id}","action":"pause","produced_qty":11}}"#
             ),
-        ))
+        ).await)
         .await
         .expect("pause order");
     let paused_status = paused.status();

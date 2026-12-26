@@ -36,6 +36,7 @@ async fn scoped_progress_qr_lookup_accepts_assigned_alternative_without_claiming
     let admin = session(&state, PrincipalRole::Admin).await;
     let worker = session_for(&state, PrincipalRole::Aparatchi, "lam1-qr-worker").await;
     let printer = session_for(&state, PrincipalRole::Aparatchi, "print-qr-worker").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let mut map: serde_json::Value = serde_json::from_str(&two_apparatus_order_map_json(
         order,
@@ -89,8 +90,8 @@ async fn scoped_progress_qr_lookup_accepts_assigned_alternative_without_claiming
         "{}",
         json_body(started).await
     );
-    let detached = router.clone().oneshot(request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", &printer,
-        &serde_json::json!({"apparatus":print,"order_id":order,"action":"pause","produced_qty":9900,"uom":"m"}).to_string())).await.unwrap();
+    let detached = router.clone().oneshot(roll_request(&roll_service, &printer,
+        &serde_json::json!({"apparatus":print,"order_id":order,"action":"pause","produced_qty":9900,"uom":"m"}).to_string()).await).await.unwrap();
     assert_eq!(detached.status(), StatusCode::OK);
     let batch = json_body(detached).await["progress_batch"].clone();
     assert_eq!(batch["next_apparatus"], lam2);
@@ -148,6 +149,7 @@ async fn wip_batches_endpoint_lists_waiting_and_in_use_batches() {
         .expect("assignment");
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token = session_for(&state, PrincipalRole::Aparatchi, "worker-wip-route").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -191,10 +193,7 @@ async fn wip_batches_endpoint_lists_waiting_and_in_use_batches() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-wip-route",
@@ -202,7 +201,7 @@ async fn wip_batches_endpoint_lists_waiting_and_in_use_batches() {
                 "produced_qty":100,
                 "uom":"kg"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause first");
     assert_eq!(paused.status(), StatusCode::OK);
@@ -338,6 +337,7 @@ async fn wip_batches_endpoint_lists_batches_for_assigned_next_apparatus() {
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let lamin_token = session_for(&state, PrincipalRole::Aparatchi, "worker-wip-next").await;
     let first_token = session_for(&state, PrincipalRole::Aparatchi, "worker-wip-first").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -381,10 +381,7 @@ async fn wip_batches_endpoint_lists_batches_for_assigned_next_apparatus() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &first_token,
+        .oneshot(roll_request(&roll_service, &first_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-wip-next",
@@ -392,7 +389,7 @@ async fn wip_batches_endpoint_lists_batches_for_assigned_next_apparatus() {
                 "produced_qty":100,
                 "uom":"kg"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause first");
     assert_eq!(paused.status(), StatusCode::OK);
@@ -458,6 +455,7 @@ async fn complete_after_wip_start_does_not_reuse_input_qr_as_output_qr() {
         .await
         .unwrap();
     let viewer = session_for(&state, PrincipalRole::Aparatchi, "print-history-viewer").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -501,10 +499,7 @@ async fn complete_after_wip_start_does_not_reuse_input_qr_as_output_qr() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-wip-complete-qr",
@@ -512,7 +507,7 @@ async fn complete_after_wip_start_does_not_reuse_input_qr_as_output_qr() {
                 "produced_qty":100,
                 "uom":"kg"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause first");
     assert_eq!(paused.status(), StatusCode::OK);
@@ -635,6 +630,7 @@ async fn wip_batches_endpoint_forbids_worker_unassigned_or_unscoped_listing() {
         .expect("assignment");
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token = session_for(&state, PrincipalRole::Aparatchi, "worker-wip-scope").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -678,10 +674,7 @@ async fn wip_batches_endpoint_forbids_worker_unassigned_or_unscoped_listing() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-wip-scope",
@@ -689,7 +682,7 @@ async fn wip_batches_endpoint_forbids_worker_unassigned_or_unscoped_listing() {
                 "produced_qty":100,
                 "uom":"kg"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause first");
     assert_eq!(paused.status(), StatusCode::OK);

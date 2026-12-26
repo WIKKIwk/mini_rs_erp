@@ -21,6 +21,7 @@ async fn queue_pause_prints_progress_qr_and_resume_uses_lookup() {
         .expect("assignment");
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token = session_for(&state, PrincipalRole::Aparatchi, "worker-progress-route").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -63,10 +64,7 @@ async fn queue_pause_prints_progress_qr_and_resume_uses_lookup() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-progress-route",
@@ -77,7 +75,7 @@ async fn queue_pause_prints_progress_qr_and_resume_uses_lookup() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause");
     let paused_status = paused.status();
@@ -167,6 +165,7 @@ async fn queue_pause_keeps_state_successful_when_progress_print_fails() {
         "worker-progress-print-fail",
     )
     .await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -209,10 +208,7 @@ async fn queue_pause_keeps_state_successful_when_progress_print_fails() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-progress-print-fail",
@@ -222,7 +218,7 @@ async fn queue_pause_keeps_state_successful_when_progress_print_fails() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause");
     let paused_status = paused.status();

@@ -309,7 +309,9 @@ async fn ordinary_worker_pause_detaches_measured_frames_and_keeps_their_history(
             )
             .await;
         }
-        let paused = f.ok(id, owner, measured("pause")).await;
+        let mut request = measured("pause");
+        bind_test_roll(&f.state.production_maps, &mut request).await;
+        let paused = f.ok(id, owner, request).await;
         assert_eq!(paused["states"][ORDER], "paused", "{id}");
         assert_eq!(paused["session"]["status"], "roll_detached", "{id}");
         assert_eq!(

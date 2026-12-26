@@ -1,4 +1,5 @@
 async fn execute_queue_action(
+    roll: Option<&RollRequest>,
     state: &AppState,
     principal: &Principal,
     headers: &HeaderMap,
@@ -70,6 +71,7 @@ async fn execute_queue_action(
         )
         .await
         .map_err(production_map_error)?;
+    let receipt = roll.map(|request| request.bind(&mut prepared)).transpose()?;
     // A roll can move after the request's initial material check.
     if !material_start_required && prepared.reacquires_print_transfer_materials() {
         return Err(production_map_error(ProductionMapError::RawMaterialScanRequired));
@@ -317,6 +319,11 @@ async fn execute_queue_action(
         "print": print,
         "prints": prints,
     });
+    if let Some(mut receipt) = receipt {
+        receipt.as_object_mut().unwrap().remove("fingerprint");
+        response["roll_result"] = serde_json::json!("created");
+        response["roll_receipt"] = receipt;
+    }
     if recording_rezka_frame {
         response["rezka_frame_result"] = serde_json::json!(
             if result.progress_event.is_some() { "created" } else { "already_saved" }

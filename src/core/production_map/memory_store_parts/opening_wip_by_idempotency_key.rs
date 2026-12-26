@@ -203,6 +203,21 @@ impl MemoryProductionMapStore {
             return Ok(QueueActionProgressWriteResult::default());
         }
         validate_queue_progress_write(write)?;
+        if let Some(event) = &write.progress_event
+            && let Some(receipt) = event.payload_json.get("roll_receipt")
+        {
+            let sessions = self.order_run_sessions.read().await;
+            let current = sessions.get(&event.session_id).ok_or(ProductionMapError::QueueActionNotAllowed)?;
+            if current.status != crate::core::production_map::OrderRunStatus::Active
+                || receipt["cycle_id"] != crate::core::production_map::roll_output::cycle(
+                    &current.session_id, &current.payload_json)
+                || self.order_progress_events.read().await.iter().any(|e|
+                    e.order_id == event.order_id && e.apparatus == event.apparatus
+                    && e.payload_json["roll_receipt"]["operation_id"] == receipt["operation_id"])
+            {
+                return Err(ProductionMapError::QueueActionNotAllowed);
+            }
+        }
         let _qolip_policy_guard = if let Some(raw) = write.event.payload_json.get("qolip_confirmation") {
             let confirmation: AutomaticQolipConfirmation = serde_json::from_value(raw.clone())
                 .map_err(|_| ProductionMapError::QueueActionNotAllowed)?;

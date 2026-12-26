@@ -70,11 +70,38 @@ pub(super) async fn apply_queue_progress_tx(
             lock_orders_and_apparatuses_tx(tx, &locked_orders, &locked_apparatuses).await?;
         }
         if queue_action_event_replay_tx(tx, &write.event).await? {
+            // A matching queue event is not proof that this specific output
+            // was inserted. Route it through the receipt lookup, so a replay
+            // cannot dispatch the losing preparation's label.
+            if write.progress_event.as_ref().is_some_and(|e| e.payload_json.get("roll_receipt").is_some()) {
+                return Err(ProductionMapError::QueueActionNotAllowed);
+            }
             let raw_material_stock_committed = !write.raw_material_stock_transitions.is_empty();
             return Ok(QueueActionProgressWriteResult {
                 raw_material_stock_committed,
                 ..QueueActionProgressWriteResult::default()
             });
+        }
+        // The order and station locks above also serialize independent ERP instances.
+        // Check the same generation we prepared, even across active -> paused -> active.
+        if let Some(event) = &write.progress_event
+            && let Some(receipt) = event.payload_json.get("roll_receipt")
+        {
+            use crate::core::production_map::roll_output;
+            let payload = sqlx::query_scalar::<_, serde_json::Value>(
+                "SELECT payload_json FROM mini_order_run_sessions WHERE session_id=$1
+                 AND canonical_apparatus_id=$2 AND order_id=$3 AND status='active' FOR UPDATE")
+                .bind(&event.session_id).bind(&event.apparatus).bind(&event.order_id)
+                .fetch_optional(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?
+                .ok_or(ProductionMapError::QueueActionNotAllowed)?;
+            if receipt["cycle_id"] != roll_output::cycle(&event.session_id, &payload)
+                || sqlx::query_scalar::<_, serde_json::Value>(roll_output::RECEIPT_SQL)
+                    .bind(&event.apparatus).bind(&event.order_id)
+                    .bind(receipt["operation_id"].as_str().ok_or(ProductionMapError::StoreFailed)?)
+                    .fetch_optional(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?.is_some()
+            {
+                return Err(ProductionMapError::QueueActionNotAllowed);
+            }
         }
         if let Some(expected) = write.event.payload_json["queue_expected_map_fingerprint"].as_str() {
             let current = sqlx::query_scalar::<_, sqlx::types::Json<ProductionMapDefinition>>(

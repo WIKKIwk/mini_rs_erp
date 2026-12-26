@@ -117,6 +117,10 @@ production_map_queue_methods! {
     async fn put_order_run_session(&self, _session: OrderRunSession) -> StoreResult<()> {
         Ok(())
     }
+    async fn roll_output_receipt(&self, _station: &str, _order: &str, _operation: &str)
+        -> StoreResult<Option<serde_json::Value>> {
+        Err(ProductionMapError::StoreFailed)
+    }
     async fn put_order_progress_event(&self, _event: OrderProgressEvent) -> StoreResult<()> {
         Ok(())
     }

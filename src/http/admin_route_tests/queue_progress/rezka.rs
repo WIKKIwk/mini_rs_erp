@@ -422,6 +422,7 @@ async fn rezka_roll_complete_skips_issue_frame_qr_and_persists_issue() {
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token =
         session_for(&state, PrincipalRole::Aparatchi, "worker-rezka-frame-issue").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -459,10 +460,7 @@ async fn rezka_roll_complete_skips_issue_frame_qr_and_persists_issue() {
 
     let roll_completed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-010",
                 "order_id":"zakaz-rezka-frame-issue",
@@ -476,7 +474,7 @@ async fn rezka_roll_complete_skips_issue_frame_qr_and_persists_issue() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("roll complete with one issue frame");
     let status = roll_completed.status();
@@ -505,10 +503,7 @@ async fn rezka_roll_complete_skips_issue_frame_qr_and_persists_issue() {
 
     let all_issue = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-010",
                 "order_id":"zakaz-rezka-frame-issue",
@@ -520,7 +515,7 @@ async fn rezka_roll_complete_skips_issue_frame_qr_and_persists_issue() {
                     {"issue_note":"To‘rtinchi kadr ham brak"}
                 ]
             }"#,
-        ))
+        ).await)
         .await
         .expect("roll complete with all issue frames");
     let all_issue_status = all_issue.status();
@@ -602,6 +597,7 @@ async fn rezka_pause_records_quantities_without_waste_and_fans_out_frames() {
         .expect("assignment");
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token = session_for(&state, PrincipalRole::Aparatchi, "worker-rezka-pause").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -708,10 +704,7 @@ async fn rezka_pause_records_quantities_without_waste_and_fans_out_frames() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-010",
                 "order_id":"zakaz-rezka-pause",
@@ -723,7 +716,7 @@ async fn rezka_pause_records_quantities_without_waste_and_fans_out_frames() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause with rezka metrics");
     let paused_status = paused.status();
@@ -754,10 +747,7 @@ async fn rezka_pause_records_quantities_without_waste_and_fans_out_frames() {
 
     let roll_completed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-010",
                 "order_id":"zakaz-rezka-pause",
@@ -769,7 +759,7 @@ async fn rezka_pause_records_quantities_without_waste_and_fans_out_frames() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("roll complete after resume");
     let roll_completed_status = roll_completed.status();
@@ -827,6 +817,7 @@ async fn rezka_consumes_laminatsiya_wip_and_creates_distinct_frame_wips() {
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token =
         session_for(&state, PrincipalRole::Aparatchi, "worker-rezka-wip-fanout").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let map = serde_json::json!({
@@ -884,10 +875,7 @@ async fn rezka_consumes_laminatsiya_wip_and_creates_distinct_frame_wips() {
 
     let laminatsiya_paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-007",
                 "order_id":"zakaz-rezka-wip-fanout",
@@ -895,7 +883,7 @@ async fn rezka_consumes_laminatsiya_wip_and_creates_distinct_frame_wips() {
                 "produced_qty":120,
                 "uom":"m"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause laminatsiya");
     assert_eq!(laminatsiya_paused.status(), StatusCode::OK);

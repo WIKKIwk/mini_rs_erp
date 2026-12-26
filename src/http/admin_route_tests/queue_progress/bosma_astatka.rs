@@ -38,7 +38,7 @@ async fn bosma_astatka_http_reports_without_changing_running_paused_or_completed
     let admin = session(&state, PrincipalRole::Admin).await;
     let worker = session_for(&state, PrincipalRole::Aparatchi, "astatka-worker").await;
     let outsider = session_for(&state, PrincipalRole::Aparatchi, "unassigned-worker").await;
-    let router = build_router(state);
+    let router = build_router(state.clone());
     let saved = router
         .clone()
         .oneshot(request_with_body(
@@ -144,12 +144,7 @@ async fn bosma_astatka_http_reports_without_changing_running_paused_or_completed
         };
         let changed = router
             .clone()
-            .oneshot(request_with_body(
-                "POST",
-                "/v1/mobile/admin/production-maps/queue-action",
-                &worker,
-                &command,
-            ))
+            .oneshot(roll_request(&state.production_maps, &worker, &command).await)
             .await
             .unwrap();
         let status = changed.status();

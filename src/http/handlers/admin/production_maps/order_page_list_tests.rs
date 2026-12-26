@@ -11,6 +11,7 @@ fn control(state: ApparatusQueueOrderState) -> ApparatusQueueOrderActionControl 
         work_activity: None,
         last_worked_at_unix: 0,
         re_pause: None,
+        roll_cycle_id: None,
         temporary_pause: None,
         cancel_start: None,
         temporarily_paused: false,

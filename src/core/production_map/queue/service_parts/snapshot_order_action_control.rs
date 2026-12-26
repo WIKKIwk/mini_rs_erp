@@ -392,6 +392,10 @@ impl ProductionMapService {
             return Ok(None);
         };
         Ok(Some(ApparatusQueueOrderActionControl {
+            roll_cycle_id: active_session
+                .filter(|s| (station.is_bosma || station.is_laminatsiya || station.is_rezka)
+                    && s.status == crate::core::production_map::OrderRunStatus::Active)
+                .map(|s| super::super::roll_output::cycle(&s.session_id, &s.payload_json)),
             reclose: if state == queue_state::ApparatusQueueOrderState::Paused
                 && control == OrderControlState::Active {
                 active_session.and_then(super::super::reactivation::reclose_control)

@@ -144,13 +144,13 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
             .set_apparatus_sequence(STATION, vec![order.clone(), peer.clone()])
             .await
             .unwrap();
-        let (status, started) = action(&router, &worker, &order, "start").await;
+        let (status, started) = action(&state, &router, &worker, &order, "start").await;
         assert_eq!(status, StatusCode::OK, "start {method} {frozen}: {started}");
         let old = test_qolip_code(&order);
         let old_output = if frozen {
-            let (status, output) = action(&router, &worker, &order, "pause").await;
+            let (status, output) = action(&state, &router, &worker, &order, "pause").await;
             assert_eq!(status, StatusCode::OK, "{output}");
-            let (status, resumed) = action(&router, &worker, &order, "resume").await;
+            let (status, resumed) = action(&state, &router, &worker, &order, "resume").await;
             assert_eq!(status, StatusCode::OK, "{resumed}");
             Some(output["progress_batch"].clone())
         } else {
@@ -165,11 +165,11 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
             assert_eq!(status, StatusCode::OK, "freeze: {body}");
             frozen_stage = body["session"]["stage_node_id"].clone();
         } else {
-            let (status, body) = action(&router, &worker, &order, "pause").await;
+            let (status, body) = action(&state, &router, &worker, &order, "pause").await;
             assert_eq!(status, StatusCode::OK, "pause: {body}");
         }
         for act in ["start", "pause"] {
-            let (status, body) = action(&router, &worker, &peer, act).await;
+            let (status, body) = action(&state, &router, &worker, &peer, act).await;
             assert_eq!(status, StatusCode::OK, "peer {act}: {body}");
         }
         let (uri, payload) = match method {
@@ -412,7 +412,7 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
                 saved, old_output["payload_json"],
                 "old WIP history must remain unchanged"
             );
-            let (status, output) = action(&router, &worker, &order, "pause").await;
+            let (status, output) = action(&state, &router, &worker, &order, "pause").await;
             assert_eq!(status, StatusCode::OK, "new output: {output}");
             assert_eq!(
                 output["progress_batch"]["payload_json"]["qolip_codes"],
@@ -440,7 +440,7 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
             assert_eq!(status, StatusCode::OK, "resume {method}: {body}");
             assert_eq!(body["session"]["payload_json"]["qolip_codes"], json!([old]));
             println!("PAUSED {method}: replacement={changed} {change_body}; Resume={status}");
-            let (status, body) = action(&router, &worker, &order, "pause").await;
+            let (status, body) = action(&state, &router, &worker, &order, "pause").await;
             assert_eq!(status, StatusCode::OK, "release apparatus: {body}");
         }
     }
@@ -454,6 +454,7 @@ async fn frozen_print_resume_rebinds_replacement_molds_and_preserves_output_hist
 }
 
 async fn action(
+    state: &AppState,
     router: &axum::Router,
     token: &str,
     order: &str,
@@ -464,6 +465,7 @@ async fn action(
         payload["qolip_code"] = json!(test_qolip_code(order));
     }
     if action == "pause" {
+        bind_test_roll(&state.production_maps, &mut payload).await;
         payload["finished_goods_kg"] = json!(12);
         payload["finished_goods_meter"] = json!(80);
         payload["printer"] = json!("zebra");

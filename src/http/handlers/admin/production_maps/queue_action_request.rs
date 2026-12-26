@@ -1,6 +1,10 @@
 #[derive(serde::Deserialize)]
 struct ApparatusQueueActionRequest {
     #[serde(default)]
+    roll_cycle_id: String,
+    #[serde(default)]
+    operation_id: String,
+    #[serde(default)]
     apparatus: String,
     #[serde(default)]
     order_id: String,

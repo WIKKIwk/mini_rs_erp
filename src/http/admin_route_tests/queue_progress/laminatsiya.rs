@@ -1008,6 +1008,7 @@ async fn laminatsiya_pause_does_not_persist_leftover_or_order_waste_metrics() {
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token =
         session_for(&state, PrincipalRole::Aparatchi, "worker-laminatsiya-pause").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let saved = router
@@ -1047,10 +1048,7 @@ async fn laminatsiya_pause_does_not_persist_leftover_or_order_waste_metrics() {
 
     let paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:asset-008",
                 "order_id":"zakaz-laminatsiya-pause",
@@ -1063,7 +1061,7 @@ async fn laminatsiya_pause_does_not_persist_leftover_or_order_waste_metrics() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause with leftover metrics ignored");
     let paused_status = paused.status();
@@ -1140,6 +1138,7 @@ async fn laminatsiya_queue_exposes_start_for_waiting_print_wip_behind_unready_qu
         "worker-laminatsiya-print-wip",
     )
     .await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let waiting_order_id = "zakaz-laminatsiya-print-wip-waiting";
     let order_id = "zakaz-laminatsiya-print-wip";
@@ -1224,10 +1223,7 @@ async fn laminatsiya_queue_exposes_start_for_waiting_print_wip_behind_unready_qu
 
     let paused_print = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             &format!(
                 r#"{{
                     "apparatus":"apparatus:default:bosma_7",
@@ -1237,7 +1233,7 @@ async fn laminatsiya_queue_exposes_start_for_waiting_print_wip_behind_unready_qu
                     "uom":"kg"
                 }}"#
             ),
-        ))
+        ).await)
         .await
         .expect("pause print with output WIP");
     let paused_print_status = paused_print.status();
@@ -1422,6 +1418,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token =
         session_for(&state, PrincipalRole::Aparatchi, "worker-laminatsiya-merge").await;
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
     let order_id = "zakaz-laminatsiya-merge";
     let foreign_order_id = "zakaz-laminatsiya-merge-foreign";
@@ -1477,10 +1474,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
     assert_eq!(foreign_started.status(), StatusCode::OK);
     let foreign_paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             &format!(
                 r#"{{
                     "apparatus":"apparatus:default:asset-008",
@@ -1490,7 +1484,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
                     "finished_goods_kg":5
                 }}"#
             ),
-        ))
+        ).await)
         .await
         .expect("pause foreign source");
     let foreign_paused_status = foreign_paused.status();
@@ -1529,10 +1523,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
 
     let first_print_paused = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             &format!(
                 r#"{{
                     "apparatus":"apparatus:default:bosma_7",
@@ -1542,7 +1533,7 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
                     "uom":"m"
                 }}"#
             ),
-        ))
+        ).await)
         .await
         .expect("pause first print roll");
     let first_print_paused_status = first_print_paused.status();

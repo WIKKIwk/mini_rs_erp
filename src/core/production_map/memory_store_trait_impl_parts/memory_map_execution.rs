@@ -312,6 +312,13 @@ memory_map_scheduling! {
         MemoryProductionMapStore::put_order_run_session(self, session).await
     }
 
+    async fn roll_output_receipt(&self, station: &str, order: &str, operation: &str)
+        -> Result<Option<serde_json::Value>, ProductionMapError> {
+        Ok(self.order_progress_events.read().await.iter().rev()
+            .find(|event| event.apparatus == station && event.order_id == order
+                && event.payload_json["roll_receipt"]["operation_id"] == operation)
+            .map(|event| event.payload_json["roll_receipt"].clone()))
+    }
     async fn put_order_progress_event(
         &self,
         event: OrderProgressEvent,

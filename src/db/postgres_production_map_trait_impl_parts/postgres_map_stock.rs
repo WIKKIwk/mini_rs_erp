@@ -133,6 +133,12 @@ postgres_map_execution! {
         PostgresProductionMapStore::put_order_run_session(self, session).await
     }
 
+    async fn roll_output_receipt(&self, station: &str, order: &str, operation: &str)
+        -> Result<Option<serde_json::Value>, ProductionMapError> {
+        sqlx::query_scalar(crate::core::production_map::roll_output::RECEIPT_SQL)
+            .bind(station).bind(order).bind(operation).fetch_optional(&self.pool)
+            .await.map_err(|_| ProductionMapError::StoreFailed)
+    }
     async fn put_order_progress_event(
         &self,
         event: OrderProgressEvent,

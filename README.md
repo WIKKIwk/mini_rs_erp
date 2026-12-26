@@ -54,6 +54,22 @@ The mobile API retains the `/v1/mobile/*` namespace. Current endpoint definition
 are maintained in [the HTTP router](src/http/router), and the versioned database
 schema is maintained in [PostgreSQL migrations](migrations/postgres).
 
+### Retrying roll output
+
+For a whole roll on a print, lamination or cutting machine, capture
+`roll_cycle_id` from the order's active queue control when opening the form.
+Send it and a stable `operation_id` with `pause`, `detach_roll` or
+`roll_complete`. Keep both IDs on retries, including after a lost response.
+A matching retry returns `roll_result: already_saved` with the original
+`roll_receipt` and current state, without dispatching another label. On a
+cycle or operation conflict (HTTP 409), refresh the controls and check the
+saved output before entering a new roll. Never retarget an old submission
+to a fresh cycle. Update clients before enabling the server requirement.
+
+Individual cutting frames still use `rezka_output_cycle` and
+`rezka_record_frame_index`. Equal measurements at distinct indices are
+separate outputs.
+
 ### Sales manager workspace
 
 `sales_manager` is a system user role with a unique `sales_manager_...` identity

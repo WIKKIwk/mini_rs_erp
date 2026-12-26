@@ -595,6 +595,30 @@ fn request(method: &str, uri: &str, token: &str) -> Request<Body> {
     request_with_body(method, uri, token, "")
 }
 
+// Read the same generation as a fresh roll form. Replay tests retain the
+// original payload instead of rebuilding a request from refreshed controls.
+async fn roll_request(
+    service: &crate::core::production_map::ProductionMapService,
+    token: &str,
+    body: &str,
+) -> Request<Body> {
+    let mut input: serde_json::Value = serde_json::from_str(body).unwrap();
+    if matches!(input["action"].as_str(), Some("pause" | "detach_roll" | "roll_complete")) {
+        bind_test_roll(service, &mut input).await;
+    }
+    request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", token, &input.to_string())
+}
+
+async fn bind_test_roll(
+    service: &crate::core::production_map::ProductionMapService,
+    input: &mut serde_json::Value,
+) {
+    let controls = service.queue_action_controls().await.unwrap();
+    let control = &controls[input["apparatus"].as_str().unwrap()][input["order_id"].as_str().unwrap()];
+    input["roll_cycle_id"] = serde_json::json!(control.roll_cycle_id.as_ref().unwrap());
+    input["operation_id"] = serde_json::json!(format!("roll-{:032x}", rand::random::<u128>()));
+}
+
 fn request_with_body(method: &str, uri: &str, token: &str, body: &str) -> Request<Body> {
     static IDEMPOTENCY_SEQUENCE: AtomicUsize = AtomicUsize::new(1);
     Request::builder()

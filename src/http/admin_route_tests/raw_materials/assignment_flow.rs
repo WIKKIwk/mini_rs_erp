@@ -672,6 +672,7 @@ async fn raw_material_routes_assign_and_require_scan_for_queue_start() {
     )
     .await;
     let mut warehouse_events = state.warehouse_events.subscribe();
+    let roll_service = state.production_maps.clone();
     let router = build_router(state);
 
     let map = router
@@ -1273,10 +1274,7 @@ async fn raw_material_routes_assign_and_require_scan_for_queue_start() {
 
     let detached = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
-            &worker_token,
+        .oneshot(roll_request(&roll_service, &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
                 "order_id":"zakaz-raw-route",
@@ -1288,7 +1286,7 @@ async fn raw_material_routes_assign_and_require_scan_for_queue_start() {
                 "bobina_kg":7,
                 "print_transport":"offline"
             }"#,
-        ))
+        ).await)
         .await
         .expect("detach roll after raw material scan");
     let detached_status = detached.status();

@@ -6,6 +6,9 @@ use crate::core::returned_paint::{
     returned_paint_astatka_total, returned_paint_report_can_close,
 };
 
+#[path = "roll_output.rs"]
+mod roll_output;
+use roll_output::RollRequest;
 include!("queue_action_request.rs");
 
 #[derive(Debug, Clone)]
@@ -79,7 +82,9 @@ pub async fn production_map_queue_action(
     if method != Method::POST {
         return Err(method_not_allowed());
     }
-    let request: ApparatusQueueActionRequest = parse_json(&body)?;
+    let mut request: ApparatusQueueActionRequest = parse_json(&body)?;
+    let cycle = std::mem::take(&mut request.roll_cycle_id);
+    let operation = std::mem::take(&mut request.operation_id);
     if request.apparatus.trim().is_empty() || request.order_id.trim().is_empty() {
         return Err(bad_request("apparatus and order_id are required"));
     }
@@ -245,7 +250,17 @@ pub async fn production_map_queue_action(
             Ok(json_response(response))
         }
         QueueActionDecision::Execute => {
-            execute_queue_action(
+            let roll = RollRequest::parse(&body, &input, &apparatus, &principal, cycle, operation)?;
+            if let Some(request) = &roll {
+                if !queue_state::apparatus_matches_assigned(&input.apparatus, &assigned_apparatus) {
+                    return Err(bad_request("apparatus_not_assigned"));
+                }
+                if let Some(reply) = request.replay(&state, &principal, &headers, include_control).await? {
+                    return Ok(reply);
+                }
+            }
+            let result = execute_queue_action(
+                roll.as_ref(),
                 &state,
                 &principal,
                 &headers,
@@ -257,7 +272,15 @@ pub async fn production_map_queue_action(
                 material_start_required,
                 returned_paint_report,
             )
-            .await
+            .await;
+            // A second server can commit after the first lookup and before
+            // this writer prepares or acquires PostgreSQL's order lock.
+            if result.is_err() && let Some(request) = &roll
+                && let Some(reply) = request.replay(&state, &principal, &headers, include_control).await?
+            {
+                return Ok(reply);
+            }
+            result
         }
     }
 }

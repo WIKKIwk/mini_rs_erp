@@ -159,7 +159,7 @@ async fn queue_pause_print_failure_keeps_committed_pause_log() {
         .expect("assignment");
     let admin_token = session(&state, PrincipalRole::Admin).await;
     let worker_token = session_for(&state, PrincipalRole::Aparatchi, "worker-print-fail").await;
-    let router = build_router(state);
+    let router = build_router(state.clone());
 
     let saved = router
         .clone()
@@ -200,9 +200,7 @@ async fn queue_pause_print_failure_keeps_committed_pause_log() {
 
     let pause_failed = router
         .clone()
-        .oneshot(request_with_body(
-            "POST",
-            "/v1/mobile/admin/production-maps/queue-action",
+        .oneshot(roll_request(&state.production_maps,
             &worker_token,
             r#"{
                 "apparatus":"apparatus:default:bosma_7",
@@ -213,7 +211,7 @@ async fn queue_pause_print_failure_keeps_committed_pause_log() {
                 "printer":"zebra",
                 "print_mode":"rfid"
             }"#,
-        ))
+        ).await)
         .await
         .expect("pause");
     let pause_status = pause_failed.status();
