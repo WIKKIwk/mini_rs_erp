@@ -239,11 +239,15 @@ ensure_backend() {
 
 	rm -f "$APP_LOG"
 	export MOBILE_API_ADDR RUST_LOG
+	local backend=("$binary")
+	if [ -n "${ACCORD_RECOVERY_ADMIN_FILE:-}" ]; then
+		backend=(python3 "$REPO_ROOT/tools/db/mobile_recovery.py" "$binary")
+	fi
 	if [ "$(uname -s)" = "Darwin" ]; then
 		spawn_detached "$APP_PID" "$APP_LOG" "$REPO_ROOT" python3 \
-			"$REPO_ROOT/tools/db/macos_keychain.py" --if-configured run -- "$binary"
+			"$REPO_ROOT/tools/db/macos_keychain.py" --if-configured run -- "${backend[@]}"
 	else
-		spawn_detached "$APP_PID" "$APP_LOG" "$REPO_ROOT" "$binary"
+		spawn_detached "$APP_PID" "$APP_LOG" "$REPO_ROOT" "${backend[@]}"
 	fi
 
 	if ! wait_for_health "$CORE_URL" "mini_rs_erp"; then

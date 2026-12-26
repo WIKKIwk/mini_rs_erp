@@ -776,3 +776,50 @@ async fn monitor_with_valid_session_stops_when_admin_access_is_removed() {
     assert!(state.sessions.get(&token).await.is_ok());
     server.abort();
 }
+
+#[tokio::test]
+async fn admin_archive_chunks_require_auth_and_exact_sequence_before_queueing() {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("unused.sh");
+    std::fs::write(&script, "exit 1").unwrap();
+    let mut state = test_state();
+    state.backup_doctor = crate::core::backup_doctor::BackupDoctor::for_test_with_restore(
+        root.path(), &script, &script, "postgres://test",
+    ).with_supervisor();
+    let token = session(&state, PrincipalRole::Admin).await;
+    let router = build_router(state.clone());
+    let send = |auth: &str, offset: u64, id: Option<&str>| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/v1/mobile/admin/system/backups/import")
+            .header(header::AUTHORIZATION, format!("Bearer {auth}"))
+            .header("x-backup-filename", "mini.accord-backup.tar.gz")
+            .header("x-backup-total", "6")
+            .header("x-backup-offset", offset.to_string());
+        if let Some(value) = id {
+            req = req.header("x-backup-upload-id", value);
+        }
+        router.clone().oneshot(req.body(Body::from("abc")).unwrap())
+    };
+    assert!(!send("invalid", 0, None).await.unwrap().status().is_success());
+    let first = send(&token, 0, None).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let part = json_body(first).await;
+    assert_eq!(part["received"], 3);
+    let id = part["upload_id"].as_str().unwrap();
+    for (offset, key) in [(2, id), (3, "other"), (4, id)] {
+        assert_eq!(send(&token, offset, Some(key)).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
+    let done = send(&token, 3, Some(id)).await.unwrap();
+    assert_eq!(done.status(), StatusCode::ACCEPTED);
+    assert_eq!(json_body(done).await["id"], id);
+    for _ in 0..50 {
+        if state.backup_doctor.report(time::OffsetDateTime::now_utc()).snapshots.iter()
+            .any(|s| s.id == id && s.status == "failed") {
+            assert!(!root.path().join(".full-restore-request").exists());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("untrusted archive was not rejected");
+}

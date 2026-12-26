@@ -113,15 +113,65 @@ cargo build --release --locked --bin mini_rs_erp --bin mini_rs_backup_state
 ./run-restored.sh
 ```
 
-Full recovery is offline: a running process owns LMDB handles, cached
-configuration and network sessions. Existing in-app `.dump` import remains
-database-only. Replacing a nonempty database with the recovery tool requires
+The manual recovery command above runs offline because the ERP owns LMDB handles,
+cached configuration and network sessions. In-app `.dump` import remains database-only. Replacing a nonempty database with the recovery tool requires
 explicit `--replace-database --service-stopped` and an independent pre-restore
 backup. Prefer a new database and switch services after checking it.
 
 R2 recovery reuses identical objects and uploads missing ones; it refuses
 conflicting overwrites. Remote configuration must still identify the intended
 buckets, with upload permission when objects need recovery.
+
+## Full restore from the mobile admin screen
+
+On a single ERP node, use **Server Monitor → Import backup** and select the
+downloaded `.accord-backup.tar.gz` directly. Confirm the full restore only if
+you intend to return the data, keys, files and ERP executable to that version.
+The app uploads up to 8 GiB in ordered parts of at most 8 MiB. A queued job
+is not a successful restore. Wait for its verified result. The saved sessions
+also return to the backup date, so sign in again if necessary. A `.dump`
+continues to use the separate PostgreSQL-only confirmation and import path.
+
+### One-time deployment
+
+Use the single-node launcher with an absolute `MINI_ERP_BACKUP_DIR` and
+`ACCORD_RECOVERY_ADMIN_FILE` in its service environment. The latter points
+to a private file (0600, outside the application, backup and data directories)
+containing a PostgreSQL maintenance URL for the same cluster. It must be able
+to create a database, restore the original ownership and grants, and create
+missing application roles. Keep this URL out of the mobile API, repository,
+dotenv and command line. The ordinary backup connection must still be able to
+read the entire database and the configured media stores.
+
+`tools/runtime/up_domain.sh` selects the supervisor when the file setting is
+present. Other service managers can use this foreground command from the ERP
+root in place of directly launching the binary. Preserve the launcher and its
+settings on every subsequent boot.
+
+```sh
+python3 tools/db/mobile_recovery.py target/release/mini_rs_erp
+```
+
+Only archives with a matching server-side SHA-256 origin receipt or an existing
+verified original in this server's catalog can be activated. Keep the private
+`.full-recovery-trust` directory with the backup catalog. A renamed archive
+still works. If this host has lost its trust records or an archive is from a
+different architecture, use the offline recovery procedure above after verifying
+its provenance. Without the supervisor an archive import fails closed.
+
+The server first takes a full safety backup. The supervisor checks the archive,
+restores the application, local stores, keys and missing R2 objects, and loads
+a fresh database named `accord_import_…`. Existing R2 objects are never
+overwritten. The previous ERP keeps running during staging. Avoid writes
+during the operation as later changes stay with the old database. The launcher
+then stops its own child, launches the restored executable on the same address
+and waits for `/readyz`. A failed launch returns to the previous installation.
+The sibling directory `.<backup-directory-name>-installations` contains
+the recovered runtimes and the persistent `current.json` selection. Preserve
+it across deployments. Budget storage for the upload, safety backup, extracted
+files and new database. Previous databases and installations are retained.
+Separately managed gateways, tunnels, DNS and other external processes are
+outside this switch. Keep independent copies of backups and their origin records.
 
 ## Consistency and verification limits
 

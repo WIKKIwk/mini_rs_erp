@@ -6,6 +6,8 @@ impl BackupDoctor {
     pub fn new(config: BackupDoctorConfig) -> Self {
         let doctor = Self {
             inner: Arc::new(BackupDoctorInner {
+                partial_archive: tokio::sync::Mutex::new(None),
+                supervised: !cfg!(test) && std::env::var("MINI_ERP_RESTORE_SUPERVISED").as_deref() == Ok("1"),
                 config,
                 system_doctor: SystemDoctor::new(DoctorPolicy::from_env()),
                 active_job: Mutex::new(None),
@@ -149,14 +151,17 @@ impl BackupDoctor {
         }
         tokio::runtime::Handle::try_current().map_err(|_| BackupDoctorError::RuntimeUnavailable)?;
         let artifact_name = safe_import_name(filename).ok_or(BackupDoctorError::InvalidImport)?;
+        let full = artifact_name.ends_with(".accord-backup.tar.gz");
+        if full && !self.inner.supervised {
+            return Err(BackupDoctorError::EngineUnavailable);
+        }
         let mut active = self
             .inner
             .active_job
             .lock()
             .map_err(|_| BackupDoctorError::Storage)?;
-        if active
-            .as_ref()
-            .is_some_and(|job| !terminal_status(&job.status))
+        if self.inner.config.backup_root.join(FULL_RESTORE_REQUEST).exists()
+            || active.as_ref().is_some_and(|job| !terminal_status(&job.status))
         {
             return Err(BackupDoctorError::AlreadyRunning);
         }
@@ -180,7 +185,7 @@ impl BackupDoctor {
 
         Ok(BackupImportUpload {
             job,
-            path: job_dir.join("uploaded.dump.part"),
+            path: job_dir.join(if full { "uploaded.archive.part" } else { "uploaded.dump.part" }),
         })
     }
 
@@ -304,9 +309,8 @@ impl BackupDoctor {
             .active_job
             .lock()
             .map_err(|_| BackupDoctorError::Storage)?;
-        if active
-            .as_ref()
-            .is_some_and(|job| !terminal_status(&job.status))
+        if self.inner.config.backup_root.join(FULL_RESTORE_REQUEST).exists()
+            || active.as_ref().is_some_and(|job| !terminal_status(&job.status))
         {
             return Err(BackupDoctorError::AlreadyRunning);
         }
@@ -426,6 +430,7 @@ impl BackupDoctor {
         job.verified = true;
         job.recovery_ready = is_recovery_artifact(&artifact_path);
         job.error.clear();
+        self.record_full_origin(&job);
         self.publish_job(&job);
         self.clear_active(&job.id);
         if self.inner.config.retention_enabled {

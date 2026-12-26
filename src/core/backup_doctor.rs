@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use crate::core::admin::models::{AdminServerMonitorBackupSnapshot, AdminServerMonitorBackups};
 use crate::core::system_doctor::{DoctorPolicy, SystemDoctor};
 
+const FULL_RESTORE_REQUEST: &str = ".full-restore-request";
 const MANIFEST_NAME: &str = "backup-doctor.json";
 const DEFAULT_HEALTH_MAX_AGE_HOURS: i64 = 30;
 const DEFAULT_MAX_RUNTIME_MINUTES: u64 = 120;
@@ -88,6 +89,8 @@ pub struct BackupDoctor {
 }
 
 struct BackupDoctorInner {
+    supervised: bool,
+    partial_archive: tokio::sync::Mutex<Option<full_import::PartialArchive>>,
     config: BackupDoctorConfig,
     system_doctor: SystemDoctor,
     active_job: Mutex<Option<AdminServerMonitorBackupSnapshot>>,
@@ -144,11 +147,16 @@ fn safe_import_name(value: &str) -> Option<String> {
             character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
         })
         .collect::<String>();
-    if cleaned.is_empty() || !cleaned.to_ascii_lowercase().ends_with(".dump") {
-        None
-    } else {
-        Some(cleaned)
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".tar.gz") {
+        // Files apps commonly add a copy number before .tar.gz.
+        return Some(if cleaned.ends_with(".accord-backup.tar.gz") && cleaned.len() <= 200 {
+            cleaned
+        } else {
+            "import.accord-backup.tar.gz".to_string()
+        });
     }
+    (lower.ends_with(".dump") && cleaned.len() <= 200).then_some(cleaned)
 }
 
 fn command_failure(prefix: &str, output: &Output) -> String {
@@ -177,6 +185,7 @@ impl Default for BackupDoctor {
 }
 
 mod automatic_retry;
+mod full_import;
 mod catalog;
 mod retention;
 mod settings;

@@ -4,6 +4,17 @@ impl BackupDoctor {
         job.started_at_unix = OffsetDateTime::now_utc().unix_timestamp();
         self.publish_job(&job);
 
+        if job.artifact_name.ends_with(".accord-backup.tar.gz") {
+            if let Err(error) = self.queue_full_import(&mut job, &staged_path).await {
+                let _ = tokio::fs::remove_file(&staged_path).await;
+                self.finish_failed(job, error);
+            } else {
+                // The supervisor owns the persisted job across the process switch.
+                self.clear_active(&job.id);
+            }
+            return;
+        }
+
         let safety_backup = match self.create_pre_restore_backup(&job).await {
             Ok(backup) => backup,
             Err(error) => {
@@ -208,6 +219,7 @@ impl BackupDoctor {
         job.recovery_ready = is_recovery_artifact(&artifact_path);
         job.error.clear();
         self.persist_standalone_job(&job)?;
+        self.record_full_origin(&job);
         // Full packages are downloaded, but an online rollback restores only
         // PostgreSQL. The live process still owns its LMDB and in-memory state.
         let rollback_path = database_artifact_in(&job_dir)
@@ -391,6 +403,7 @@ impl BackupDoctor {
         if !root.is_dir() {
             return;
         }
+        let pending = self.inner.supervised.then(|| fs::read_to_string(root.join(FULL_RESTORE_REQUEST)).ok()).flatten();
         let mut manifests = Vec::new();
         collect_manifest_paths(root, &mut manifests);
         for manifest_path in manifests {
@@ -402,7 +415,7 @@ impl BackupDoctor {
             else {
                 continue;
             };
-            if terminal_status(&snapshot.status) {
+            if terminal_status(&snapshot.status) || pending.as_deref() == Some(&snapshot.id) {
                 continue;
             }
             snapshot.status = "failed".to_string();

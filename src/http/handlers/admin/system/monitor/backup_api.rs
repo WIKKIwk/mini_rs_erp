@@ -134,7 +134,7 @@ pub async fn system_backup_import(
         ));
     }
     let requested_by = if principal.display_name.trim().is_empty() {
-        principal.ref_
+        principal.ref_.clone()
     } else {
         principal.display_name
     };
@@ -142,6 +142,50 @@ pub async fn system_backup_import(
         .get("x-backup-filename")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("mini_rs_erp.dump");
+    if headers.contains_key("x-backup-total") || headers.contains_key("x-backup-offset") {
+        let number = |key: &str| {
+            headers
+                .get(key)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .ok_or_else(|| bad_request("backup_import_invalid"))
+        };
+        let total = number("x-backup-total")?;
+        let offset = number("x-backup-offset")?;
+        if !filename.to_ascii_lowercase().ends_with(".tar.gz")
+            || total == 0
+            || total > MAX_BACKUP_IMPORT_BYTES
+        {
+            return Err(bad_request("backup_import_invalid"));
+        }
+        let id = headers
+            .get("x-backup-upload-id")
+            .and_then(|v| v.to_str().ok());
+        let bytes = timeout(
+            BACKUP_IMPORT_IDLE_TIMEOUT,
+            axum::body::to_bytes(body, 8 * 1024 * 1024),
+        )
+        .await
+        .map_err(|_| server_error("backup_import_upload_timeout"))?
+        .map_err(|_| bad_request("backup_import_invalid"))?;
+        let job = state
+            .backup_doctor
+            .archive_chunk(&principal.ref_, &requested_by, id, offset, total, &bytes)
+            .await
+            .map_err(|err| match err {
+                BackupDoctorError::EngineUnavailable => {
+                    server_error("backup_full_restore_unavailable")
+                }
+                other => backup_error(other),
+            })?;
+        let received = offset + bytes.len() as u64;
+        if received < total {
+            return Ok(
+                Json(serde_json::json!({"upload_id":job.id, "received":received})).into_response(),
+            );
+        }
+        return Ok((StatusCode::ACCEPTED, Json(job)).into_response());
+    }
     let upload = state
         .backup_doctor
         .prepare_import(requested_by, filename)

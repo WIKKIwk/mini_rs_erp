@@ -221,3 +221,49 @@ fn truncated_artifact_is_not_healthy_or_downloadable() {
         Err(BackupDoctorError::NotReady)
     ));
 }
+
+#[test]
+fn full_import_names_and_legacy_dumps_are_unambiguous() {
+    assert_eq!(safe_import_name("old.dump").as_deref(), Some("old.dump"));
+    assert_eq!(safe_import_name("mini.accord-backup.tar.gz").as_deref(), Some("mini.accord-backup.tar.gz"));
+    assert_eq!(safe_import_name("mini.accord-backup (1).tar.gz").as_deref(), Some("import.accord-backup.tar.gz"));
+    assert!(safe_import_name("mini.tar.gz.zip").is_none());
+    assert!(safe_import_name("test.sql").is_none());
+}
+
+#[tokio::test]
+async fn full_import_requires_supervision_and_trusted_bytes_and_never_runs_dump_restore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let backup = root.join("safety.sh");
+    let restore = root.join("restore.sh");
+    fs::write(&backup, r#"
+set -eu
+dir="$MINI_ERP_BACKUP_DIR/$MINI_ERP_BACKUP_TIMESTAMP"
+printf safety > "$dir/safety.dump"
+printf full > "$dir/safety.accord-backup.tar.gz"
+"#).unwrap();
+    fs::write(&restore, r#"touch "$MINI_ERP_BACKUP_DIR/incorrect-restore"; exit 1"#).unwrap();
+    let mut doctor = BackupDoctor::for_test_with_restore(root, backup, restore, "postgres://test");
+    let name = "mini_rs_erp.accord-backup.tar.gz";
+    assert!(matches!(doctor.prepare_import("Admin", name), Err(BackupDoctorError::EngineUnavailable)));
+    Arc::get_mut(&mut doctor.inner).unwrap().supervised = true;
+    let bad = doctor.prepare_import("Admin", name).unwrap();
+    fs::write(&bad.path, b"untrusted").unwrap();
+    doctor.run_import(bad.job.clone(), bad.path.clone()).await;
+    assert!(!bad.path.exists());
+    assert!(!root.join(FULL_RESTORE_REQUEST).exists());
+    assert_eq!(read_manifest(&root.join(bad.job.id).join(MANIFEST_NAME)).unwrap().status, "failed");
+
+    let known = root.join("backup-local");
+    write_test_snapshot(&known, "backup-local", "ready", OffsetDateTime::now_utc());
+    let good = doctor.prepare_import("Admin", name).unwrap();
+    fs::write(&good.path, b"verified-backup").unwrap();
+    doctor.run_import(good.job.clone(), good.path.clone()).await;
+    assert_eq!(fs::read_to_string(root.join(FULL_RESTORE_REQUEST)).unwrap(), good.job.id);
+    assert_eq!(fs::read(&good.path).unwrap(), b"verified-backup");
+    assert!(matches!(doctor.prepare_import("Admin", "x.dump"), Err(BackupDoctorError::AlreadyRunning)));
+    let report = doctor.report(OffsetDateTime::now_utc());
+    assert!(report.snapshots.iter().any(|job| job.source == "pre_restore" && job.verified));
+    assert!(report.snapshots.iter().any(|job| job.id == good.job.id && job.status == "running" && !job.verified));
+}
