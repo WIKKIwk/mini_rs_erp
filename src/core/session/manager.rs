@@ -167,6 +167,25 @@ impl SessionManager {
         self.delete_principal_records(role, principal_ref).await
     }
 
+    /// Keep token creation and refresh outside the interval between durable
+    /// revocation and the credential commit. The caller already checked access.
+    pub(crate) async fn revoke_for_credential_change(
+        &self,
+        token: &str,
+        actor: &Principal,
+    ) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>, AppError> {
+        let guard = self.operations.write().await;
+        let current = self.store.get(token).await?.ok_or(AppError::Unauthorized)?;
+        self.require_unexpired(&session_digest(token), &current)
+            .await?;
+        if current.principal.role != actor.role || current.principal.ref_ != actor.ref_ {
+            return Err(AppError::Unauthorized);
+        }
+        self.delete_principal_records(&actor.role, &actor.ref_)
+            .await?;
+        Ok(guard)
+    }
+
     async fn delete_principal_records(
         &self,
         role: &PrincipalRole,

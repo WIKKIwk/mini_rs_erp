@@ -15,9 +15,14 @@ pub(crate) enum ChangeError {
     Unavailable,
 }
 
+/// All validation and writes are staged, but remain invisible until this
+/// future is awaited. Dropping it (e.g. on revocation failure) rolls back.
+pub(crate) type CommitCredentials =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ChangeError>> + Send>>;
+
 #[async_trait::async_trait]
 pub(crate) trait CredentialStore: Send + Sync {
-    async fn change(&self, change: &Change) -> Result<(), ChangeError>;
+    async fn prepare(&self, change: &Change) -> Result<CommitCredentials, ChangeError>;
 }
 
 pub(crate) fn clean_phone(raw: &str) -> Option<String> {

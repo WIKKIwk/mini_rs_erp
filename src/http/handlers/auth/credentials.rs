@@ -92,11 +92,7 @@ pub(crate) async fn change(
         old_hash,
         new_hash,
     };
-    let current = state.sessions.get(&token).await.map_err(session_error)?;
-    if current.ref_ != change.id || current.role != change.role {
-        return Err(denied());
-    }
-    store.change(&change).await.map_err(|e| match e {
+    let store_error = |e| match e {
         ChangeError::Duplicate => (
             StatusCode::CONFLICT,
             Json(ErrorResponse {
@@ -110,7 +106,18 @@ pub(crate) async fn change(
             }),
         ),
         ChangeError::Unavailable => internal_error("credentials_unavailable"),
-    })?;
+    };
+    let commit = store.prepare(&change).await.map_err(store_error)?;
+    {
+        // Invalid input or a phone collision leaves every session intact.
+        // If revocation fails, drop the uncommitted change.
+        let _rotation = state
+            .sessions
+            .revoke_for_credential_change(&token, &actor)
+            .await
+            .map_err(session_error)?;
+        commit.await.map_err(store_error)?;
+    }
 
     // Never replay this write on an expired session if the mutation already committed.
     let sign_in = || {
@@ -121,11 +128,6 @@ pub(crate) async fn change(
             }),
         )
     };
-    state
-        .sessions
-        .delete_for_principal(&actor.role, &actor.ref_)
-        .await
-        .map_err(|_| sign_in())?;
     let version = Sha256::digest(
         change
             .new_hash

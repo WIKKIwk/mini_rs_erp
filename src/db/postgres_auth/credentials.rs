@@ -1,6 +1,6 @@
 use super::{AdminState, PostgresAuthStore};
 use crate::core::auth::{
-    credentials::{Change, ChangeError, CredentialStore},
+    credentials::{Change, ChangeError, CommitCredentials, CredentialStore},
     models::PrincipalRole,
     service::normalize_phone,
 };
@@ -21,7 +21,7 @@ impl From<sqlx::Error> for ChangeError {
 
 #[async_trait::async_trait]
 impl CredentialStore for PostgresAuthStore {
-    async fn change(&self, c: &Change) -> Result<(), ChangeError> {
+    async fn prepare(&self, c: &Change) -> Result<CommitCredentials, ChangeError> {
         let mut tx = self.pool.begin().await?;
         let role = serde_json::to_value(c.role).map_err(|_| ChangeError::Unavailable)?;
         let role = role.as_str().ok_or(ChangeError::Unavailable)?;
@@ -76,8 +76,9 @@ impl CredentialStore for PostgresAuthStore {
             .bind(Sha256::digest(c.new_hash.as_ref().unwrap_or(&c.old_hash).as_bytes()).to_vec())
             .bind(&c.old_phone).bind(Sha256::digest(c.old_hash.as_bytes()).to_vec())
             .execute(&mut *tx).await?;
-        tx.commit().await?;
-        Ok(())
+        Ok(Box::pin(async move {
+            tx.commit().await.map_err(ChangeError::from)
+        }))
     }
 }
 
@@ -130,6 +131,14 @@ async fn update_directory(
         keys.push(local.to_owned());
     }
     let occupied: bool = if operator {
+        // Workers and legacy operators share a login namespace, but their
+        // unique indexes are separate. Lock the target before reading either.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('operator-login-phone:' || $1, 0))",
+        )
+        .bind(&c.phone)
+        .execute(&mut **tx)
+        .await?;
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM mini_workers WHERE active AND phone_key=ANY($1))
                            OR EXISTS (SELECT 1 FROM mini_customers WHERE phone_key=ANY($1))",
@@ -153,7 +162,8 @@ async fn update_directory(
         "UPDATE mini_workers SET phone=$2, updated_at=now(),
          payload_json=jsonb_set(payload_json,'{phone}',to_jsonb($2::text),true) WHERE id=$1"
     } else if operator {
-        "UPDATE mini_customers SET phone=$2, updated_at=now() WHERE ref=$1"
+        "UPDATE mini_customers SET phone=$2, updated_at=now(),
+         payload_json=jsonb_set(payload_json,'{phone}',to_jsonb($2::text),true) WHERE ref=$1"
     } else {
         "UPDATE mini_system_users SET phone=$2, updated_at=now(),
          payload_json=jsonb_set(payload_json,'{phone}',to_jsonb($2::text),true) WHERE id=$1"

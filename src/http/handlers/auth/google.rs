@@ -208,10 +208,15 @@ pub(crate) async fn change(
     // Reuse the phone login throttle. A different profile on the same phone is
     // never authority to modify the current profile.
     let bad_code = || error(StatusCode::FORBIDDEN, "google_code_required");
-    let confirmed = state.auth.login(&phone, code).await.map_err(|e| match e {
-        AuthError::InvalidCredentials | AuthError::InvalidRole => bad_code(),
-        _ => login_error(e),
-    })?;
+    let (confirmed, _guard) =
+        state
+            .auth
+            .login_guarded(&phone, code)
+            .await
+            .map_err(|e| match e {
+                AuthError::InvalidCredentials | AuthError::InvalidRole => bad_code(),
+                _ => login_error(e),
+            })?;
     if confirmed.role != principal.role
         || confirmed.ref_ != principal.ref_
         || principal.ref_.is_empty()
