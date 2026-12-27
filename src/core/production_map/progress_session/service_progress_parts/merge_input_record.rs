@@ -321,6 +321,32 @@ impl ProductionMapService {
 
         let next_source_kind = OrderRunInputSourceKind::parse(&next_links.source_kind)
             .ok_or(ProductionMapError::MergeInputNotAccepted)?;
+        // A physical switch after a legacy overrun starts an independent group.
+        // Keep the normal QR, route, ownership and layout checks above. A history
+        // correction is not a scan and must not consume this one-time approval.
+        let close_group = correction.is_none() && super::rezka_weight::closed_group(
+            &payload, &current_session.session_id, &current_links.batch_id,
+        ).is_some();
+        if close_group {
+            let mut history = serde_json::json!({
+                "last_input": current_links.batch_id,
+                "closure": payload["_closed_wip_group"],
+                "switched_at_unix": now,
+            });
+            write_order_run_input_links(&mut history, &input_lineage);
+            let object = payload.as_object_mut().ok_or(ProductionMapError::MergeInputNotAccepted)?;
+            object.remove("_closed_wip_group");
+            object.entry("wip_previous_inputs")
+                .or_insert_with(|| serde_json::json!([]))
+                .as_array_mut().ok_or(ProductionMapError::MergeInputNotAccepted)?
+                .push(history);
+            input_lineage.clear();
+            payload["wip_started_at_unix"] = serde_json::json!(now);
+            for roll in &mut active_rolls {
+                roll.source_input_batch_ids.clear();
+                roll.started_at_unix = now;
+            }
+        }
         let next_sequence = input_lineage
             .iter()
             .map(|link| link.sequence_no)
@@ -408,6 +434,9 @@ impl ProductionMapService {
                 "diameter_combined": false,
             }),
         );
+        if close_group {
+            event.payload_json["previous_group_closed"] = serde_json::json!(true);
+        }
         event.description = progress.description.trim().to_string();
         if let Some(expected) = &expected_next {
             event.payload_json["wip_input_map_fingerprint"] = serde_json::json!(

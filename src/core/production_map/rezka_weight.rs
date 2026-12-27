@@ -5,6 +5,22 @@ use crate::core::quantity::{erp_quantity_from_units, erp_quantity_to_units};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Only an operator-approved snapshot of this exact input group may be closed.
+/// Changing or returning an input makes the approval stale.
+pub(crate) fn closed_group<'a>(
+    payload: &'a Value,
+    session_id: &str,
+    parent: &str,
+) -> Option<&'a Value> {
+    let approval = payload.get("_closed_wip_group")?;
+    (approval["reason"] == "legacy_overrun"
+        && approval["session_id"] == session_id
+        && approval["last_input"] == parent
+        && approval["lineage"] == payload["input_lineage"]
+        && payload["input_lineage"].as_array().is_some_and(|v| !v.is_empty()))
+    .then_some(approval)
+}
+
 pub(crate) struct Balance {
     pub(crate) sources: BTreeSet<String>,
     inputs: BTreeMap<String, i64>,

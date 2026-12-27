@@ -119,4 +119,30 @@ fn merge_write_rejects_a_stale_current_input() {
         &serde_json::json!({"input_progress_batch_id": "wip-b"}),
         &proposed,
     ));
+    let mut switched = proposed.clone();
+    let mut old = proposed.payload_json["input_lineage"][0].clone();
+    old["status"] = serde_json::json!("in_use");
+    old.as_object_mut().unwrap().remove("processed_at_unix");
+    let approval = serde_json::json!({
+        "reason":"legacy_overrun", "last_input":"wip-a",
+        "session_id":"session-1", "lineage":[old]
+    });
+    let current = serde_json::json!({
+        "input_progress_batch_id":"wip-a", "input_lineage":[old],
+        "_closed_wip_group":approval
+    });
+    switched.payload_json["wip_previous_inputs"] = serde_json::json!([{
+        "last_input":"wip-a", "closure":approval,
+        "input_lineage":[proposed.payload_json["input_lineage"][0]]
+    }]);
+    switched.payload_json["input_lineage"] = serde_json::json!([proposed.payload_json["input_lineage"][1]]);
+    switched.payload_json["input_lineage"][0]["sequence_no"] = serde_json::json!(1);
+    assert!(merge_session_transition_matches(&current, &switched));
+    assert!(!merge_session_transition_matches(&current, &proposed));
+    assert!(!merge_session_transition_matches(
+        &serde_json::json!({"input_lineage":[old]}), &switched,
+    ));
+    switched.payload_json["wip_previous_inputs"][0]["input_lineage"][0]["input_batch_id"] =
+        serde_json::json!("foreign");
+    assert!(!merge_session_transition_matches(&current, &switched));
 }

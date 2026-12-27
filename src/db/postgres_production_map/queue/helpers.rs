@@ -326,14 +326,41 @@ fn merge_session_transition_matches(
         .unwrap_or_default()
         .trim();
 
-    !current_active.is_empty()
-        && current_active == merge_from
-        && !merge_to.is_empty()
-        && merge_to == proposed_active
-        && proposed_links.iter().any(|link| {
+    if current_active.is_empty() || current_active != merge_from
+        || merge_to.is_empty() || merge_to != proposed_active || merge_from == merge_to
+    {
+        return false;
+    }
+    let proposed = &proposed_session.payload_json;
+    let approval = crate::core::production_map::rezka_weight::closed_group(
+        current_payload, &proposed_session.session_id, current_active,
+    );
+    let Some(approval) = approval else {
+        return proposed_links.iter().any(|link| {
             link.input_batch_id.trim() == merge_from
                 && link.status == OrderRunInputStatus::Processed
-        })
+        });
+    };
+    // Under the session lock verify the entire archived group, not just its ID.
+    let Some(history) = proposed["wip_previous_inputs"].as_array() else { return false };
+    let Some((group, older)) = history.split_last() else { return false };
+    let previous = current_payload["wip_previous_inputs"].as_array()
+        .map(Vec::as_slice).unwrap_or_default();
+    let mut expected = current_links;
+    for link in &mut expected {
+        if link.input_batch_id == merge_from {
+            link.status = OrderRunInputStatus::Processed;
+            link.processed_at_unix = Some(proposed_session.updated_at_unix);
+        }
+    }
+    older == previous
+        && group["last_input"] == merge_from
+        && group["closure"] == *approval
+        && order_run_input_links_from_payload(group).is_ok_and(|links| links == expected)
+        && proposed.get("_closed_wip_group").is_none()
+        && proposed_links.len() == 1
+        && proposed_links[0].sequence_no == 1
+        && !expected.iter().any(|link| link.input_batch_id == merge_to)
 }
 
 pub(super) async fn put_queue_states_tx(

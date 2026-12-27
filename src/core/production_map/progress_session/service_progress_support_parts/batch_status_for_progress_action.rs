@@ -296,6 +296,7 @@ pub(super) fn preserve_qolip_lineage(
         INPUT_LINEAGE_PAYLOAD_FIELD,
         REZKA_ACTIVE_PARTIAL_ROLLS_PAYLOAD_FIELD,
         "wip_previous_inputs",
+        "_closed_wip_group",
         "rezka_output_report",
         "rezka_reference_frame_index",
         "roll_generation",

@@ -1305,3 +1305,42 @@ async fn transfer_cannot_relabel_a_physical_splice_or_used_roll() {
         OrderProgressBatchWipStatus::Waiting
     );
 }
+
+#[tokio::test]
+async fn legacy_shortfall_closes_once_on_valid_scan_without_crediting_old_outputs() {
+    use queue_state::ApparatusQueueAction as Action;
+    let (service, store) = fixture(false, 3, true).await;
+    start(&service, 0).await;
+    timed_action(&service, Action::Pause, output()).await;
+    timed_action(&service, Action::Resume, QueueProgressInput::default()).await;
+    let mut input = store.progress_batch("input-0").await.unwrap().unwrap();
+    input.finished_goods_kg = Some(5.0);
+    store.put_order_progress_batch(input).await.unwrap();
+    let mut session = store.active_order_run_session(CUT, ORDER).await.unwrap().unwrap();
+    session.payload_json["_closed_wip_group"] = json!({
+        "session_id":session.session_id, "last_input":"input-0",
+        "reason":"legacy_overrun", "lineage":session.payload_json["input_lineage"]
+    });
+    store.put_order_run_session(session.clone()).await.unwrap();
+    let assigned = vec![CUT.to_owned()];
+    let submit = |action, data| service.apply_apparatus_queue_action_with_progress(
+        CUT, ORDER, action, &assigned, actor(), data);
+    let scan = |i| QueueProgressInput { qr_payload:format!("input-qr-{i}"), ..Default::default() };
+    assert!(submit(Action::Merge, scan(0)).await.is_err());
+    assert!(matches!(submit(Action::Pause, output()).await, Err(ProductionMapError::WipOutputLimit { .. })));
+    assert_eq!(store.active_order_run_session(CUT, ORDER).await.unwrap().unwrap(), session);
+    let next = submit(Action::Merge, scan(1)).await.unwrap().session.unwrap();
+    assert_eq!(next.payload_json["wip_previous_inputs"][0]["last_input"], "input-0");
+    assert_eq!(next.payload_json["input_lineage"].as_array().unwrap().len(), 1);
+    assert!(next.payload_json.get("_closed_wip_group").is_none());
+    assert!(matches!(submit(Action::Pause, QueueProgressInput {
+        gross_qty:Some(11.1), ..output()
+    }).await, Err(ProductionMapError::WipOutputLimit { input:10_000_000, used:0, .. })));
+    let saved = submit(Action::Pause, output()).await.unwrap();
+    assert_eq!(saved.progress_batches[0].parent_batch_id, "input-1");
+    assert_eq!(saved.progress_batches[0].payload_json["source_input_links"].as_array().unwrap().len(), 1);
+    timed_action(&service, Action::Resume, QueueProgressInput::default()).await;
+    let merged = submit(Action::Merge, scan(2)).await.unwrap().session.unwrap();
+    assert_eq!(merged.payload_json["input_lineage"].as_array().unwrap().len(), 2);
+    assert_eq!(merged.payload_json["wip_previous_inputs"].as_array().unwrap().len(), 1);
+}
