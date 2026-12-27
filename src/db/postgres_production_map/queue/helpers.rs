@@ -367,7 +367,17 @@ pub(super) async fn put_queue_action_state_tx(
     tx: &mut Transaction<'_, Postgres>,
     event: &ApparatusQueueActionEvent,
 ) -> Result<(), ProductionMapError> {
-    let apparatus_id = lock_apparatus_tx(tx, &event.apparatus).await?;
+    lock_apparatus_tx(tx, &event.apparatus).await?;
+    put_locked_queue_action_state_tx(tx, event).await
+}
+
+/// Caller holds the transaction lock for event.apparatus.
+pub(super) async fn put_locked_queue_action_state_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &ApparatusQueueActionEvent,
+) -> Result<(), ProductionMapError> {
+    let apparatus_id = ApparatusId::new(event.apparatus.trim().to_string())
+        .map_err(|_| ProductionMapError::ScheduleInputInvalid)?;
     let updated = sqlx::query(
         "UPDATE mini_queue_states
          SET state = $3, updated_at = now()

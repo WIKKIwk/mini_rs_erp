@@ -141,10 +141,10 @@ pub(super) async fn apply_queue_progress_tx(
         }
         order_control_helpers::validate_execution_controls_tx(tx, write).await?;
         qolip_returns::validate_returned_qolip_resume_tx(tx, write).await?;
-        if matches!(write.event.action,
+        let checks_order_qolips = matches!(write.event.action,
             crate::core::production_map::queue_state::ApparatusQueueAction::Start
-                | crate::core::production_map::queue_state::ApparatusQueueAction::Resume)
-        {
+                | crate::core::production_map::queue_state::ApparatusQueueAction::Resume);
+        if checks_order_qolips {
             qolip_rework_availability::require_order_qolips_available_tx(
                 tx, &write.event.order_id,
             ).await?;
@@ -263,10 +263,12 @@ pub(super) async fn apply_queue_progress_tx(
             put_map_inner_tx(tx, map).await?;
         }
         if let Some(session) = &write.session {
-            // Composition writers take the exclusive form before mold locks.
-            // Keep the effective requirement stable through session commit.
-            sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('qolip:product-composition', 0))")
-                .execute(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+            // require_order_qolips_available_tx already holds this shared
+            // composition lock through commit for Start and Resume.
+            if !checks_order_qolips {
+                sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('qolip:product-composition', 0))")
+                    .execute(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+            }
             reject_qolip_in_use_tx(tx, session).await?;
             if matches!(event.action, crate::core::production_map::queue_state::ApparatusQueueAction::Start)
                 || event.payload_json.get("qolip_reacquired_after_freeze")
@@ -280,7 +282,9 @@ pub(super) async fn apply_queue_progress_tx(
                 }
             }
         }
-        put_queue_action_state_tx(tx, event).await?;
+        // The lock set at entry includes both apparatus IDs and every session
+        // and progress apparatus. Reuse those transaction-scoped locks.
+        queue_helpers::put_locked_queue_action_state_tx(tx, event).await?;
         let remove_order_from_sequence = matches!(
             event.action,
             crate::core::production_map::queue_state::ApparatusQueueAction::Freeze
@@ -309,7 +313,7 @@ pub(super) async fn apply_queue_progress_tx(
         if let Some(status) = write.schedule_reservation_status {
             let apparatus_id = ApparatusId::new(write.apparatus.trim().to_string())
                 .map_err(|_| ProductionMapError::ScheduleInputInvalid)?;
-            update_apparatus_schedule_reservation_status_tx(
+            capacity_helpers::update_locked_reservation_status_tx(
                 tx,
                 &event.order_id,
                 &apparatus_id,
@@ -351,10 +355,19 @@ pub(super) async fn apply_queue_progress_tx(
                 }
                 stored_session.payload_json["_completion_queue_event_id"] = serde_json::json!(event.event_id);
             }
-            put_order_run_session_tx(tx, &stored_session).await?;
+            // For a different order retain the normal lock acquisition path.
+            if stored_session.order_id.trim() == event.order_id.trim() {
+                progress_helpers::put_locked_run_session_tx(tx, &stored_session).await?;
+            } else {
+                put_order_run_session_tx(tx, &stored_session).await?;
+            }
         }
         if let Some(progress_event) = &write.progress_event {
-            put_order_progress_event_tx(tx, progress_event).await?;
+            if progress_event.order_id.trim() == event.order_id.trim() {
+                progress_helpers::put_locked_progress_event_tx(tx, progress_event).await?;
+            } else {
+                put_order_progress_event_tx(tx, progress_event).await?;
+            }
             waste::record_progress(tx, progress_event, &write.event.actor).await?;
         }
         if write.progress_batches.is_empty() {

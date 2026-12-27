@@ -41,6 +41,14 @@ pub(super) async fn inputs_tx(
     .ok_or(ProductionMapError::StoreFailed)?;
     let map: ProductionMapDefinition =
         serde_json::from_value(map).map_err(|_| ProductionMapError::StoreFailed)?;
+    inputs_for_map_tx(tx, order_id, &map).await
+}
+
+pub(super) async fn inputs_for_map_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    order_id: &str,
+    map: &ProductionMapDefinition,
+) -> Result<Vec<StageWorkInput>, ProductionMapError> {
     let routes = sqlx::query_scalar::<_, serde_json::Value>(
         "SELECT route_json FROM mini_progress_batch_work_inputs
          WHERE order_id = $1 AND batch_count > 0
@@ -61,7 +69,7 @@ pub(super) async fn inputs_tx(
     // Keep the same effective-route resolver, including edited maps and pins.
     let batches = routes.into_iter().map(|route| route_projection_batch(order_id, route))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut inputs = work_inputs(&map, &batches, &[]);
+    let mut inputs = work_inputs(map, &batches, &[]);
     // Opening WIP has its own authoritative intake route. Preserve its existing
     // projection while standard produced inputs share the effective-route
     // resolver with scan, preview, Start and the in-memory lifecycle.

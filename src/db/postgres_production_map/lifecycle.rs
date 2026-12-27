@@ -307,7 +307,8 @@ pub(crate) async fn refresh_production_order_lifecycle_tx(
         derive_production_order_lifecycle_with_stage_events(&map, &queue_states, &stage_events)
             .ok_or(ProductionMapError::StoreFailed)?;
     let sessions = super::stage_execution::sessions_tx(tx, order_id).await?;
-    let inputs = super::stage_execution::inputs_tx(tx, order_id).await?;
+    // The map row is already locked FOR UPDATE for this lifecycle refresh.
+    let inputs = super::stage_execution::inputs_for_map_tx(tx, order_id, &map).await?;
     let work_stages = crate::core::production_map::stage_execution::stage_work_statuses(
         &map, &sessions, &inputs, &queue_states, &stage_events);
     let derived_status = crate::core::production_map::stage_execution::work_lifecycle(derived_status, &work_stages, &sessions);
@@ -318,11 +319,25 @@ pub(crate) async fn refresh_production_order_lifecycle_tx(
     } else {
         current_status
     };
-    let completed_with_issue_count = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*)::BIGINT
-         FROM mini_queue_action_events
-         WHERE order_id = $1
-           AND COALESCE(payload_json->>'completed_with_issue', 'false') = 'true'",
+    // Read the independent status inputs in one round trip. Scalar subqueries
+    // keep events, sessions and stage holds from multiplying one another.
+    let (
+        completed_with_issue_count, has_roll_detached, free_wip_count,
+        waiting_next_stage_count, in_use_wip_count, accepted_wip_count,
+        global_control, local_frozen_apparatus,
+    ) = sqlx::query_as::<_, (i64, bool, i64, i64, i64, i64, Option<String>, Vec<String>)>(
+        "SELECT (SELECT count(*) FROM mini_queue_action_events
+                 WHERE order_id = $1
+                   AND COALESCE(payload_json->>'completed_with_issue', 'false') = 'true'),
+                EXISTS (SELECT 1 FROM mini_order_run_sessions
+                        WHERE order_id = $1 AND status = 'roll_detached'),
+                COALESCE(t.free_wip_count, 0), COALESCE(t.waiting_next_stage_count, 0),
+                COALESCE(t.in_use_wip_count, 0), COALESCE(t.accepted_wip_count, 0),
+                (SELECT state FROM mini_order_control_states WHERE order_id = $1),
+                ARRAY(SELECT canonical_apparatus_id FROM mini_stage_order_controls
+                      WHERE order_id = $1 AND record_json->>'state' = 'frozen')
+         FROM (VALUES ($1::text)) AS target(order_id)
+         LEFT JOIN mini_progress_batch_lifecycle_totals t USING (order_id)",
     )
     .bind(order_id)
     .fetch_one(&mut **tx)
@@ -330,49 +345,11 @@ pub(crate) async fn refresh_production_order_lifecycle_tx(
     .map_err(|_| ProductionMapError::StoreFailed)?;
     let completed_with_issue_count_usize =
         usize::try_from(completed_with_issue_count).map_err(|_| ProductionMapError::StoreFailed)?;
-    let has_roll_detached = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*)::BIGINT
-         FROM mini_order_run_sessions
-         WHERE order_id = $1
-           AND status = 'roll_detached'",
-    )
-    .bind(order_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?
-        > 0;
-
-    let (free_wip_count, waiting_next_stage_count, in_use_wip_count, accepted_wip_count) =
-        sqlx::query_as::<_, (i64, i64, i64, i64)>(
-            "SELECT free_wip_count, waiting_next_stage_count, in_use_wip_count, accepted_wip_count
-             FROM mini_progress_batch_lifecycle_totals WHERE order_id = $1",
-        )
-        .bind(order_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|_| ProductionMapError::StoreFailed)?
-        .unwrap_or((0, 0, 0, 0));
-
     let free_wip_usize = usize::try_from(free_wip_count).unwrap_or(0);
     let waiting_next_stage_usize = usize::try_from(waiting_next_stage_count).unwrap_or(0);
     let in_use_wip_usize = usize::try_from(in_use_wip_count).unwrap_or(0);
     let accepted_wip_usize = usize::try_from(accepted_wip_count).unwrap_or(0);
 
-    let global_control = sqlx::query_scalar::<_, String>(
-        "SELECT state FROM mini_order_control_states WHERE order_id=$1",
-    )
-    .bind(order_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
-    let local_frozen_apparatus = sqlx::query_scalar::<_, String>(
-        "SELECT canonical_apparatus_id FROM mini_stage_order_controls
-         WHERE order_id=$1 AND record_json->>'state'='frozen'",
-    )
-    .bind(order_id)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
     // Local stops remain physical stage states. They cannot turn the whole
     // order into a global stop or hide healthy work at another apparatus.
     let mut operational_queue_states = queue_states.clone();

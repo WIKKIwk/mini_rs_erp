@@ -283,6 +283,30 @@ async fn postgres_stage_lifecycle_split_work_and_reconciliation_are_idempotent()
 }
 
 #[tokio::test]
+async fn lifecycle_counts_issues_once_across_local_holds_without_wip_totals() {
+    let pool = isolated_pool().await;
+    seed(&pool).await;
+    sqlx::raw_sql(r#"
+        UPDATE mini_queue_action_events SET payload_json = '{"completed_with_issue":true}'
+        WHERE order_id = 'split' AND stage_node_id = 'lam2';
+        INSERT INTO mini_stage_order_controls VALUES
+            ('split', 'apparatus:test:lam1', '{"state":"frozen"}'),
+            ('split', 'apparatus:test:lam2', '{"state":"frozen"}');
+        INSERT INTO mini_order_control_states VALUES ('split', 'frozen');
+    "#).execute(&pool).await.unwrap();
+    reconcile_alternative_order_lifecycles(&pool).await.unwrap();
+    let result: (i64, String) = sqlx::query_as(
+        "SELECT completed_with_issue_count, operational_status
+         FROM mini_production_maps WHERE id = 'split'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(result, (2, "frozen".into()));
+    close_isolated_pool(pool).await;
+}
+
+#[tokio::test]
 async fn postgres_stage_lifecycle_latest_partial_event_blocks_old_completion() {
     let pool = isolated_pool().await;
     seed(&pool).await;

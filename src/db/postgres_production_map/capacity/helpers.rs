@@ -328,6 +328,17 @@ pub(super) async fn update_apparatus_schedule_reservation_status_tx(
     actor: &QueueActionActor,
 ) -> Result<(), ProductionMapError> {
     lock_apparatus_tx(tx, apparatus_id.as_str()).await?;
+    update_locked_reservation_status_tx(tx, order_id, apparatus_id, status, actor).await
+}
+
+/// Caller holds the transaction lock for apparatus_id.
+pub(super) async fn update_locked_reservation_status_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    order_id: &str,
+    apparatus_id: &ApparatusId,
+    status: ApparatusScheduleStatus,
+    actor: &QueueActionActor,
+) -> Result<(), ProductionMapError> {
     sqlx::query(
         "UPDATE mini_apparatus_schedule_reservations AS reservation
          SET status = $1, actor_json = $2

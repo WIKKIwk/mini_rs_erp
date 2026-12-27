@@ -85,6 +85,22 @@ pub(super) async fn put_order_run_session_tx(
 ) -> Result<(), ProductionMapError> {
     validate_rezka_merge_payload(session)?;
     lock_order_and_apparatuses_tx(tx, &session.order_id, &[&session.apparatus]).await?;
+    store_validated_session_tx(tx, session).await
+}
+
+/// The queue writer already holds the order and apparatus locks.
+pub(super) async fn put_locked_run_session_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &OrderRunSession,
+) -> Result<(), ProductionMapError> {
+    validate_rezka_merge_payload(session)?;
+    store_validated_session_tx(tx, session).await
+}
+
+async fn store_validated_session_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &OrderRunSession,
+) -> Result<(), ProductionMapError> {
     let mut session = session.clone();
     super::reactivation::release_reservations_tx(tx, &mut session).await?;
     crate::db::postgres_qolip::mileage::capture_session_cycles_tx(tx, &mut session).await?;
@@ -186,6 +202,14 @@ pub(super) async fn put_order_progress_event_tx(
     event: &OrderProgressEvent,
 ) -> Result<(), ProductionMapError> {
     lock_order_and_apparatuses_tx(tx, &event.order_id, &[&event.apparatus]).await?;
+    put_locked_progress_event_tx(tx, event).await
+}
+
+/// Caller holds both the order and the apparatus transaction locks.
+pub(super) async fn put_locked_progress_event_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &OrderProgressEvent,
+) -> Result<(), ProductionMapError> {
     let apparatus_id = ApparatusId::new(event.apparatus.trim().to_string())
         .map_err(|_| ProductionMapError::StoreFailed)?;
     sqlx::query(

@@ -1,7 +1,4 @@
-async fn required_existing_order_id(
-    service: &ProductionMapService,
-    order_id: &str,
-) -> Result<String, ProductionMapError> {
+fn checked_order_id(order_id: &str) -> Result<&str, ProductionMapError> {
     let order_id = order_id.trim();
     if order_id.is_empty() {
         return Err(ProductionMapError::MissingId);
@@ -9,6 +6,14 @@ async fn required_existing_order_id(
     if !order_id.starts_with("zakaz-") {
         return Err(ProductionMapError::MapNotFound);
     }
+    Ok(order_id)
+}
+
+async fn required_existing_order_id(
+    service: &ProductionMapService,
+    order_id: &str,
+) -> Result<String, ProductionMapError> {
+    let order_id = checked_order_id(order_id)?;
     if !service
         .store
         .map_by_id(order_id)

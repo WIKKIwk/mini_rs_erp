@@ -286,16 +286,30 @@ impl ProductionMapService {
         apparatus: &str,
         stage_node_id: &str,
     ) -> Result<OrderControlRecord, ProductionMapError> {
-        let global = self.order_control_state(order_id).await?;
-        if global.state != OrderControlState::Active || global.early_close.is_some() {
-            return Ok(global);
-        }
+        let order_id = checked_order_id(order_id)?;
         let map = self
             .store
             .map_by_id(order_id)
             .await?
             .ok_or(ProductionMapError::MapNotFound)?;
-        let stage = super::super::chain::work_stage_for_station(&map, apparatus, stage_node_id)
+        self.effective_control_on_map(order_id, &map, apparatus, stage_node_id).await
+    }
+
+    /// Use the same map that resolved the input occurrence. Read both holds
+    /// live; the writer rechecks the map fingerprint and holds under lock.
+    pub(in crate::core::production_map) async fn effective_control_on_map(
+        &self,
+        order_id: &str,
+        map: &ProductionMapDefinition,
+        apparatus: &str,
+        stage_node_id: &str,
+    ) -> Result<OrderControlRecord, ProductionMapError> {
+        let order_id = checked_order_id(order_id)?;
+        let global = current_order_control(self, order_id).await?;
+        if global.state != OrderControlState::Active || global.early_close.is_some() {
+            return Ok(global);
+        }
+        let stage = super::super::chain::work_stage_for_station(map, apparatus, stage_node_id)
             .ok_or(ProductionMapError::OrderFreezeTargetNotFound)?;
         Ok(self
             .store

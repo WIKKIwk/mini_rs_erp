@@ -11,26 +11,31 @@ impl ProductionMapService {
         // target a later occurrence of the same physical apparatus.
         let initial_session = self.store.active_order_run_session(apparatus, order_id).await?;
         let mut hold_stage = initial_session.as_ref().map(|s| s.stage_node_id.clone()).unwrap_or_default();
-        if requested_action == queue_state::ApparatusQueueAction::Start {
-            let input = if !progress.progress_batch_id.trim().is_empty() {
-                self.store.progress_batch(progress.progress_batch_id.trim()).await?
-            } else if !progress.qr_payload.trim().is_empty() {
-                self.store.progress_batch_by_qr(progress.qr_payload.trim()).await?
-            } else { None };
-            if let Some(batch) = input {
-                let map = self.store.map_by_id(order_id).await?.ok_or(ProductionMapError::MapNotFound)?;
-                if let Ok(route) = self.projection_map(&map).route(&batch) {
-                    hold_stage = chain::work_stage_for_station(&map, apparatus, &route.stage_node_id)
-                        .map(|stage| stage.node_id).ok_or(ProductionMapError::ProgressBatchNotAccepted)?;
-                }
-            }
-        }
-        if hold_stage.is_empty() {
+        let input = if requested_action != queue_state::ApparatusQueueAction::Start {
+            None
+        } else if !progress.progress_batch_id.trim().is_empty() {
+            self.store.progress_batch(progress.progress_batch_id.trim()).await?
+        } else if !progress.qr_payload.trim().is_empty() {
+            self.store.progress_batch_by_qr(progress.qr_payload.trim()).await?
+        } else {
+            None
+        };
+        let control = if hold_stage.is_empty() || input.is_some() {
             let map = self.store.map_by_id(order_id).await?.ok_or(ProductionMapError::MapNotFound)?;
-            hold_stage = chain::work_stage_for_station(&map, apparatus, "")
-                .map(|s| s.node_id.clone()).ok_or(ProductionMapError::OrderFreezeTargetNotFound)?;
-        }
-        let control = self.effective_order_control_for_stage(order_id, apparatus, &hold_stage).await?;
+            if let Some(batch) = input
+                && let Ok(route) = self.projection_map(&map).route(&batch)
+            {
+                hold_stage = chain::work_stage_for_station(&map, apparatus, &route.stage_node_id)
+                    .map(|stage| stage.node_id).ok_or(ProductionMapError::ProgressBatchNotAccepted)?;
+            }
+            if hold_stage.is_empty() {
+                hold_stage = chain::work_stage_for_station(&map, apparatus, "")
+                    .map(|stage| stage.node_id).ok_or(ProductionMapError::OrderFreezeTargetNotFound)?;
+            }
+            self.effective_control_on_map(order_id, &map, apparatus, &hold_stage).await?
+        } else {
+            self.effective_order_control_for_stage(order_id, apparatus, &hold_stage).await?
+        };
         let resume_pause_allowed = self.store.supports_resume_pause()
             && control.state == OrderControlState::Active && control.early_close.is_none();
         let freeze_request_finalization = control.state == OrderControlState::FreezeRequested
