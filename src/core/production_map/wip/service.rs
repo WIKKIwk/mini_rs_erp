@@ -263,6 +263,9 @@ impl ProductionMapService {
         let include_processed = query.include_processed;
         let requested_limit = query.limit;
         let requested_next_apparatus = query.next_apparatus.trim().to_string();
+        let producer_order = (!query.producer_apparatus.trim().is_empty()
+            && !query.order_id.trim().is_empty())
+            .then(|| query.order_id.trim().to_owned());
         let mut store_query = query;
         if !include_processed
             && requested_status.is_none_or(|status| status == OrderProgressBatchWipStatus::Waiting)
@@ -334,7 +337,80 @@ impl ProductionMapService {
             batch.refresh_status_detail();
         }
         batches.truncate(requested_limit.min(500));
+        if let Some(order) = producer_order {
+            self.add_history_input_weights(&order, &mut batches).await?;
+        }
         Ok(batches)
+    }
+
+    // Enrich only the selected producer page. Never return upstream records or
+    // infer a frame's sources from the entire session after a splice.
+    async fn add_history_input_weights(
+        &self,
+        order: &str,
+        batches: &mut [OrderProgressBatch],
+    ) -> Result<(), ProductionMapError> {
+        use crate::core::quantity::erp_quantity_from_units;
+        use std::collections::BTreeSet;
+
+        let sources: Vec<_> = batches
+            .iter()
+            .map(|batch| {
+                let mut ids = BTreeSet::new();
+                if !batch.is_layer_remainder() && batch.order_id == order {
+                    if let Ok(links) = progress_batch_input_links_from_payload(&batch.payload_json)
+                    {
+                        ids.extend(
+                            links
+                                .into_iter()
+                                .map(|link| link.input_batch_id.trim().to_owned()),
+                        );
+                    }
+                    if ids.is_empty() && !batch.parent_batch_id.trim().is_empty() {
+                        ids.insert(batch.parent_batch_id.trim().to_owned());
+                    }
+                }
+                ids
+            })
+            .collect();
+        let mut needed = sources.iter().flatten().cloned().collect::<BTreeSet<_>>();
+        if needed.is_empty() {
+            return Ok(());
+        }
+        let mut weights = BTreeMap::new();
+        for input in self.store.progress_batches_for_order(order).await? {
+            if input.order_id == order
+                && needed.remove(&input.batch_id)
+                && let Some(net) = rezka_weight::batch_net(&input)
+            {
+                weights.insert(input.batch_id, erp_quantity_from_units(net));
+            }
+        }
+        if !needed.is_empty() {
+            let records = self
+                .store
+                .opening_wip_records_for_orders(&[order.to_owned()])
+                .await?;
+            for input in records.into_iter().flat_map(|record| record.batches) {
+                if input.order_id == order
+                    && needed.contains(&input.batch_id)
+                    && let Some(net) = rezka_weight::opening_net(&input)
+                {
+                    weights.insert(input.batch_id, erp_quantity_from_units(net));
+                }
+            }
+        }
+        for (batch, ids) in batches.iter_mut().zip(sources) {
+            let known = ids
+                .iter()
+                .filter_map(|id| weights.get_key_value(id))
+                .collect::<BTreeMap<_, _>>();
+            if !known.is_empty() && (batch.payload_json.is_object() || batch.payload_json.is_null())
+            {
+                batch.payload_json["history_input_net_kg"] = serde_json::json!(known);
+            }
+        }
+        Ok(())
     }
 }
 

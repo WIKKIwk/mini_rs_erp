@@ -970,3 +970,60 @@ async fn rezka_weight_correction_replaces_the_original_roll_in_the_balance() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn producer_history_reports_only_direct_input_weights_even_after_a_splice() {
+    use queue_state::ApparatusQueueAction as Action;
+    let (service, store) = fixture(false, 3, true).await;
+    let mut source = store.progress_batch("input-1").await.unwrap().unwrap();
+    source.bobina_kg = Some(1.5);
+    store.put_order_progress_batch(source).await.unwrap();
+    start(&service, 0).await;
+    let first = timed_action(&service, Action::Pause, output())
+        .await
+        .progress_batch
+        .unwrap();
+    timed_action(&service, Action::Resume, QueueProgressInput::default()).await;
+    timed_action(
+        &service,
+        Action::Merge,
+        QueueProgressInput {
+            qr_payload: "input-qr-1".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let splice = timed_action(
+        &service,
+        Action::Pause,
+        QueueProgressInput {
+            gross_qty: Some(9.0),
+            ..output()
+        },
+    )
+    .await
+    .progress_batch
+    .unwrap();
+    let mut query = WipProgressBatchQuery::new("", "", "", None, true, ORDER, 500);
+    query.producer_apparatus = CUT.into();
+    let rows = service.wip_progress_batches(query).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let inputs = |id: &str| {
+        rows.iter().find(|b| b.batch_id == id).unwrap().payload_json["history_input_net_kg"].clone()
+    };
+    assert_eq!(inputs(&first.batch_id), json!({"input-0":10.0}));
+    assert_eq!(
+        inputs(&splice.batch_id),
+        json!({"input-0":10.0, "input-1":8.5})
+    );
+    assert!(
+        store
+            .progress_batch(&splice.batch_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .payload_json
+            .get("history_input_net_kg")
+            .is_none()
+    );
+}

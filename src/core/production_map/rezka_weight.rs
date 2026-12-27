@@ -18,7 +18,7 @@ fn net(gross: Option<f64>, tare: Option<f64>) -> Option<i64> {
     (gross > 0 && tare >= 0 && gross >= tare).then_some(gross - tare)
 }
 
-fn batch_net(batch: &OrderProgressBatch) -> Option<i64> {
+pub(super) fn batch_net(batch: &OrderProgressBatch) -> Option<i64> {
     let (gross, measured) = paddon_weights::product_weights(batch, None);
     // Older rolls can carry only one measured kg field, without separate tare.
     if gross.is_none() && batch.uom.eq_ignore_ascii_case("kg") {
@@ -29,6 +29,17 @@ fn batch_net(batch: &OrderProgressBatch) -> Option<i64> {
     } else {
         measured
     }
+}
+
+pub(super) fn opening_net(batch: &OpeningWipBatch) -> Option<i64> {
+    let kg = batch.finished_goods_kg.or_else(|| {
+        if batch.uom.eq_ignore_ascii_case("kg") {
+            batch.quantity
+        } else {
+            None
+        }
+    });
+    net(kg, batch.bobina_kg)
 }
 
 impl Balance {
@@ -125,14 +136,7 @@ impl Balance {
 
     pub(crate) fn opening(&mut self, batch: &OpeningWipBatch) {
         if self.sources.contains(&batch.batch_id) {
-            let kg = batch.finished_goods_kg.or_else(|| {
-                if batch.uom.eq_ignore_ascii_case("kg") {
-                    batch.quantity
-                } else {
-                    None
-                }
-            });
-            if let Some(weight) = net(kg, batch.bobina_kg) {
+            if let Some(weight) = opening_net(batch) {
                 self.inputs.insert(batch.batch_id.clone(), weight);
             }
         }
