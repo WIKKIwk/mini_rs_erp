@@ -311,6 +311,12 @@ pub(super) async fn correct_progress_batch(
     }
     let corrected = stored.corrected(&input);
     let mut sessions = store.order_run_sessions.write().await;
+    if rezka_weight::Balance::increased(&stored, &corrected) {
+        let payload = sessions.get(&corrected.session_id).map(|s| &s.payload_json)
+            .unwrap_or(&serde_json::Value::Null);
+        rezka_weight::Balance::for_correction(payload, &corrected)?
+            .check_memory(&corrected.order_id, &batches, &*store.opening_wip_records.read().await)?;
+    }
     if let Some(session) = sessions.get_mut(&corrected.session_id)
         && session.status.is_open()
         && session.order_id == corrected.order_id

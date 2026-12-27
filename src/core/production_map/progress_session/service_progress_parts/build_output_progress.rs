@@ -389,6 +389,9 @@ impl ProductionMapService {
             event.description = description.clone();
             event
         };
+        if is_rezka {
+            event.payload_json["rezka_output_count"] = serde_json::json!(output_identities.len());
+        }
         if progress.complete_without_output {
             event.total_waste = session_metrics.total_waste;
             event.return_ink_kg = session_metrics.return_ink_kg;

@@ -237,6 +237,8 @@ pub enum ProductionMapError {
     RezkaFrameCountMismatch,
     #[error("Rezka output cycle changed or a recorded roll was edited")]
     RezkaOutputCycleConflict,
+    #[error("Rezka output exceeds the net weight of the scanned WIP")]
+    RezkaNetLimitExceeded,
     #[error("Rezka bobina mode changed or the current mode requires a bobina weight")]
     RezkaBobinaModeChanged(bool),
     #[error("rezka final roll is required")]

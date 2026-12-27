@@ -216,6 +216,13 @@ pub(super) async fn apply_queue_progress_tx(
                 return Err(ProductionMapError::RezkaBobinaModeChanged(bobina_mode.unwrap_or(false)));
             }
         }
+        let rezka_weight_warning = if let Some(balance) =
+            crate::core::production_map::rezka_weight::Balance::for_write(write)?
+        {
+            order_query_helpers::check_rezka_balance_tx(tx, &write.event.order_id, balance).await?
+        } else {
+            None
+        };
         validate_merge_session_transition_tx(tx, &write.event, write.session.as_ref()).await?;
         for batch in &write.opening_wip_batch_updates {
             opening_wip_helpers::validate_opening_remainder_resume_tx(tx, write, batch).await?;
@@ -428,6 +435,7 @@ pub(super) async fn apply_queue_progress_tx(
             .await?;
         }
         Ok(QueueActionProgressWriteResult {
+            rezka_weight_warning,
             raw_material_stock_warehouses,
             raw_material_stock_committed,
         })

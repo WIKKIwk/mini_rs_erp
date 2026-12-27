@@ -214,6 +214,7 @@ pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMa
         ProductionMapError::RezkaKadrCountRequired => bad_request("rezka_kadr_count_required"),
         ProductionMapError::InvalidRezkaFrameGroups => bad_request("rezka_frame_groups_invalid"),
         ProductionMapError::RezkaFrameCountMismatch => bad_request("rezka_frame_count_mismatch"),
+        ProductionMapError::RezkaNetLimitExceeded => conflict("rezka_net_limit_exceeded"),
         ProductionMapError::RezkaOutputCycleConflict => conflict("rezka_output_cycle_conflict"),
         ProductionMapError::RezkaBobinaModeChanged(enabled) => {
             let (status, Json(mut response)) = conflict("rezka_bobina_mode_changed");

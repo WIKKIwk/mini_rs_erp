@@ -209,6 +209,14 @@ pub(super) async fn correct_progress_batch(
     // Serialize card corrections with a concurrent record/close before taking
     // any row lock, and invalidate prepared writes using the output revision.
     lock_order_and_apparatuses_tx(&mut tx, &current.order_id, &[&current.apparatus]).await?;
+    if crate::core::production_map::rezka_weight::Balance::increased(current, &corrected) {
+        let payload = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT payload_json FROM mini_order_run_sessions WHERE session_id=$1 AND order_id=$2",
+        ).bind(&current.session_id).bind(&current.order_id).fetch_optional(&mut *tx).await
+            .map_err(|_| ProductionMapError::StoreFailed)?.unwrap_or_default();
+        let balance = crate::core::production_map::rezka_weight::Balance::for_correction(&payload, &corrected)?;
+        super::order_query_helpers::check_rezka_balance_tx(&mut tx, &current.order_id, balance).await?;
+    }
     crate::db::postgres_qolip::mileage::lock_output_sources_tx(&mut tx, &current.batch_id).await?;
     let result = sqlx::query(
         "UPDATE mini_progress_batches SET

@@ -87,6 +87,7 @@ mod service_progress_support;
 mod service_paddon;
 #[path = "paddon/weights.rs"]
 pub(crate) mod paddon_weights;
+pub(crate) mod rezka_weight;
 #[path = "paddon/receive.rs"]
 mod service_paddon_receive;
 pub(crate) use service_paddon_receive::{validate_receipt_retry, paddon_snapshot_token};

@@ -86,6 +86,7 @@ impl RawMaterialStockTransition {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueueActionProgressWriteResult {
+    pub rezka_weight_warning: Option<serde_json::Value>,
     pub raw_material_stock_warehouses: Vec<String>,
     pub raw_material_stock_committed: bool,
 }

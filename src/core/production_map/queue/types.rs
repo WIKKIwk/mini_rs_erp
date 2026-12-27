@@ -288,6 +288,8 @@ pub struct CompletedQueueOrder {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ApparatusQueueActionResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rezka_weight_warning: Option<serde_json::Value>,
     pub states: BTreeMap<String, String>,
     pub order_status: ProductionOrderStatusDetail,
     #[serde(skip_serializing_if = "Option::is_none")]

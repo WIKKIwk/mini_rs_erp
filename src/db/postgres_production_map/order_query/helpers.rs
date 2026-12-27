@@ -501,3 +501,33 @@ pub(super) async fn load_order_run_sessions_for_audit(
 }
 
 include!("helpers_parts/load_active_order_run_sessions_for_apparatus.rs");
+
+/// The order lock serializes new outputs with card saves and weight corrections.
+/// Only read these sources and their direct children, never the whole order.
+pub(super) async fn check_rezka_balance_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    order: &str,
+    mut balance: crate::core::production_map::rezka_weight::Balance,
+) -> Result<Option<serde_json::Value>, ProductionMapError> {
+    let ids: Vec<_> = balance.sources.iter().cloned().collect();
+    let sql = format!("{SELECT_ORDER_PROGRESS_BATCHES}
+        WHERE batch.order_id = $1 AND (batch.batch_id = ANY($2)
+        OR (batch.parent_batch_id = ANY($2) AND batch.payload_json ? 'rezka_output_kind'))");
+    let rows = sqlx::query_as::<_, ProgressBatchRow>(&sql)
+        .bind(order)
+        .bind(&ids)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?;
+    for id in ids.iter().filter(|id| !rows.iter().any(|row| &row.batch_id == *id)) {
+        if let Some((record, _)) = super::opening_wip_helpers::load_opening_wip_batch_tx(tx, id).await?
+            && record.batch.order_id == order
+        {
+            balance.opening(&record.batch);
+        }
+    }
+    for row in rows {
+        balance.existing(&progress_batch_from_row(row)?);
+    }
+    balance.check()
+}

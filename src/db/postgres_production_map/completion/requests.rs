@@ -328,6 +328,7 @@ pub(super) async fn resolve_completion_request_decision(
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;
     Ok(QueueActionProgressWriteResult {
+        rezka_weight_warning: None,
         raw_material_stock_warehouses,
         raw_material_stock_committed,
     })

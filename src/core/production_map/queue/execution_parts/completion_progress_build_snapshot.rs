@@ -207,6 +207,7 @@ impl ProductionMapService {
                     && current.status == OrderRunStatus::Active
                 {
                     return Ok(ApparatusQueueActionResult {
+                        rezka_weight_warning: None,
                         states: prepared.states,
                         order_status: self.order_status_detail(&order).await?,
                         order_control: None,
@@ -309,6 +310,7 @@ impl ProductionMapService {
             progress_event,
             progress_batch,
             progress_batches,
+            rezka_weight_warning: write_result.rezka_weight_warning,
             raw_material_stock_warehouses: write_result.raw_material_stock_warehouses,
             raw_material_stock_committed: write_result.raw_material_stock_committed,
         })

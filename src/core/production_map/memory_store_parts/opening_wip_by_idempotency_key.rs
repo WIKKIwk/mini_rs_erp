@@ -321,6 +321,12 @@ impl MemoryProductionMapStore {
                 return Err(ProductionMapError::WipRouteChanged);
             }
         }
+        let rezka_weight_warning = if let Some(balance) = rezka_weight::Balance::for_write(write)? {
+            balance.check_memory(&write.event.order_id, &*self.order_progress_batches.read().await,
+                &*self.opening_wip_records.read().await)?
+        } else {
+            None
+        };
         let mut write = write.clone();
         {
             let batches = self.order_progress_batches.read().await;
@@ -488,6 +494,9 @@ impl MemoryProductionMapStore {
                 .entry(report.id.clone())
                 .or_insert(report);
         }
-        Ok(QueueActionProgressWriteResult::default())
+        Ok(QueueActionProgressWriteResult {
+            rezka_weight_warning,
+            ..Default::default()
+        })
     }
 }

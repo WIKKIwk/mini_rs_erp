@@ -104,11 +104,22 @@ async fn fixture_with_store(
     store: Arc<dyn ProductionMapStorePort>,
     resolver: Arc<dyn CanonicalApparatusResolver>,
 ) -> ProductionMapService {
+    fixture_with_frames(intermediate, input_count, upstream_closed, store, resolver, 1).await
+}
+
+async fn fixture_with_frames(
+    intermediate: bool,
+    input_count: usize,
+    upstream_closed: bool,
+    store: Arc<dyn ProductionMapStorePort>,
+    resolver: Arc<dyn CanonicalApparatusResolver>,
+    frames: usize,
+) -> ProductionMapService {
     let service = ProductionMapService::new(store.clone(), resolver);
     let mut nodes = vec![
         json!({"id":"start", "kind":"start", "title":"Start"}),
         json!({"id":"press", "kind":"apparatus", "title":"Bosma", "apparatus_id":PRESS}),
-        json!({"id":"cut", "kind":"apparatus", "title":"Rezka", "apparatus_id":CUT, "rezka_kadr_count":1}),
+        json!({"id":"cut", "kind":"apparatus", "title":"Rezka", "apparatus_id":CUT, "rezka_kadr_count":frames}),
     ];
     let mut edges = vec![
         json!({"from":"start", "to":"press"}),
@@ -264,10 +275,18 @@ async fn wip_times_preserve_partial_roll_through_freeze_and_new_roll_starts_on_r
         .await
         .session
         .unwrap();
-    let second = timed_action(&service, Action::DetachRoll, output())
-        .await
-        .progress_batch
-        .unwrap();
+    // The first roll used 9 kg of this 10 kg WIP.
+    let second = timed_action(
+        &service,
+        Action::DetachRoll,
+        QueueProgressInput {
+            gross_qty: Some(2.0),
+            ..output()
+        },
+    )
+    .await
+    .progress_batch
+    .unwrap();
     assert_eq!(second.started_at_unix, resumed.updated_at_unix);
     assert!(second.started_at_unix > first.started_at_unix);
     let mut corrected = first.clone();
@@ -414,10 +433,18 @@ async fn wip_times_freeze_at_individual_frame_recording_even_when_cycle_closes_l
         (printed.started_at_unix, printed.completed_at_unix)
     );
     assert_eq!(saved.total_waste, Some(2.5));
-    let next = timed_action(&service, Action::RollComplete, output())
-        .await
-        .progress_batch
-        .unwrap();
+    // The first roll used 9 kg of this 10 kg WIP.
+    let next = timed_action(
+        &service,
+        Action::RollComplete,
+        QueueProgressInput {
+            gross_qty: Some(2.0),
+            ..output()
+        },
+    )
+    .await
+    .progress_batch
+    .unwrap();
     assert_eq!(next.started_at_unix, closed.updated_at_unix);
 }
 
@@ -757,4 +784,189 @@ async fn postgres_unsaved_issue_waste_survives_order_and_closed_history_reads() 
         sqlx::query(&format!("DROP DATABASE {name}")).execute(&admin).await.unwrap();
     }
     admin.close().await;
+}
+
+#[tokio::test]
+async fn rezka_net_limit_follows_the_scanned_roll_across_pause_and_merge() {
+    use queue_state::ApparatusQueueAction as Action;
+    let (service, store) = fixture(false, 2, true).await;
+    start(&service, 0).await;
+    let first = timed_action(&service, Action::Pause, output()).await;
+    assert_eq!(first.progress_batches.len(), 1);
+    assert_eq!(
+        first.rezka_weight_warning,
+        Some(json!({
+            "remaining_kg":1.0, "next_kg":9.0, "frame_count":1
+        }))
+    );
+    timed_action(&service, Action::Resume, QueueProgressInput::default()).await;
+    let before = store.progress_batches_for_order(ORDER).await.unwrap();
+    let session = store.active_order_run_session(CUT, ORDER).await.unwrap();
+    // 10 kg input, 9 kg already detached. A waiting second roll gives no credit.
+    let rejected = service
+        .apply_apparatus_queue_action_with_progress(
+            CUT,
+            ORDER,
+            Action::Pause,
+            &[CUT.into()],
+            actor(),
+            QueueProgressInput {
+                gross_qty: Some(2.000001),
+                ..output()
+            },
+        )
+        .await;
+    assert_eq!(
+        rejected.unwrap_err(),
+        ProductionMapError::RezkaNetLimitExceeded
+    );
+    assert_eq!(
+        store.progress_batches_for_order(ORDER).await.unwrap(),
+        before
+    );
+    assert_eq!(
+        store.active_order_run_session(CUT, ORDER).await.unwrap(),
+        session
+    );
+    timed_action(
+        &service,
+        Action::Merge,
+        QueueProgressInput {
+            qr_payload: "input-qr-1".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    timed_action(
+        &service,
+        Action::Pause,
+        QueueProgressInput {
+            gross_qty: Some(12.0),
+            ..output()
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn rezka_four_frames_warn_after_second_group_and_allow_smaller_rolls() {
+    use queue_state::ApparatusQueueAction as Action;
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let service = fixture_with_frames(false, 1, true, store.clone(), resolver(), 4).await;
+    let mut source = store.progress_batch("input-0").await.unwrap().unwrap();
+    source.finished_goods_kg = Some(102.0);
+    source.bobina_kg = Some(2.0);
+    store.put_order_progress_batch(source).await.unwrap();
+    start(&service, 0).await;
+    let group = |gross| QueueProgressInput {
+        rezka_frames: vec![
+            RezkaFrameProgressInput {
+                produced_qty: Some(100.0),
+                gross_qty: Some(gross),
+                diameter: Some(45.0),
+                bobina_kg: Some(1.0),
+                ..Default::default()
+            };
+            4
+        ],
+        ..Default::default()
+    };
+    let first = timed_action(&service, Action::Pause, group(11.0)).await;
+    assert_eq!(first.rezka_weight_warning, None);
+    timed_action(&service, Action::Resume, QueueProgressInput::default()).await;
+    let second = timed_action(&service, Action::Pause, group(11.0)).await;
+    assert_eq!(
+        second.rezka_weight_warning,
+        Some(json!({
+            "frame_count":4, "next_kg":40.0, "remaining_kg":20.0
+        }))
+    );
+    let resumed = timed_action(&service, Action::Resume, QueueProgressInput::default()).await;
+    let cycle = resumed.session.unwrap().payload_json["rezka_output_cycle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let single = |gross| QueueProgressInput {
+        rezka_record_frame_index: Some(1),
+        rezka_output_cycle: cycle.clone(),
+        rezka_frames: vec![group(gross).rezka_frames.remove(0)],
+        ..Default::default()
+    };
+    for (action, input) in [
+        (Action::RollComplete, single(21.1)),
+        (Action::Pause, group(6.1)),
+        (
+            Action::Complete,
+            QueueProgressInput {
+                total_waste: Some(2.5),
+                rezka_bosma_waste: Some(1.0),
+                rezka_lamination_waste: Some(1.0),
+                rezka_edge_waste: Some(0.5),
+                ..group(6.1)
+            },
+        ),
+    ] {
+        let error = service
+            .apply_apparatus_queue_action_with_progress(
+                CUT,
+                ORDER,
+                action,
+                &[CUT.into()],
+                actor(),
+                input,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error, ProductionMapError::RezkaNetLimitExceeded);
+    }
+    assert_eq!(
+        store.progress_batches_for_order(ORDER).await.unwrap().len(),
+        9
+    );
+    let saved = timed_action(&service, Action::RollComplete, single(6.0)).await;
+    assert_eq!(saved.rezka_weight_warning, None);
+    let closed = timed_action(
+        &service,
+        Action::Pause,
+        QueueProgressInput {
+            rezka_output_cycle: cycle,
+            ..group(6.0)
+        },
+    )
+    .await;
+    assert_eq!(closed.progress_batches.len(), 3);
+    assert_eq!(closed.rezka_weight_warning.unwrap()["remaining_kg"], 0.0);
+    assert_eq!(
+        store.progress_batches_for_order(ORDER).await.unwrap().len(),
+        13
+    );
+}
+
+#[tokio::test]
+async fn rezka_weight_correction_replaces_the_original_roll_in_the_balance() {
+    use queue_state::ApparatusQueueAction as Action;
+    let (service, store) = fixture(true, 1, true).await;
+    start(&service, 0).await;
+    let roll = timed_action(&service, Action::Pause, output())
+        .await
+        .progress_batch
+        .unwrap();
+    let correction = |gross| {
+        serde_json::from_value(json!({
+            "batch_id":roll.batch_id, "expected_revision":roll.revision,
+            "produced_qty":roll.produced_qty, "uom":roll.uom,
+            "finished_goods_kg":gross, "bobina_kg":1.0, "diameter":45.0,
+            "finished_goods_meter":100.0, "reason":"Correct scale reading"
+        })).unwrap()
+    };
+    let error = service
+        .correct_progress_batch(correction(11.1), &actor())
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProductionMapError::RezkaNetLimitExceeded);
+    assert_eq!(store.progress_batch(&roll.batch_id).await.unwrap().unwrap(), roll);
+    service
+        .correct_progress_batch(correction(11.0), &actor())
+        .await
+        .unwrap();
 }

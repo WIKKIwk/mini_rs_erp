@@ -321,6 +321,9 @@ async fn execute_queue_action(
         "print": print,
         "prints": prints,
     });
+    if let Some(warning) = result.rezka_weight_warning {
+        response["rezka_weight_warning"] = warning;
+    }
     if let Some(receipt) = resume_receipt {
         response["resume_result"] = serde_json::json!("applied");
         response["resume_receipt"] = receipt;
