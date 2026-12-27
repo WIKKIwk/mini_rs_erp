@@ -341,42 +341,29 @@ fn has_unprocessed_previous_wips_from_sources(
                 && batch.batch_id.trim() != ignored_batch_id.trim()
                 && (super::super::wip_route::actionable_wip(batch)
                     || batch.wip_status == OrderProgressBatchWipStatus::InUse)
-                && super::super::wip_route::resolve_wip_input_route(order_map, batch)
-                    .is_ok_and(|route| {
+                && super::super::wip_route::resolve_wip_input_route(order_map, batch).is_ok_and(
+                    |route| {
                         chain::stage_node_ids_match_for_map(
-                            order_map, &route.stage_node_id, stage_node_id,
+                            order_map,
+                            &route.stage_node_id,
+                            stage_node_id,
                         )
-                    })
+                    },
+                )
         })
     {
         return true;
     }
-    let mut opening_batches = opening_wip_records
-        .iter()
-        .filter(|record| {
-            record.intake.status == OpeningWipIntakeStatus::Confirmed
-                && ProductionMapService::opening_wip_target_stage(
-                    order_map,
-                    &record.intake,
-                    apparatus,
-                    stage_node_id,
-                )
-                .is_some()
-        })
-        .flat_map(|record| record.batches.iter())
-        .map(|batch| (batch.batch_id.trim(), batch))
-        .collect::<BTreeMap<_, _>>();
-    for batch in opening_wip_batch_updates {
-        opening_batches.insert(batch.batch_id.trim(), batch);
-    }
-    if !opening_batches.is_empty() {
-        return opening_batches.values().any(|batch| {
-            batch.batch_id.trim() != ignored_batch_id.trim()
-                && matches!(
-                    batch.wip_status,
-                    OpeningWipBatchStatus::Waiting | OpeningWipBatchStatus::InUse
-                )
-        });
+    if let Some(pending) = opening_input_pending(
+        order_map,
+        apparatus,
+        stage_node_id,
+        opening_wip_records,
+        opening_wip_batch_updates,
+        ignored_batch_id,
+        false,
+    ) {
+        return pending;
     }
 
     has_unprocessed_previous_wips_from_batches(
@@ -391,13 +378,64 @@ fn has_unprocessed_previous_wips_from_sources(
     )
 }
 
+// Opening stock takes precedence when present, including a fully consumed
+// opening. Apply local ownership before merging the latest batch updates.
+fn opening_input_pending(
+    order_map: &ProductionMapDefinition,
+    apparatus: &str,
+    stage_node_id: &str,
+    opening_wip_records: &[OpeningWipRecord],
+    opening_wip_batch_updates: &[OpeningWipBatch],
+    ignored_batch_id: &str,
+    local_only: bool,
+) -> Option<bool> {
+    let mut opening_batches = opening_wip_records
+        .iter()
+        .filter(|record| {
+            record.intake.status == OpeningWipIntakeStatus::Confirmed
+                && ProductionMapService::opening_wip_target_stage(
+                    order_map,
+                    &record.intake,
+                    apparatus,
+                    stage_node_id,
+                )
+                .is_some()
+        })
+        .flat_map(|record| record.batches.iter())
+        .filter(|batch| {
+            !local_only
+                || batch.wip_status != OpeningWipBatchStatus::InUse
+                || batch.used_by_apparatus == apparatus
+        })
+        .map(|batch| (batch.batch_id.trim(), batch))
+        .collect::<BTreeMap<_, _>>();
+    for batch in opening_wip_batch_updates {
+        opening_batches.insert(batch.batch_id.trim(), batch);
+    }
+    (!opening_batches.is_empty()).then(|| {
+        opening_batches.values().any(|batch| {
+            batch.batch_id.trim() != ignored_batch_id.trim()
+                && matches!(
+                    batch.wip_status,
+                    OpeningWipBatchStatus::Waiting | OpeningWipBatchStatus::InUse
+                )
+        })
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn has_available_previous_wips_for_local_report(
-    order_id: &str, order_map: &ProductionMapDefinition, apparatus: &str,
+    order_id: &str,
+    order_map: &ProductionMapDefinition,
+    apparatus: &str,
     canonical: &crate::core::apparatus_standard::RuntimeApparatusConfiguration,
-    all_states: &ApparatusQueueStateMap, progress_batches: &[OrderProgressBatch],
-    progress_batch_updates: &[OrderProgressBatch], opening_wip_records: &[OpeningWipRecord],
-    opening_wip_batch_updates: &[OpeningWipBatch], ignored_batch_id: &str, stage_node_id: &str,
+    all_states: &ApparatusQueueStateMap,
+    progress_batches: &[OrderProgressBatch],
+    progress_batch_updates: &[OrderProgressBatch],
+    opening_wip_records: &[OpeningWipRecord],
+    opening_wip_batch_updates: &[OpeningWipBatch],
+    ignored_batch_id: &str,
+    stage_node_id: &str,
     upstream_closed: Option<bool>,
 ) -> bool {
     // Only available returns on this machine defer its local final report.
@@ -412,36 +450,77 @@ fn has_available_previous_wips_for_local_report(
             && batch.order_id.trim() == order_id.trim()
             && batch.batch_id.trim() != ignored_batch_id.trim()
             && super::super::wip_route::actionable_wip(batch)
-            && super::super::wip_route::resolve_wip_input_route(order_map, batch)
-                .is_ok_and(|route| {
-                    route.consumer_apparatus_ids.iter().any(|id| id == apparatus)
+            && super::super::wip_route::resolve_wip_input_route(order_map, batch).is_ok_and(
+                |route| {
+                    route
+                        .consumer_apparatus_ids
+                        .iter()
+                        .any(|id| id == apparatus)
                         && chain::stage_node_ids_match_for_map(
                             order_map,
                             &route.stage_node_id,
                             stage_node_id,
                         )
-                })
+                },
+            )
     }) {
         return true;
     }
     // A peer's claimed roll keeps the operation open, but is not work this
     // machine can scan next and must not suppress its own final accounting.
-    let batches = latest_batches.values().copied()
-        .filter(|b| !b.is_layer_remainder()
-            && (b.wip_status != OrderProgressBatchWipStatus::InUse || b.used_by_apparatus == apparatus))
-        .cloned().collect::<Vec<_>>();
-    let opening = opening_wip_records.iter().cloned().map(|mut r| {
-        r.batches.retain(|b| b.wip_status != OpeningWipBatchStatus::InUse || b.used_by_apparatus == apparatus); r
-    }).collect::<Vec<_>>();
-    let mut states = all_states.clone();
-    if let Some(closed) = upstream_closed {
-        for p in chain::previous_work_stages_for_node(order_map, stage_node_id) {
-            if let Some(id) = p.apparatus_id { states.entry(id).or_default().insert(order_id.into(), if closed { "completed" } else { "pending" }.into()); }
-        }
+    if let Some(pending) = opening_input_pending(
+        order_map,
+        apparatus,
+        stage_node_id,
+        opening_wip_records,
+        opening_wip_batch_updates,
+        ignored_batch_id,
+        true,
+    ) {
+        return pending;
     }
-    has_unprocessed_previous_wips_from_sources(order_id, order_map, apparatus, canonical,
-        &states, &batches, &[], &opening, opening_wip_batch_updates,
-        ignored_batch_id, stage_node_id)
+    // Already deduplicated above. Borrow batches including their JSON instead
+    // of cloning the order history and rebuilding the same map.
+    let batches = latest_batches.values().copied().filter(|b| {
+        !b.is_layer_remainder()
+            && (b.wip_status != OrderProgressBatchWipStatus::InUse
+                || b.used_by_apparatus == apparatus)
+    });
+    // Only this order is read, even when looking across alternative stations.
+    let mut local_states;
+    let states = if let Some(closed) = upstream_closed {
+        local_states = all_states
+            .iter()
+            .filter_map(|(id, orders)| {
+                let state = orders.get(order_id)?;
+                Some((
+                    id.clone(),
+                    BTreeMap::from([(order_id.to_owned(), state.clone())]),
+                ))
+            })
+            .collect::<ApparatusQueueStateMap>();
+        for p in chain::previous_work_stages_for_node(order_map, stage_node_id) {
+            if let Some(id) = p.apparatus_id {
+                local_states.entry(id).or_default().insert(
+                    order_id.into(),
+                    if closed { "completed" } else { "pending" }.into(),
+                );
+            }
+        }
+        &local_states
+    } else {
+        all_states
+    };
+    has_unprocessed_previous_wips_from_batches(
+        order_id,
+        order_map,
+        apparatus,
+        canonical,
+        states,
+        batches,
+        ignored_batch_id,
+        stage_node_id,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

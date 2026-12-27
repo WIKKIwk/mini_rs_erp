@@ -327,6 +327,8 @@ impl PageMapCaches {
 #[derive(Clone)]
 pub struct PostgresProductionMapStore {
     pool: PgPool,
+    // Separate slots prevent projected rows from escaping into full history.
+    control_snapshot: std::sync::Arc<batch_snapshot::HistoryCache<OrderProgressBatch, true>>,
     batch_snapshot: std::sync::Arc<batch_snapshot::HistoryCache<OrderProgressBatch>>,
     queue_events: std::sync::Arc<batch_snapshot::HistoryCache<ProductionOrderLogEntry>>,
     run_sessions: std::sync::Arc<batch_snapshot::HistoryCache<OrderRunSession>>,
@@ -345,6 +347,7 @@ impl PostgresProductionMapStore {
         Self {
             pool,
             snapshot_queues: Default::default(),
+            control_snapshot: Default::default(),
             batch_snapshot: Default::default(),
             queue_events: Default::default(),
             run_sessions: Default::default(),

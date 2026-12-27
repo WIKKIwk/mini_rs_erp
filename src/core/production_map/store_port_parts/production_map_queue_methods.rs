@@ -248,6 +248,13 @@ macro_rules! production_map_queue_methods {
                 Ok(self.queue_control_batches(detail_ids, peer_ids).await?
                     .into_iter().map(|(id, rows)| (id, std::sync::Arc::new(rows))).collect())
             }
+            /// Queue decisions only. Stores may omit display, accounting and
+            /// audit fields. Never use these rows for mutation or API payloads.
+            async fn queue_control_snapshot(
+                &self, detail_ids: &[String], peer_ids: &[String],
+            ) -> StoreResult<BTreeMap<String, std::sync::Arc<Vec<OrderProgressBatch>>>> {
+                self.queue_batch_snapshot(detail_ids, peer_ids).await
+            }
             async fn progress_batch_corrections_for_order(
                 &self,
                 _order_id: &str,

@@ -13,7 +13,7 @@ pub(super) struct ProgressSessionRow {
     pub(super) payload_json: serde_json::Value,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Default, sqlx::FromRow)]
 pub(super) struct ProgressBatchRow {
     pub(super) batch_id: String,
     pub(super) revision: i64,

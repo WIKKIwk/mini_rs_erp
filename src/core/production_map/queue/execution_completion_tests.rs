@@ -210,3 +210,33 @@ fn local_final_report_uses_latest_layer_remainder_status() {
     ));
     assert!(local_report_has_input(&map, &[processed], &[remainder], ""));
 }
+
+#[test]
+fn local_report_uses_latest_owner_without_changing_the_shared_stage() {
+    let map = map();
+    let waiting = batch(PRESS, "press", LAM1, "lam1");
+    let mut peer = waiting.clone();
+    peer.wip_status = OrderProgressBatchWipStatus::InUse;
+    peer.used_by_apparatus = LAM1.into();
+    assert!(unfinished(&map, LAM2, "lam2", std::slice::from_ref(&peer)));
+    assert!(!local_report_has_input(
+        &map,
+        std::slice::from_ref(&waiting),
+        std::slice::from_ref(&peer),
+        "",
+    ));
+    let mut local = peer.clone();
+    local.used_by_apparatus = LAM2.into();
+    assert!(local_report_has_input(
+        &map,
+        &[peer],
+        std::slice::from_ref(&local),
+        ""
+    ));
+    assert!(!local_report_has_input(
+        &map,
+        &[waiting],
+        &[local],
+        "half-work"
+    ));
+}

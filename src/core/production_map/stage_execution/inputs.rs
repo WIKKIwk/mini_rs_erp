@@ -26,6 +26,14 @@ pub(crate) fn work_inputs_projected(
 ) -> Vec<StageWorkInput> {
     let mut inputs = batches
         .iter()
+        // Stage status consumes only outstanding inputs. History (including
+        // processed kadr counts) remains intact for the other queue reducers.
+        .filter(|b| {
+            matches!(
+                b.wip_status,
+                OrderProgressBatchWipStatus::Waiting | OrderProgressBatchWipStatus::InUse
+            )
+        })
         .map(|b| StageWorkInput {
             source_node: b
                 .payload_json
@@ -33,27 +41,16 @@ pub(crate) fn work_inputs_projected(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default()
                 .into(),
-            target_node: if projection.is_cached()
-                && b.wip_status == OrderProgressBatchWipStatus::Processed
-            {
-                // Terminal inputs are filtered out by stage_work_statuses.
-                super::service_queue_support::progress_batch_next_stage_node_id(b).to_string()
-            } else {
-                projection
-                    .route(b)
-                    .map(|route| route.stage_node_id)
-                    .unwrap_or_else(|_| {
-                        super::service_queue_support::progress_batch_next_stage_node_id(b)
-                            .to_string()
-                    })
-            },
+            target_node: projection
+                .route(b)
+                .map(|route| route.stage_node_id)
+                .unwrap_or_else(|_| {
+                    super::service_queue_support::progress_batch_next_stage_node_id(b).to_string()
+                }),
             source_apparatus: b.apparatus.clone(),
             target_apparatus: b.next_apparatus.clone(),
             available: b.wip_status == OrderProgressBatchWipStatus::Waiting,
-            outstanding: matches!(
-                b.wip_status,
-                OrderProgressBatchWipStatus::Waiting | OrderProgressBatchWipStatus::InUse
-            ),
+            outstanding: true,
         })
         .collect::<Vec<_>>();
     inputs.extend(

@@ -275,6 +275,16 @@ macro_rules! postgres_map_execution {
                 self.batch_snapshot.read(&self.pool, detail_ids, peer_ids).await
             }
 
+            async fn queue_control_snapshot(
+                &self, detail_ids: &[String], peer_ids: &[String],
+            ) -> Result<batch_snapshot::Histories, ProductionMapError> {
+                #[cfg(test)]
+                if self.legacy_queue_reads {
+                    return self.queue_batch_snapshot(detail_ids, peer_ids).await;
+                }
+                self.control_snapshot.read(&self.pool, detail_ids, peer_ids).await
+            }
+
             async fn progress_batch_corrections_for_order(
                 &self,
                 order_id: &str,

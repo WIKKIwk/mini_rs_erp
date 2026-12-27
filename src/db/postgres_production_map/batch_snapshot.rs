@@ -1,7 +1,9 @@
 //! Cache complete per-order query results, never access checks, queue actions
 //! or route decisions. Each source has an independent cursor and baseline.
-use super::order_query_helpers::read_queue_batches;
-use super::{OrderProgressBatch, PgPool, ProductionMapError, load_queue_control_batches};
+#[cfg(test)]
+use super::load_queue_control_batches;
+use super::order_query_helpers::{load_batch_histories, read_queue_batches};
+use super::{OrderProgressBatch, PgPool, ProductionMapError};
 use super::{
     OrderRunSession, ProductionOrderLogEntry, load_order_run_sessions_for_orders,
     load_queue_snapshot_logs_for_orders,
@@ -13,9 +15,9 @@ use std::sync::{Arc, Mutex};
 type Shared<T> = BTreeMap<String, Arc<Vec<T>>>;
 pub(super) type Histories = Shared<OrderProgressBatch>;
 
-pub(super) struct HistoryCache<T>(Mutex<Option<Arc<Baseline<T>>>>);
+pub(super) struct HistoryCache<T, const CONTROLS: bool = false>(Mutex<Option<Arc<Baseline<T>>>>);
 
-impl<T> Default for HistoryCache<T> {
+impl<T, const CONTROLS: bool> Default for HistoryCache<T, CONTROLS> {
     fn default() -> Self {
         Self(Mutex::new(None))
     }
@@ -24,10 +26,11 @@ impl<T> Default for HistoryCache<T> {
 struct Baseline<T> {
     cursor: String,
     // Missing rows are also a result. Never confuse a new scope with an empty order.
-    orders: BTreeSet<String>,
+    orders: BTreeMap<String, usize>,
     histories: Shared<T>,
 }
 
+#[cfg(test)]
 pub(super) async fn uncached(
     pool: &PgPool,
     details: &[String],
@@ -67,9 +70,15 @@ SELECT cur::text, CASE WHEN
 }
 
 #[async_trait::async_trait]
-pub(super) trait HistoryRow: Sized + Send + Sync {
+pub(super) trait HistoryRow<const CONTROLS: bool = false>: Sized + Send + Sync {
     const JOURNAL: &'static str;
     const CHANGES: &'static str;
+
+    // Existing session, log and full batch readers retain the row budget.
+    const BUDGET: usize = 8192;
+    fn weight(rows: &[Self]) -> usize {
+        rows.len()
+    }
 
     async fn load(
         conn: &mut sqlx::PgConnection,
@@ -77,16 +86,111 @@ pub(super) trait HistoryRow: Sized + Send + Sync {
     ) -> Result<BTreeMap<String, Vec<Self>>, ProductionMapError>;
 }
 
+fn bounded_controls<T>(
+    orders: &mut BTreeMap<String, usize>,
+    histories: &Shared<T>,
+    mut remaining: usize,
+) -> Shared<T> {
+    let mut retained = Shared::new();
+    orders.retain(|id, weight| {
+        let cost = *weight + 256 + 2 * id.len();
+        let Some(rest) = remaining.checked_sub(cost) else {
+            return false;
+        };
+        remaining = rest;
+        if let Some(rows) = histories.get(id) {
+            retained.insert(id.clone(), rows.clone());
+        }
+        true
+    });
+    retained
+}
+
+#[cfg(test)]
+#[test]
+fn control_budget_distinguishes_empty_orders_from_evicted_histories() {
+    let mut orders = BTreeMap::from([
+        ("a".to_owned(), 4096),
+        ("b".to_owned(), 30),
+        ("empty".to_owned(), 0),
+    ]);
+    let rows = Shared::from([
+        ("a".to_owned(), Arc::new(vec![1])),
+        ("b".to_owned(), Arc::new(vec![2])),
+    ]);
+    let cached = bounded_controls(&mut orders, &rows, 1024);
+    assert!(!orders.contains_key("a"));
+    assert!(!cached.contains_key("a"));
+    assert_eq!(rows["a"].as_slice(), &[1]);
+    assert!(Arc::ptr_eq(&cached["b"], &rows["b"]));
+    assert!(orders.contains_key("empty"));
+    assert!(!cached.contains_key("empty"));
+}
+
+// Estimated retained bytes, not a process RSS limit. Include heap storage
+// for arbitrary pinned route JSON rather than pricing every batch equally.
+fn json_heap(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => s.capacity(),
+        Value::Array(items) => {
+            items.capacity() * size_of::<Value>() + items.iter().map(json_heap).sum::<usize>()
+        }
+        Value::Object(fields) => {
+            // Account for spare B-tree slots, including small objects.
+            let slots = (fields.len() * 2).max(11);
+            slots * size_of::<(String, Value)>()
+                + fields
+                    .iter()
+                    .map(|(k, v)| k.capacity() + json_heap(v))
+                    .sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+fn control_bytes(batch: &OrderProgressBatch) -> usize {
+    let status = &batch.status_detail;
+    let strings = [
+        &batch.batch_id,
+        &batch.order_id,
+        &batch.session_id,
+        &batch.apparatus,
+        &batch.next_apparatus,
+        &batch.current_apparatus,
+        &batch.used_by_apparatus,
+        &batch.used_by_session_id,
+        &batch.processed_by_apparatus,
+        &batch.processed_by_session_id,
+        &status.work_status,
+        &status.wip_status,
+        &status.flow_status,
+        &status.stock_status,
+    ];
+    size_of::<OrderProgressBatch>()
+        + strings.into_iter().map(String::capacity).sum::<usize>()
+        + json_heap(&batch.payload_json)
+}
+
 #[async_trait::async_trait]
-impl HistoryRow for OrderProgressBatch {
+impl<const CONTROLS: bool> HistoryRow<CONTROLS> for OrderProgressBatch {
     const JOURNAL: &'static str = "public.mini_progress_batch_changes";
     const CHANGES: &'static str = changes!("public.mini_progress_batch_changes", "");
+
+    const BUDGET: usize = if CONTROLS { 160 * 1024 * 1024 } else { 8192 };
+    fn weight(rows: &[Self]) -> usize {
+        if CONTROLS {
+            rows.iter().map(control_bytes).sum()
+        } else {
+            rows.len()
+        }
+    }
 
     async fn load(
         conn: &mut sqlx::PgConnection,
         ids: &[String],
     ) -> Result<BTreeMap<String, Vec<Self>>, ProductionMapError> {
-        read_queue_batches(conn, ids, &[]).await
+        read_queue_batches(conn, ids, &[], CONTROLS).await
     }
 }
 
@@ -122,7 +226,7 @@ impl HistoryRow for OrderRunSession {
     }
 }
 
-impl HistoryCache<OrderProgressBatch> {
+impl<const CONTROLS: bool> HistoryCache<OrderProgressBatch, CONTROLS> {
     pub(super) async fn read(
         &self,
         pool: &PgPool,
@@ -130,13 +234,17 @@ impl HistoryCache<OrderProgressBatch> {
         peers: &[String],
     ) -> Result<Histories, ProductionMapError> {
         // A peer is a route representative, never a complete order history.
-        if !peers.is_empty() || details.len() < 2 {
-            return uncached(pool, details, peers).await;
+        if peers.is_empty()
+            && details.len() >= 2
+            && let Some(rows) = self.read_shared(pool, details).await?
+        {
+            return Ok(rows);
         }
-        match self.read_shared(pool, details).await? {
-            Some(rows) => Ok(rows),
-            None => uncached(pool, details, peers).await,
-        }
+        Ok(load_batch_histories(pool, details, peers, CONTROLS)
+            .await?
+            .into_iter()
+            .map(|(id, rows)| (id, Arc::new(rows)))
+            .collect())
     }
 }
 
@@ -158,18 +266,18 @@ impl<T: HistoryRow + Clone> HistoryCache<T> {
     }
 }
 
-impl<T: HistoryRow> HistoryCache<T> {
+impl<T: HistoryRow<CONTROLS>, const CONTROLS: bool> HistoryCache<T, CONTROLS> {
     async fn read_shared(
         &self,
         pool: &PgPool,
         details: &[String],
     ) -> Result<Option<Shared<T>>, ProductionMapError> {
-        let orders = details
+        let mut orders = details
             .iter()
             .map(|id| id.trim())
             .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
+            .map(|id| (id.to_owned(), 0))
+            .collect::<BTreeMap<_, usize>>();
         let mut conn = pool
             .acquire()
             .await
@@ -222,28 +330,52 @@ impl<T: HistoryRow> HistoryCache<T> {
             && changes.iter().all(Option::is_some)
         {
             let dirty = changes.into_iter().flatten().collect::<BTreeSet<_>>();
-            for id in &orders {
-                if dirty.contains(id) || !saved.orders.contains(id) {
+            for (id, weight) in &mut orders {
+                if !dirty.contains(id)
+                    && let Some(cost) = saved.orders.get(id)
+                {
+                    *weight = *cost;
+                    if let Some(rows) = saved.histories.get(id) {
+                        histories.insert(id.clone(), rows.clone());
+                    }
+                } else {
                     reload.push(id.clone());
-                } else if let Some(rows) = saved.histories.get(id) {
-                    histories.insert(id.clone(), rows.clone());
                 }
             }
         } else {
-            reload.extend(orders.iter().cloned());
+            reload.extend(orders.keys().cloned());
         }
-        if !reload.is_empty() {
-            let rows = T::load(&mut tx, &reload).await?;
-            histories.extend(rows.into_iter().map(|(id, rows)| (id, Arc::new(rows))));
-        }
+        let loaded = if reload.is_empty() {
+            BTreeMap::new()
+        } else {
+            T::load(&mut tx, &reload).await?
+        };
         tx.rollback()
             .await
             .map_err(|_| ProductionMapError::StoreFailed)?;
-        // Keep at most one bounded baseline. Oversized reads still return
-        // complete results, but never retain their payloads for later requests.
-        if histories.values().map(|rows| rows.len()).sum::<usize>() > 8192 {
-            return Ok(Some(histories));
+        drop(conn);
+        // Account for a changed history once, outside the transaction. A
+        // journal hit reuses the same Arc and its previously computed weight.
+        for (id, mut history) in loaded {
+            if CONTROLS {
+                history.shrink_to_fit();
+                if let Some(weight) = orders.get_mut(&id) {
+                    *weight = T::weight(&history);
+                }
+            }
+            histories.insert(id, Arc::new(history));
         }
+        // Retain whole orders only. A skipped order MUST be absent from both
+        // maps so the next revision reloads it rather than assuming zero rows.
+        // The response always includes every order, even over budget.
+        let retained = if CONTROLS {
+            bounded_controls(&mut orders, &histories, T::BUDGET)
+        } else {
+            if histories.values().map(|rows| rows.len()).sum::<usize>() > T::BUDGET {
+                return Ok(Some(histories));
+            }
+            histories.clone()
+        };
         // No lock across I/O. If another read won the race, return our own
         // consistent result without replacing its newer baseline.
         let mut slot = self.0.lock().map_err(|_| ProductionMapError::StoreFailed)?;
@@ -255,7 +387,7 @@ impl<T: HistoryRow> HistoryCache<T> {
             *slot = Some(Arc::new(Baseline {
                 cursor,
                 orders,
-                histories: histories.clone(),
+                histories: retained,
             }));
         }
         Ok(Some(histories))

@@ -182,6 +182,15 @@ pub(super) async fn load_queue_control_batches(
     order_ids: &[String],
     peer_ids: &[String],
 ) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
+    load_batch_histories(pool, order_ids, peer_ids, false).await
+}
+
+pub(super) async fn load_batch_histories(
+    pool: &PgPool,
+    order_ids: &[String],
+    peer_ids: &[String],
+    controls: bool,
+) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
     let order_ids = order_ids
         .iter()
         .map(|order_id| order_id.trim().to_string())
@@ -191,30 +200,96 @@ pub(super) async fn load_queue_control_batches(
         return Ok(BTreeMap::new());
     }
     use sqlx::{Connection, TransactionManager, postgres::PgTransactionManager};
-    let mut conn = pool.acquire().await.map_err(|_| ProductionMapError::StoreFailed)?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?;
     if order_ids.len() == 1 && peer_ids.is_empty() {
-        return read_queue_batches(&mut conn, &order_ids, peer_ids).await;
+        return read_queue_batches(&mut conn, &order_ids, peer_ids, controls).await;
     }
     let mut tx = if PgTransactionManager::get_transaction_depth(&conn) == 0 {
         conn.begin_with("BEGIN READ ONLY").await
     } else {
         conn.begin().await
-    }.map_err(|_| ProductionMapError::StoreFailed)?;
-    let batches = read_queue_batches(&mut tx, &order_ids, peer_ids).await?;
+    }
+    .map_err(|_| ProductionMapError::StoreFailed)?;
+    let batches = read_queue_batches(&mut tx, &order_ids, peer_ids, controls).await?;
     // Roll back the local work_mem override even inside a page savepoint.
-    tx.rollback().await.map_err(|_| ProductionMapError::StoreFailed)?;
+    tx.rollback()
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?;
     Ok(batches)
+}
+
+// Queue-only projection. Keep each JSON value typed: SQL NULL means absent,
+// whereas JSON null may be a malformed binding that must still reject a route.
+// Identity, ownership, action and timestamps also drive local reports and Bosma
+// closing. Full history consumers keep SELECT_ORDER_PROGRESS_BATCHES above.
+const SELECT_QUEUE_CONTROLS: &str = "SELECT batch_id, revision, session_id,
+    EXTRACT(EPOCH FROM production_completed_at)::bigint AS completed_at_unix,
+    canonical_apparatus_id AS apparatus, order_id, action, status, wip_status,
+    COALESCE(canonical_current_apparatus_id, '') AS current_apparatus,
+    COALESCE(canonical_next_apparatus_id, '') AS next_apparatus,
+    used_by_session_id, COALESCE(canonical_used_by_apparatus_id, '') AS used_by_apparatus,
+    processed_by_session_id, COALESCE(canonical_processed_by_apparatus_id, '') AS processed_by_apparatus,
+    payload_json->'stage_node_id' AS stage_node_id,
+    payload_json->'next_stage_node_id' AS next_stage_node_id,
+    payload_json->'wip_route_binding' AS wip_route_binding,
+    payload_json->'contained_kadr_count' AS contained_kadr_count,
+    payload_json->'origin' AS origin,
+    payload_json->'layer_remainder_operation_id' AS layer_remainder_operation_id
+    FROM mini_progress_batches AS batch";
+
+fn queue_control_row(row: &sqlx::postgres::PgRow) -> Result<ProgressBatchRow, sqlx::Error> {
+    use sqlx::Row;
+    let mut payload = serde_json::Map::new();
+    for key in [
+        "stage_node_id",
+        "next_stage_node_id",
+        "wip_route_binding",
+        "contained_kadr_count",
+        "origin",
+        "layer_remainder_operation_id",
+    ] {
+        if let Some(value) = row.try_get::<Option<serde_json::Value>, _>(key)? {
+            payload.insert(key.to_owned(), value);
+        }
+    }
+    Ok(ProgressBatchRow {
+        batch_id: row.try_get("batch_id")?,
+        revision: row.try_get("revision")?,
+        session_id: row.try_get("session_id")?,
+        completed_at_unix: row.try_get("completed_at_unix")?,
+        apparatus: row.try_get("apparatus")?,
+        order_id: row.try_get("order_id")?,
+        action: row.try_get("action")?,
+        status: row.try_get("status")?,
+        wip_status: row.try_get("wip_status")?,
+        current_apparatus: row.try_get("current_apparatus")?,
+        next_apparatus: row.try_get("next_apparatus")?,
+        used_by_session_id: row.try_get("used_by_session_id")?,
+        used_by_apparatus: row.try_get("used_by_apparatus")?,
+        processed_by_session_id: row.try_get("processed_by_session_id")?,
+        processed_by_apparatus: row.try_get("processed_by_apparatus")?,
+        payload_json: serde_json::Value::Object(payload),
+        ..Default::default()
+    })
 }
 
 pub(super) async fn read_queue_batches(
     conn: &mut sqlx::PgConnection,
     order_ids: &[String],
     peer_ids: &[String],
+    controls: bool,
 ) -> Result<BTreeMap<String, Vec<OrderProgressBatch>>, ProductionMapError> {
     if order_ids.len() > 1 || !peer_ids.is_empty() {
-        sqlx::query("SELECT set_config('work_mem', '16MB', true)
-                     WHERE pg_size_bytes(current_setting('work_mem')) < 16777216")
-            .execute(&mut *conn).await.map_err(|_| ProductionMapError::StoreFailed)?;
+        sqlx::query(
+            "SELECT set_config('work_mem', '16MB', true)
+                     WHERE pg_size_bytes(current_setting('work_mem')) < 16777216",
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(|_| ProductionMapError::StoreFailed)?;
     }
     // Keep peers partitioned by every persisted input to chain::ProjectionMap::route.
     // Raw values deliberately distinguish even more cases than the route cache.
@@ -230,21 +305,44 @@ pub(super) async fn read_queue_batches(
                  peer.processed_by_session_id, peer.payload_json->'stage_node_id',
                  peer.payload_json->'next_stage_node_id', peer.payload_json->'wip_route_binding'
     )";
-    let predicate = if peer_ids.is_empty() { "batch.order_id = ANY($1)" } else { WITH_PEERS };
-    let sql = format!("{SELECT_ORDER_PROGRESS_BATCHES} WHERE {predicate}
-        ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC");
-    let mut query = sqlx::query_as::<_, ProgressBatchRow>(&sql).bind(order_ids);
+    let predicate = if peer_ids.is_empty() {
+        "batch.order_id = ANY($1)"
+    } else {
+        WITH_PEERS
+    };
+    let select = if controls {
+        SELECT_QUEUE_CONTROLS
+    } else {
+        SELECT_ORDER_PROGRESS_BATCHES
+    };
+    let sql = format!(
+        "{select} WHERE {predicate}
+        ORDER BY batch.order_id ASC, updated_at DESC, created_at DESC, batch_id DESC"
+    );
+    let mut query = sqlx::query(&sql).bind(order_ids);
     if !peer_ids.is_empty() {
         query = query.bind(peer_ids);
     }
-    let rows = query.fetch_all(conn).await.map_err(|_| ProductionMapError::StoreFailed)?;
-    let mut batches = BTreeMap::new();
-    for row in rows {
+    // Consume the ordered result directly. Keep only the grouped histories,
+    // not a second, result-sized Vec of decoded SQL rows.
+    let mut rows = query.fetch(conn);
+    let mut batches = BTreeMap::<String, Vec<OrderProgressBatch>>::new();
+    while let Some(row) = std::future::poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
+        let row = row.map_err(|_| ProductionMapError::StoreFailed)?;
+        use sqlx::FromRow;
+        let row = if controls {
+            queue_control_row(&row)
+        } else {
+            ProgressBatchRow::from_row(&row)
+        }
+        .map_err(|_| ProductionMapError::StoreFailed)?;
         let batch = progress_batch_from_row(row)?;
-        batches
-            .entry(batch.order_id.clone())
-            .or_insert_with(Vec::new)
-            .push(batch);
+        match batches.get_mut(&batch.order_id) {
+            Some(history) => history.push(batch),
+            None => {
+                batches.insert(batch.order_id.clone(), vec![batch]);
+            }
+        }
     }
     Ok(batches)
 }

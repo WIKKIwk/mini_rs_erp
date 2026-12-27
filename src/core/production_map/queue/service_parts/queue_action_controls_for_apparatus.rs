@@ -216,7 +216,7 @@ impl ProductionMapService {
                 }
             },
             self.store.order_run_sessions_for_orders(&detail_order_ids),
-            self.store.queue_batch_snapshot(&detail_order_ids, &peer_order_ids),
+            self.store.queue_control_snapshot(&detail_order_ids, &peer_order_ids),
             async {
                 if output_order_ids.is_some() || scoped_order_ids.is_some() {
                     self.store.opening_wip_records_for_orders(&opening_order_ids).await
