@@ -29,12 +29,17 @@ impl ProductionMapService {
             freeze_request_safe_stop, freeze_request_safe_stop_has_output,
             freeze_request_safe_stop_with_issue, freeze_with_issue, resume_pause_allowed,
         } = self.queue_action_intent(apparatus, order_id, requested_action, &actor, &mut progress).await?;
-        // Completion can inspect upstream stations and Freeze rewrites their
-        // queues. Only a Start or Resume can use the station-scoped read.
+        // A single Rezka card, including replay, only consumes the local
+        // sequence and competitors. Check the resolved action: a freeze request
+        // can turn a RollComplete into a cross-station Freeze.
+        let local_card = queue_action == queue_state::ApparatusQueueAction::RollComplete
+            && progress.rezka_record_frame_index.is_some();
+        #[cfg(test)]
+        let local_card = local_card && std::env::var_os("QUEUE_PROFILE_FULL_CARDS").is_none();
         let ((sequences, all_states, frozen_order_ids), all_maps) = tokio::try_join!(
             async {
-                if matches!(queue_action, queue_state::ApparatusQueueAction::Start
-                    | queue_state::ApparatusQueueAction::Resume)
+                if (local_card || matches!(queue_action, queue_state::ApparatusQueueAction::Start
+                    | queue_state::ApparatusQueueAction::Resume))
                     && let Some(inputs) = self.store.queue_claim_inputs(apparatus).await?
                 {
                     return Ok(inputs);

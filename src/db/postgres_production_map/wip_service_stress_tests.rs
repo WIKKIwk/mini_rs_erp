@@ -263,6 +263,23 @@ async fn run_mode(serialized: bool) -> serde_json::Value {
         Arc::new(CanonicalServiceApparatusResolver::new(canonical)),
     );
     let devices = prepare_devices(&pool, &service).await;
+    // Keep the eight active queues identical while unrelated stations grow.
+    let peer_load = std::env::var_os("QUEUE_PROFILE_PEERS").is_some();
+    if peer_load {
+        sqlx::query(
+            "INSERT INTO mini_production_maps (id, product_code, title, order_number, map_json)
+             SELECT 'zakaz-peer-'||n, 'item', 'order', n::text, jsonb_build_object('id','zakaz-peer-'||n)
+             FROM generate_series(1,1000) n",
+        ).execute(&pool).await.unwrap();
+        let seeded = sqlx::query(
+            "INSERT INTO mini_queue_states (apparatus, canonical_apparatus_id, order_id, state)
+             SELECT a.id, a.id, m.id, 'pending' FROM
+                 (SELECT id FROM mini_apparatus WHERE id NOT LIKE 'apparatus:test:stress-cut-%'
+                  ORDER BY id LIMIT 8) a
+             CROSS JOIN mini_production_maps m WHERE m.id LIKE 'zakaz-peer-%'",
+        ).execute(&pool).await.unwrap();
+        assert_eq!(seeded.rows_affected(), 8_000);
+    }
     // Equivalent warm pools isolate serialization from initial TCP/auth cost.
     let mut warm_connections = Vec::with_capacity(16);
     for _ in 0..16 {
@@ -292,6 +309,13 @@ async fn run_mode(serialized: bool) -> serde_json::Value {
         all.empty_replay_responses += result.empty_replay_responses;
     }
     let wall_ms = began.elapsed().as_secs_f64() * 1000.0;
+    if peer_load {
+        let pending: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM mini_queue_states WHERE order_id LIKE 'zakaz-peer-%' AND state='pending'",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(pending, 8_000);
+        eprintln!("unchanged peer states={pending}");
+    }
     let outputs: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM mini_progress_batches WHERE order_id LIKE 'zakaz-stress-cut-%'",
     )
