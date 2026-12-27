@@ -13,7 +13,7 @@ pub(super) async fn load_apparatus_downtimes(
     downtimes(pool, None).await
 }
 
-async fn downtimes<'a>(
+pub(super) async fn downtimes<'a>(
     db: impl sqlx::Executor<'a, Database = sqlx::Postgres>,
     apparatus: Option<&str>,
 ) -> Result<Vec<ApparatusDowntime>, ProductionMapError> {
@@ -85,7 +85,7 @@ pub(super) async fn load_apparatus_schedule_reservations(
     reservations(pool, None).await
 }
 
-async fn reservations<'a>(
+pub(super) async fn reservations<'a>(
     db: impl sqlx::Executor<'a, Database = sqlx::Postgres>,
     apparatus: Option<&str>,
 ) -> Result<Vec<ApparatusScheduleReservation>, ProductionMapError> {

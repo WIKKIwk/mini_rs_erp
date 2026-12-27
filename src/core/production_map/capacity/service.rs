@@ -22,9 +22,8 @@ impl ProductionMapService {
         let apparatus_id =
             canonical_apparatus_id(apparatus).ok_or(ProductionMapError::CapacityProfileNotFound)?;
         let canonical = self.validated_canonical_apparatus(&apparatus_id).await?;
-        let (downtimes, reservations, sessions) = tokio::try_join!(
-            self.store.apparatus_downtimes(),
-            self.store.apparatus_schedule_reservations(),
+        let ((downtimes, reservations), sessions) = tokio::try_join!(
+            self.store.execution_calendar(apparatus_id.as_str()),
             self.store
                 .active_order_run_sessions_for_apparatus(apparatus_id.as_str()),
         )?;

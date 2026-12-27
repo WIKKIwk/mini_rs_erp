@@ -1,6 +1,20 @@
 macro_rules! production_map_queue_methods {
     ($($following:tt)*) => {
         production_map_catalog_methods! {
+            /// Start/Resume require all competitors at the selected station and global freezes.
+            /// Other stores can use the existing full reads.
+            async fn queue_claim_inputs(
+                &self,
+                _apparatus: &str,
+            ) -> StoreResult<Option<QueueClaimInputs>> {
+                Ok(None)
+            }
+            async fn execution_calendar(
+                &self,
+                _apparatus: &str,
+            ) -> StoreResult<(Vec<ApparatusDowntime>, Vec<ApparatusScheduleReservation>)> {
+                tokio::try_join!(self.apparatus_downtimes(), self.apparatus_schedule_reservations())
+            }
             async fn snapshot_queues(&self) -> StoreResult<SnapshotQueues> {
                 tokio::try_join!(self.apparatus_sequences_with_revisions(), self.apparatus_queue_states())
             }
@@ -94,6 +108,17 @@ macro_rules! production_map_queue_methods {
             }
 
             // Run session, progress event, WIP, and finished-goods persistence.
+            /// The first hold lookup needs the occurrence, not the session payload.
+            /// Keep the subsequent live session read for ownership and revision checks.
+            async fn active_queue_stage(
+                &self,
+                apparatus: &str,
+                order_id: &str,
+            ) -> StoreResult<Option<String>> {
+                Ok(self.active_order_run_session(apparatus, order_id).await?
+                    .map(|session| session.stage_node_id))
+            }
+
             async fn active_order_run_session(
                 &self,
                 _apparatus: &str,
@@ -292,6 +317,22 @@ macro_rules! production_map_queue_methods {
             ) -> StoreResult<Option<OpeningWipRecord>> {
                 Ok(None)
             }
+            async fn waiting_opening_intakes(
+                &self,
+                order_id: &str,
+            ) -> StoreResult<Vec<OpeningWipIntake>> {
+                let records = self.opening_wip_records(OpeningWipQuery {
+                    order_id: order_id.trim().to_owned(),
+                    wip_status: None,
+                    limit: 10_000,
+                }).await?;
+                Ok(records.into_iter()
+                    .filter(|record| record.intake.status == OpeningWipIntakeStatus::Confirmed
+                        && record.batches.iter().any(|b| b.wip_status == OpeningWipBatchStatus::Waiting))
+                    .map(|record| record.intake)
+                    .collect())
+            }
+
             async fn opening_wip_records(
                 &self,
                 _query: OpeningWipQuery,

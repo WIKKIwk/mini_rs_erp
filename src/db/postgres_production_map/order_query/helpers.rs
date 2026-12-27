@@ -234,6 +234,27 @@ pub(super) async fn load_queue_action_logs_for_worker(
     rows.into_iter().map(queue_action_log_from_row).collect()
 }
 
+pub(super) async fn load_active_queue_stage(
+    pool: &PgPool,
+    apparatus: &str,
+    order_id: &str,
+) -> Result<Option<String>, ProductionMapError> {
+    let apparatus = ApparatusId::new(apparatus.trim().to_string())
+        .map_err(|_| ProductionMapError::StoreFailed)?;
+    // Match the full session reader's status set and ordering exactly.
+    sqlx::query_scalar(
+        "SELECT stage_node_id FROM mini_order_run_sessions
+         WHERE order_id = $1 AND canonical_apparatus_id = $2
+           AND status IN ('active', 'paused', 'frozen', 'roll_detached')
+         ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(order_id.trim())
+    .bind(apparatus.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)
+}
+
 pub(super) async fn load_active_order_run_session(
     pool: &PgPool,
     apparatus: &str,

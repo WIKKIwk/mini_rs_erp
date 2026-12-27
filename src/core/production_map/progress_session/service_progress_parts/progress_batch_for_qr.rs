@@ -109,21 +109,9 @@ impl ProductionMapService {
         apparatus: &str,
         progress: &QueueProgressInput,
     ) -> Result<Option<OpeningWipBatchRecord>, ProductionMapError> {
-        let records = self
-            .store
-            .opening_wip_records(OpeningWipQuery {
-                order_id: order_id.trim().to_string(),
-                wip_status: None,
-                limit: 10_000,
-            })
-            .await?;
-        let opening_wip_exists = records.iter().any(|record| {
-            record.intake.status == OpeningWipIntakeStatus::Confirmed
-                && Self::opening_wip_target_stage(order_map, &record.intake, apparatus, "").is_some()
-                && record
-                    .batches
-                    .iter()
-                    .any(|batch| batch.wip_status == OpeningWipBatchStatus::Waiting)
+        let intakes = self.store.waiting_opening_intakes(order_id).await?;
+        let opening_wip_exists = intakes.iter().any(|intake| {
+            Self::opening_wip_target_stage(order_map, intake, apparatus, "").is_some()
         });
         if !opening_wip_exists {
             return Ok(None);

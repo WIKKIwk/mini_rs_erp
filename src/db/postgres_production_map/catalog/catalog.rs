@@ -335,6 +335,42 @@ pub(super) async fn delete_map_by_id(
         .map_err(|_| ProductionMapError::StoreFailed)
 }
 
+/// One statement gives the claim a consistent view of station competition.
+/// The commit still compares the sequence, states and policy under lock.
+pub(super) async fn load_queue_claim_inputs(
+    pool: &PgPool,
+    apparatus: &str,
+) -> Result<crate::core::production_map::QueueClaimInputs, ProductionMapError> {
+    type ClaimRow = (
+        Option<serde_json::Value>,
+        Option<sqlx::types::Json<BTreeMap<String, String>>>,
+        Vec<String>,
+    );
+    let (sequence, states, frozen) = sqlx::query_as::<_, ClaimRow>(
+        "SELECT (SELECT order_ids FROM mini_queue_sequences WHERE canonical_apparatus_id = $1),
+                (SELECT json_object_agg(order_id, state) FROM mini_queue_states
+                 WHERE canonical_apparatus_id = $1),
+                ARRAY(SELECT order_id FROM mini_order_control_states WHERE state = 'frozen')",
+    )
+    .bind(apparatus)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)?;
+    let mut sequences = BTreeMap::new();
+    if let Some(payload) = sequence {
+        // Match the full reader's tolerance of legacy invalid sequence payloads.
+        match serde_json::from_value::<Vec<String>>(payload) {
+            Ok(ids) => { sequences.insert(apparatus.to_owned(), ids); }
+            Err(error) => tracing::warn!(?error, apparatus, "skipping stored queue sequence with invalid payload"),
+        }
+    }
+    let mut queue_states = BTreeMap::new();
+    if let Some(states) = states {
+        queue_states.insert(apparatus.to_owned(), states.0);
+    }
+    Ok((sequences, queue_states, frozen.into_iter().collect()))
+}
+
 pub(super) async fn load_apparatus_sequences(
     pool: &PgPool,
 ) -> Result<BTreeMap<String, Vec<String>>, ProductionMapError> {

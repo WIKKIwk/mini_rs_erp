@@ -9,8 +9,8 @@ impl ProductionMapService {
     ) -> Result<QueueActionIntent, ProductionMapError> {
         // Resolve the occurrence before applying its hold. A scanned WIP can
         // target a later occurrence of the same physical apparatus.
-        let initial_session = self.store.active_order_run_session(apparatus, order_id).await?;
-        let mut hold_stage = initial_session.as_ref().map(|s| s.stage_node_id.clone()).unwrap_or_default();
+        let mut hold_stage = self.store.active_queue_stage(apparatus, order_id).await?
+            .unwrap_or_default();
         let input = if requested_action != queue_state::ApparatusQueueAction::Start {
             None
         } else if !progress.progress_batch_id.trim().is_empty() {

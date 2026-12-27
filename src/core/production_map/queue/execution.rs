@@ -29,13 +29,26 @@ impl ProductionMapService {
             freeze_request_safe_stop, freeze_request_safe_stop_has_output,
             freeze_request_safe_stop_with_issue, freeze_with_issue, resume_pause_allowed,
         } = self.queue_action_intent(apparatus, order_id, requested_action, &actor, &mut progress).await?;
-        // Independent reads under the same mutation guard. Keep every domain
-        // check and the transaction's final state validation, without adding
-        // four database round trips to the worker's critical path in series.
-        let (sequences, all_states, order_controls, all_maps) = tokio::try_join!(
-            self.store.apparatus_sequences(),
-            self.store.apparatus_queue_states(),
-            self.store.order_control_states(),
+        // Completion can inspect upstream stations and Freeze rewrites their
+        // queues. Only a Start or Resume can use the station-scoped read.
+        let ((sequences, all_states, frozen_order_ids), all_maps) = tokio::try_join!(
+            async {
+                if matches!(queue_action, queue_state::ApparatusQueueAction::Start
+                    | queue_state::ApparatusQueueAction::Resume)
+                    && let Some(inputs) = self.store.queue_claim_inputs(apparatus).await?
+                {
+                    return Ok(inputs);
+                }
+                let (sequences, states, controls) = tokio::try_join!(
+                    self.store.apparatus_sequences(),
+                    self.store.apparatus_queue_states(),
+                    self.store.order_control_states(),
+                )?;
+                let frozen = controls.into_iter()
+                    .filter_map(|(id, control)| (control.state == OrderControlState::Frozen).then_some(id))
+                    .collect();
+                Ok((sequences, states, frozen))
+            },
             async {
                 // Freeze edits sequences across stations; it retains the full
                 // map set. Normal actions need only candidate station maps.
@@ -62,12 +75,6 @@ impl ProductionMapService {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let visible_order_ids = apparatus::selected_order_ids_for_apparatus(&all_maps, &canonical);
-        let frozen_order_ids = order_controls
-            .iter()
-            .filter_map(|(id, control)| {
-                (control.state == OrderControlState::Frozen).then_some(id.clone())
-            })
-            .collect::<BTreeSet<_>>();
         let sequence = queue_state::effective_apparatus_sequence_excluding(
             stored_sequence,
             &visible_order_ids,

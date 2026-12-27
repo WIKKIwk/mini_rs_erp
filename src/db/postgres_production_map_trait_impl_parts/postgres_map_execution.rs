@@ -1,6 +1,25 @@
 macro_rules! postgres_map_execution {
     ($($following:tt)*) => {
         postgres_map_catalog! {
+            async fn queue_claim_inputs(
+                &self,
+                apparatus: &str,
+            ) -> Result<Option<crate::core::production_map::QueueClaimInputs>, ProductionMapError> {
+                #[cfg(test)]
+                if self.legacy_queue_reads { return Ok(None); }
+                catalog_helpers::load_queue_claim_inputs(&self.pool, apparatus).await.map(Some)
+            }
+
+            async fn execution_calendar(
+                &self,
+                apparatus: &str,
+            ) -> Result<(Vec<ApparatusDowntime>, Vec<ApparatusScheduleReservation>), ProductionMapError> {
+                tokio::try_join!(
+                    capacity_helpers::downtimes(&self.pool, Some(apparatus)),
+                    capacity_helpers::reservations(&self.pool, Some(apparatus)),
+                )
+            }
+
             async fn snapshot_queues(
                 &self,
             ) -> Result<crate::core::production_map::SnapshotQueues, ProductionMapError> {
@@ -111,6 +130,14 @@ macro_rules! postgres_map_execution {
                 limit: usize,
             ) -> Result<Vec<ProductionOrderLogEntry>, ProductionMapError> {
                 PostgresProductionMapStore::queue_action_logs_for_worker(self, worker_refs, worker_display_name, limit).await
+            }
+
+            async fn active_queue_stage(
+                &self,
+                apparatus: &str,
+                order_id: &str,
+            ) -> Result<Option<String>, ProductionMapError> {
+                order_query_helpers::load_active_queue_stage(&self.pool, apparatus, order_id).await
             }
 
             async fn active_order_run_session(
@@ -325,6 +352,13 @@ macro_rules! postgres_map_execution {
                 idempotency_key: &str,
             ) -> Result<Option<OpeningWipRecord>, ProductionMapError> {
                 PostgresProductionMapStore::opening_wip_by_idempotency_key(self, idempotency_key).await
+            }
+
+            async fn waiting_opening_intakes(
+                &self,
+                order_id: &str,
+            ) -> Result<Vec<crate::core::production_map::OpeningWipIntake>, ProductionMapError> {
+                opening_wip_helpers::load_waiting_intakes(&self.pool, order_id).await
             }
 
             async fn opening_wip_records(

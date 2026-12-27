@@ -70,6 +70,36 @@ pub(super) async fn load_opening_wip_by_idempotency_key(
     load_opening_wip_record(pool, row).await.map(Some)
 }
 
+/// Match the full reader's intake window *before* testing availability.
+/// Keep the exact QR lookup and claim validation separate from this hint.
+pub(super) async fn load_waiting_intakes(
+    pool: &PgPool,
+    order_id: &str,
+) -> Result<Vec<OpeningWipIntake>, ProductionMapError> {
+    sqlx::query_as::<_, OpeningWipIntakeRow>(
+        "SELECT intake_id, idempotency_key, request_fingerprint, order_id, entry_apparatus,
+                source_operation, source_apparatus, current_location, resume_apparatus,
+                resume_stage_node_id, history_status, status, note, actor_role, actor_ref,
+                actor_display_name, EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
+                EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at_unix
+         FROM (SELECT * FROM mini_opening_wip_intakes
+               WHERE order_id = $1
+               ORDER BY created_at DESC, intake_id DESC LIMIT 10000) intake
+         WHERE status = 'confirmed' AND EXISTS (
+             SELECT 1 FROM mini_opening_wip_batches b
+             WHERE b.intake_id = intake.intake_id AND b.wip_status = 'waiting'
+         )
+         ORDER BY created_at DESC, intake_id DESC",
+    )
+    .bind(order_id.trim())
+    .fetch_all(pool)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)?
+    .into_iter()
+    .map(opening_wip_intake_from_row)
+    .collect()
+}
+
 pub(super) async fn load_opening_wip_records(
     pool: &PgPool,
     query: OpeningWipQuery,

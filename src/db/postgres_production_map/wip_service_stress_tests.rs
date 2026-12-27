@@ -227,6 +227,34 @@ async fn run_device(
 
 async fn run_mode(serialized: bool) -> serde_json::Value {
     let (pool, store, admin, name) = fixture().await;
+    // Optional A/B on fresh pools. Keep production settings and the standard
+    // benchmark untouched when the experiment is not requested.
+    let (pool, store) = if let Ok(mode) = std::env::var("QUEUE_PROFILE_PING") {
+        let mut options = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(16)
+            .acquire_timeout(Duration::from_millis(500));
+        if mode == "idle" {
+            options = options.test_before_acquire(false).before_acquire(|conn, meta| {
+                Box::pin(async move {
+                    use sqlx::Connection;
+                    if meta.idle_for >= Duration::from_secs(1) {
+                        conn.ping().await?;
+                    }
+                    Ok(true)
+                })
+            });
+        } else {
+            assert_eq!(mode, "always");
+        }
+        let url = std::env::var("MINI_ERP_TEST_ADMIN_DATABASE_URL").unwrap();
+        drop(store);
+        pool.close().await;
+        let fresh = options.connect_with(postgres_test_database_options(&url, &name)).await.unwrap();
+        let store = Arc::new(PostgresProductionMapStore::new(fresh.clone()));
+        (fresh, store)
+    } else {
+        (pool, store)
+    };
     let canonical = CanonicalApparatusService::new(Arc::new(
         PostgresCanonicalApparatusRepository::new(pool.clone()),
     ));

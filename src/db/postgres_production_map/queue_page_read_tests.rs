@@ -395,3 +395,151 @@ async fn large_queue_control_profile() {
     drop(service);
     cleanup(pool, store, admin, name).await;
 }
+
+#[tokio::test]
+async fn claim_inputs_keep_competing_orders_and_exclude_peer_stations() {
+    let (pool, store, admin, name) = fixture().await;
+    store.put_map(alternative_map()).await.unwrap();
+    let mut peer = alternative_map();
+    peer.id = "zakaz-other-claim".into();
+    store.put_map(peer.clone()).await.unwrap();
+    store.put_apparatus_sequence(CUT, vec![peer.id.clone(), ORDER.into()]).await.unwrap();
+    store.put_apparatus_sequence(LAM, vec![ORDER.into()]).await.unwrap();
+    sqlx::query("INSERT INTO mini_queue_states
+        (apparatus, canonical_apparatus_id, order_id, state)
+        VALUES ($1,$1,$3,'pending'),($1,$1,$4,'in_progress'),($2,$2,$3,'paused')")
+        .bind(CUT).bind(LAM).bind(ORDER).bind(&peer.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO mini_order_control_states (order_id,state,frozen_at_unix)
+                 VALUES ($1,'frozen',1)").bind(&peer.id).execute(&pool).await.unwrap();
+
+    let (sequences, states, frozen) = store.queue_claim_inputs(CUT).await.unwrap().unwrap();
+    assert_eq!(sequences.len(), 1);
+    assert_eq!(states.len(), 1);
+    assert_eq!(sequences[CUT], store.apparatus_sequences().await.unwrap()[CUT]);
+    assert_eq!(states[CUT], store.apparatus_queue_states().await.unwrap()[CUT]);
+    assert_eq!(states[CUT][&peer.id], "in_progress");
+    assert_eq!(frozen, BTreeSet::from([peer.id]));
+    let (empty_sequence, empty_states, _) = store.queue_claim_inputs(CUT2).await.unwrap().unwrap();
+    assert!(empty_sequence.is_empty() && empty_states.is_empty());
+    cleanup(pool, store, admin, name).await;
+}
+
+#[tokio::test]
+async fn queue_claim_session_stage_matches_live_reads_on_status_changes() {
+    let (pool, store, admin, name) = fixture().await;
+    store.put_map(alternative_map()).await.unwrap();
+    assert_eq!(store.active_queue_stage(CUT, ORDER).await.unwrap(), None);
+    sqlx::query(
+        "INSERT INTO mini_order_run_sessions
+        (session_id,apparatus,canonical_apparatus_id,order_id,status,stage_node_id,payload_json)
+        VALUES ('scope-session',$1,$1,$2,'active','apparatus_6',jsonb_build_object('history', repeat('x',65536)))",
+    )
+    .bind(CUT).bind(ORDER).execute(&pool).await.unwrap();
+    for status in ["active", "paused", "roll_detached", "frozen", "completed"] {
+        sqlx::query("UPDATE mini_order_run_sessions SET status=$1 WHERE session_id='scope-session'")
+            .bind(status).execute(&pool).await.unwrap();
+        let actual = store.active_queue_stage(CUT, ORDER).await.unwrap();
+        let full = store.active_order_run_session(CUT, ORDER).await.unwrap();
+        assert_eq!(actual, full.map(|s| s.stage_node_id), "{status}");
+        assert_eq!(store.active_queue_stage(CUT2, ORDER).await.unwrap(), None);
+    }
+    cleanup(pool, store, admin, name).await;
+}
+
+async fn seed_opening_inputs(pool: &PgPool, count: i32) {
+    sqlx::query(
+        "INSERT INTO mini_opening_wip_intakes
+         (intake_id,idempotency_key,request_fingerprint,order_id,entry_apparatus,
+          source_operation,current_location,resume_apparatus,resume_stage_node_id,status)
+         SELECT 'i-'||n,'ik-'||n,'fp',$1,$2,'cut','stock',$2,'apparatus_6',
+                CASE WHEN n=3 THEN 'cancelled' ELSE 'confirmed' END
+         FROM generate_series(1,3) n",
+    )
+    .bind(ORDER).bind(CUT).execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO mini_opening_wip_batches
+         (batch_id,intake_id,order_id,sequence_no,qr_payload,quantity_basis,
+          label_item_code,label_item_name,wip_status)
+         SELECT 'b-'||n,'i-'||((n-1)%3+1),$1,n,left(md5(n::text),24),'unknown',
+                'code','label',CASE WHEN n%3=2 THEN 'processed' ELSE 'waiting' END
+         FROM generate_series(1,$2::int) n",
+    )
+    .bind(ORDER).bind(count).execute(pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn opening_candidates_exclude_cancelled_consumed_and_claimed_inputs() {
+    let (pool, store, admin, name) = fixture().await;
+    store.put_map(alternative_map()).await.unwrap();
+    seed_opening_inputs(&pool, 6).await;
+    let waiting = store.waiting_opening_intakes(ORDER).await.unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].intake_id, "i-1");
+    assert!(store.waiting_opening_intakes("zakaz-other").await.unwrap().is_empty());
+    sqlx::query("UPDATE mini_opening_wip_batches SET wip_status='in_use' WHERE intake_id='i-1'")
+        .execute(&pool).await.unwrap();
+    assert!(store.waiting_opening_intakes(ORDER).await.unwrap().is_empty());
+    cleanup(pool, store, admin, name).await;
+}
+
+/// Run in separate processes with and without QUEUE_PROFILE_FULL for comparable RSS.
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL for the opening WIP read benchmark"]
+async fn profile_opening_start_inputs() {
+    let (pool, store, admin, name) = fixture().await;
+    store.put_map(alternative_map()).await.unwrap();
+    seed_opening_inputs(&pool, 60_000).await;
+    let full = std::env::var_os("QUEUE_PROFILE_FULL").is_some();
+    for round in 0..6 {
+        let began = std::time::Instant::now();
+        let intakes = if full {
+            store.opening_wip_records(OpeningWipQuery {
+                order_id: ORDER.into(), wip_status: None, limit: 10_000,
+            }).await.unwrap().into_iter()
+              .filter(|r| r.intake.status == OpeningWipIntakeStatus::Confirmed
+                  && r.batches.iter().any(|b| b.wip_status == OpeningWipBatchStatus::Waiting))
+              .map(|r| r.intake).collect::<Vec<_>>()
+        } else {
+            store.waiting_opening_intakes(ORDER).await.unwrap()
+        };
+        assert_eq!(intakes.len(), 1);
+        assert_eq!(intakes[0].intake_id, "i-1");
+        eprintln!("opening full={full} round={round} ms={:.3}", began.elapsed().as_secs_f64()*1000.);
+    }
+    cleanup(pool, store, admin, name).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL for the station read benchmark"]
+async fn profile_station_claim_inputs() {
+    let (pool, store, admin, name) = fixture().await;
+    sqlx::query(
+        "INSERT INTO mini_production_maps (id, product_code, title, order_number, map_json)
+         SELECT 'zakaz-b-'||n, 'item', 'order', n::text, jsonb_build_object('id','zakaz-b-'||n)
+         FROM generate_series(1,1000) n",
+    ).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO mini_queue_states (apparatus, canonical_apparatus_id, order_id, state)
+         SELECT a.id,a.id,m.id,'pending' FROM
+             (SELECT id FROM mini_apparatus ORDER BY id=$1 DESC, id LIMIT 8) a
+             CROSS JOIN mini_production_maps m WHERE m.id LIKE 'zakaz-b-%'",
+    ).bind(CUT).execute(&pool).await.unwrap();
+    let full = std::env::var_os("QUEUE_PROFILE_FULL").is_some();
+    for round in 0..11 {
+        let began = std::time::Instant::now();
+        let count = if full {
+            let (_, states, _) = tokio::try_join!(
+                store.apparatus_sequences(),
+                store.apparatus_queue_states(),
+                store.order_control_states(),
+            ).unwrap();
+            assert_eq!(states.len(), 8);
+            states[CUT].len()
+        } else {
+            store.queue_claim_inputs(CUT).await.unwrap().unwrap().1[CUT].len()
+        };
+        assert_eq!(count, 1000);
+        eprintln!("station full={full} round={round} ms={:.3}", began.elapsed().as_secs_f64()*1000.);
+    }
+    cleanup(pool, store, admin, name).await;
+}
