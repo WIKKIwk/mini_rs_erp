@@ -218,9 +218,14 @@ async fn paused_lamination(
         .await
         .unwrap();
     scan_start(service, LAMINATION_1_ID, &input).await;
-    let paused = run(service, LAMINATION_1_ID, Action::Pause, output())
-        .await
-        .unwrap();
+    let paused = run(
+        service,
+        LAMINATION_1_ID,
+        Action::Pause,
+        lamination_roll(120.0, 12.0),
+    )
+    .await
+    .unwrap();
     (
         input,
         paused.progress_batch.unwrap(),
@@ -367,9 +372,7 @@ async fn lamination_resume_rejects_missing_unowned_or_finished_input() {
     }
 }
 
-#[tokio::test]
-async fn opening_wip_resume_preserves_input_and_downstream_output() {
-    let (service, store) = fixture().await;
+async fn start_opening_lamination(service: &ProductionMapService) -> OpeningWipBatch {
     let opening = service
         .create_opening_wip(
             OpeningWipCreateInput {
@@ -393,9 +396,9 @@ async fn opening_wip_resume_preserves_input_and_downstream_output() {
         )
         .await
         .unwrap();
-    let input = &opening.batches[0];
+    let input = opening.batches.into_iter().next().unwrap();
     run(
-        &service,
+        service,
         LAMINATION_1_ID,
         Action::Start,
         QueueProgressInput {
@@ -405,9 +408,59 @@ async fn opening_wip_resume_preserves_input_and_downstream_output() {
     )
     .await
     .unwrap();
-    let paused = run(&service, LAMINATION_1_ID, Action::Pause, output())
+    input
+}
+
+#[tokio::test]
+async fn lamination_pause_requires_meters_and_respects_the_scanned_length() {
+    let (service, store) = fixture().await;
+    let input = start_opening_lamination(&service).await;
+    let before = store.order_run_sessions_for_order(ORDER).await.unwrap();
+    let queues = service.apparatus_queue_states().await.unwrap();
+
+    // The scanned roll has 100 m. A kg-only or oversized report must not pause it.
+    let pause = |report| run(&service, LAMINATION_1_ID, Action::Pause, report);
+    assert_eq!(
+        pause(output()).await.unwrap_err(),
+        ProductionMapError::ProgressInputInvalid
+    );
+    assert!(matches!(
+        pause(lamination_roll(101.0, 8.0)).await,
+        Err(ProductionMapError::WipOutputLimit { meters: true, .. })
+    ));
+    assert_eq!(
+        store.order_run_sessions_for_order(ORDER).await.unwrap(),
+        before
+    );
+    assert_eq!(service.apparatus_queue_states().await.unwrap(), queues);
+    assert!(
+        store
+            .progress_batches_for_order(ORDER)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let saved = pause(lamination_roll(100.0, 8.0))
         .await
+        .unwrap()
+        .progress_batch
         .unwrap();
+    assert_eq!(saved.finished_goods_meter, Some(100.0));
+    assert_eq!(saved.parent_batch_id, input.batch_id);
+}
+
+#[tokio::test]
+async fn opening_wip_resume_preserves_input_and_downstream_output() {
+    let (service, store) = fixture().await;
+    let input = start_opening_lamination(&service).await;
+    let paused = run(
+        &service,
+        LAMINATION_1_ID,
+        Action::Pause,
+        lamination_roll(80.0, 8.0),
+    )
+    .await
+    .unwrap();
     let output = paused.progress_batch.unwrap();
     scan_start(&service, REZKA_ID, &output).await;
     let before_output = store

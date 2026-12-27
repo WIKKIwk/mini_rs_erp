@@ -3629,6 +3629,14 @@ async fn laminatsiya_complete_requires_previous_stage_qr() {
     assert_eq!(result, Err(ProductionMapError::ProgressQrRequired));
 }
 
+fn lamination_roll(meters: f64, kg: f64) -> QueueProgressInput {
+    QueueProgressInput {
+        finished_goods_meter: Some(meters),
+        finished_goods_kg: Some(kg),
+        ..QueueProgressInput::default()
+    }
+}
+
 #[tokio::test]
 async fn downstream_pause_resume_preserves_original_input_until_complete() {
     let store = std::sync::Arc::new(MemoryProductionMapStore::new());
@@ -3670,11 +3678,7 @@ async fn downstream_pause_resume_preserves_original_input_until_complete() {
             queue_state::ApparatusQueueAction::Pause,
             &[second.to_string()],
             actor.clone(),
-            QueueProgressInput {
-                produced_qty: Some(10.0),
-                uom: "kg".to_string(),
-                ..QueueProgressInput::default()
-            },
+            lamination_roll(100.0, 10.0),
         )
         .await
         .expect("laminatsiya pause");
@@ -3814,11 +3818,7 @@ async fn rezka_resume_preserves_output_frames_and_the_scanned_input_wip() {
             queue_state::ApparatusQueueAction::Pause,
             &[second.to_string()],
             actor.clone(),
-            QueueProgressInput {
-                produced_qty: Some(10.0),
-                uom: "kg".to_string(),
-                ..QueueProgressInput::default()
-            },
+            lamination_roll(100.0, 10.0),
         )
         .await
         .expect("laminatsiya pause")
@@ -3839,6 +3839,7 @@ async fn rezka_resume_preserves_output_frames_and_the_scanned_input_wip() {
         )
         .await
         .expect("rezka start from laminatsiya WIP");
+    // Three 3 kg frames fit within the scanned 10 kg roll.
     let paused = service
         .apply_apparatus_queue_action_with_progress(
             third,
@@ -3848,10 +3849,10 @@ async fn rezka_resume_preserves_output_frames_and_the_scanned_input_wip() {
             actor.clone(),
             QueueProgressInput {
                 produced_qty: Some(12.0),
-                gross_qty: Some(15.0),
+                gross_qty: Some(3.0),
                 diameter: Some(45.5),
                 uom: "m".to_string(),
-                finished_goods_kg: Some(15.0),
+                finished_goods_kg: Some(3.0),
                 finished_goods_meter: Some(12.0),
                 ..QueueProgressInput::default()
             },

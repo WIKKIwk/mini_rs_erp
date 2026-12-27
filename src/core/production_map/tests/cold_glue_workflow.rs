@@ -59,11 +59,7 @@ async fn cold_glue_accepts_print_or_lamination_qr_and_keeps_its_own_output_ident
                     A::Pause,
                     &[LAMINATION_1_ID.into()],
                     actor.clone(),
-                    QueueProgressInput {
-                        produced_qty: Some(20.0),
-                        uom: "kg".into(),
-                        ..Default::default()
-                    },
+                    lamination_roll(200.0, 20.0),
                 )
                 .await
                 .unwrap()
@@ -311,7 +307,7 @@ async fn flexo_lak_map_placement_uses_the_selected_predecessor_qr() {
             ).await.unwrap();
             service.apply_apparatus_queue_action_with_progress(
                 LAMINATION_1_ID, order, A::Pause, &[LAMINATION_1_ID.into()], actor.clone(),
-                QueueProgressInput { produced_qty: Some(20.0), uom: "kg".into(), ..Default::default() },
+                lamination_roll(200.0, 20.0),
             ).await.unwrap().progress_batch.unwrap()
         } else {
             printed
