@@ -216,6 +216,18 @@ pub(super) async fn apply_queue_progress_tx(
                 return Err(ProductionMapError::RezkaBobinaModeChanged(bobina_mode.unwrap_or(false)));
             }
         }
+        // A lamination action prepared before a source move cannot restore the old input.
+        if let Some(expected) = write.event.payload_json["lamination_expected_generation"].as_str()
+            && let Some(session) = &write.session
+        {
+            let current = sqlx::query_scalar::<_, serde_json::Value>(
+                "SELECT payload_json FROM mini_order_run_sessions WHERE session_id=$1")
+                .bind(&session.session_id).fetch_optional(&mut **tx).await
+                .map_err(|_| ProductionMapError::StoreFailed)?.ok_or(ProductionMapError::WipMoveDenied)?;
+            if crate::core::production_map::roll_output::cycle(&session.session_id, &current) != expected {
+                return Err(ProductionMapError::WipMoveDenied);
+            }
+        }
         let rezka_weight_warning = if let Some(balance) =
             crate::core::production_map::rezka_weight::Balance::for_write(write)?
         {

@@ -371,7 +371,7 @@ impl ProductionMapService {
                 Ok(records)
             }
             queue_state::ApparatusQueueAction::Merge => {
-                self.build_merged_progress(context, progress).await
+                self.build_merged_progress(context, progress, None).await
             }
         }
     }

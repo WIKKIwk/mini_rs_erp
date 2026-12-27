@@ -265,6 +265,7 @@ include!("service_progress_parts/build_resumed_opening_lamination_input.rs");
 include!("service_progress_parts/build_laminatsiya_worker_transition.rs");
 
 include!("service_progress_parts/merge_input_record.rs");
+include!("service_progress_parts/move_wip_output.rs");
 
 #[cfg(test)]
 #[path = "laminatsiya_merge_tests.rs"]

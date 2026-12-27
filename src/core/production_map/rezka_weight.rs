@@ -10,6 +10,9 @@ pub(crate) struct Balance {
     inputs: BTreeMap<String, i64>,
     outputs: BTreeMap<String, (i64, bool)>,
     frames: usize,
+    meters: bool,
+    requested: i128,
+    require_input: bool,
 }
 
 fn net(gross: Option<f64>, tare: Option<f64>) -> Option<i64> {
@@ -42,7 +45,25 @@ pub(super) fn opening_net(batch: &OpeningWipBatch) -> Option<i64> {
     net(kg, batch.bobina_kg)
 }
 
+fn length(batch: &OrderProgressBatch) -> Option<i64> {
+    erp_quantity_to_units(batch.finished_goods_meter.or_else(|| {
+        batch
+            .uom
+            .eq_ignore_ascii_case("m")
+            .then_some(batch.produced_qty)
+    })?)
+    .filter(|n| *n > 0)
+}
+
 impl Balance {
+    fn measure(&self, batch: &OrderProgressBatch) -> Option<i64> {
+        if self.meters {
+            length(batch)
+        } else {
+            batch_net(batch)
+        }
+    }
+
     fn new(
         payload: &Value,
         parent: &str,
@@ -53,6 +74,19 @@ impl Balance {
             .into_iter()
             .map(|link| link.input_batch_id)
             .collect();
+        // Keep each physical splice group independent after switching the input.
+        for group in payload["wip_previous_inputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let links = order_run_input_links_from_payload(group)
+                .map_err(|_| ProductionMapError::ProgressInputInvalid)?;
+            if links.iter().any(|link| link.input_batch_id == parent) {
+                sources = links.into_iter().map(|l| l.input_batch_id).collect();
+                break;
+            }
+        }
         if !parent.is_empty() {
             sources.insert(parent.to_owned());
         }
@@ -61,6 +95,9 @@ impl Balance {
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),
             frames,
+            meters: false,
+            requested: 0,
+            require_input: false,
         }))
     }
 
@@ -70,10 +107,20 @@ impl Balance {
         let (Some(session), Some(event)) = (&write.session, &write.progress_event) else {
             return Ok(None);
         };
-        let Some(count) = event.payload_json["rezka_output_count"].as_u64() else {
-            return Ok(None);
+        let meters = write
+            .progress_batches
+            .iter()
+            .any(|b| b.payload_json["lamination_output"] == true);
+        let count = match event.payload_json["rezka_output_count"].as_u64() {
+            Some(n) => n,
+            None if meters => 0,
+            None => return Ok(None),
         };
-        let frames = if event.action == queue_state::ApparatusQueueAction::Pause {
+        let frames = if matches!(
+            event.action,
+            queue_state::ApparatusQueueAction::Pause
+                | queue_state::ApparatusQueueAction::DetachRoll
+        ) {
             count as usize
         } else {
             0
@@ -84,6 +131,7 @@ impl Balance {
         let Some(mut balance) = Self::new(&session.payload_json, parent, frames)? else {
             return Ok(None);
         };
+        balance.meters = meters;
         for batch in &write.progress_batches {
             balance.add_output(batch)?;
         }
@@ -91,9 +139,17 @@ impl Balance {
     }
 
     pub(crate) fn increased(current: &OrderProgressBatch, corrected: &OrderProgressBatch) -> bool {
-        current.payload_json["rezka_output_kind"].is_string()
-            && !current.parent_batch_id.is_empty()
-            && batch_net(corrected) > batch_net(current)
+        !current.parent_batch_id.is_empty()
+            && ((current.payload_json["rezka_output_kind"].is_string()
+                && batch_net(corrected) > batch_net(current))
+                || (current.payload_json["lamination_output"] == true
+                    && length(corrected) > length(current)))
+    }
+
+    pub(crate) fn for_move(write: &MoveWipWrite) -> Result<Self, ProductionMapError> {
+        let mut balance = Self::for_correction(&write.session.payload_json, &write.output)?;
+        balance.require_input = true;
+        Ok(balance)
     }
 
     pub(crate) fn for_correction(
@@ -102,12 +158,18 @@ impl Balance {
     ) -> Result<Self, ProductionMapError> {
         let mut balance = Self::new(payload, &corrected.parent_batch_id, 0)?
             .ok_or(ProductionMapError::ProgressInputInvalid)?;
+        balance.meters = corrected.payload_json["lamination_output"] == true;
         balance.add_output(corrected)?;
         Ok(balance)
     }
 
     fn add_output(&mut self, batch: &OrderProgressBatch) -> Result<(), ProductionMapError> {
-        let kg = batch_net(batch).ok_or(ProductionMapError::RezkaProgressMetricsRequired)?;
+        let kg = self.measure(batch).ok_or(if self.meters {
+            ProductionMapError::ProgressInputInvalid
+        } else {
+            ProductionMapError::RezkaProgressMetricsRequired
+        })?;
+        self.requested += i128::from(kg);
         self.outputs.insert(
             batch.batch_id.clone(),
             (
@@ -120,12 +182,15 @@ impl Balance {
 
     pub(crate) fn existing(&mut self, batch: &OrderProgressBatch) {
         if self.sources.contains(&batch.batch_id) {
-            if let Some(kg) = batch_net(batch) {
+            if let Some(kg) = self.measure(batch) {
                 self.inputs.insert(batch.batch_id.clone(), kg);
             }
         } else if self.sources.contains(&batch.parent_batch_id)
-            && batch.payload_json["rezka_output_kind"].is_string()
-            && let Some(kg) = batch_net(batch)
+            && (batch.payload_json["rezka_output_kind"].is_string()
+                || (self.meters
+                    && !batch.is_layer_remainder()
+                    && batch.action.records_progress_output()))
+            && let Some(kg) = self.measure(batch)
         {
             self.outputs.entry(batch.batch_id.clone()).or_insert((
                 kg,
@@ -136,7 +201,22 @@ impl Balance {
 
     pub(crate) fn opening(&mut self, batch: &OpeningWipBatch) {
         if self.sources.contains(&batch.batch_id) {
-            if let Some(weight) = opening_net(batch) {
+            let value = if self.meters {
+                batch
+                    .finished_goods_meter
+                    .or_else(|| {
+                        if batch.uom.eq_ignore_ascii_case("m") {
+                            batch.quantity
+                        } else {
+                            None
+                        }
+                    })
+                    .and_then(erp_quantity_to_units)
+                    .filter(|n| *n > 0)
+            } else {
+                opening_net(batch)
+            };
+            if let Some(weight) = value {
                 self.inputs.insert(batch.batch_id.clone(), weight);
             }
         }
@@ -145,6 +225,9 @@ impl Balance {
     pub(crate) fn check(self) -> Result<Option<Value>, ProductionMapError> {
         // Meter-only historical inputs have no trustworthy kg limit.
         if self.inputs.len() != self.sources.len() {
+            if self.require_input {
+                return Err(ProductionMapError::WipMoveDenied);
+            }
             return Ok(None);
         }
         let input: i128 = self.inputs.values().map(|&n| i128::from(n)).sum();
@@ -159,7 +242,12 @@ impl Balance {
             }
         }
         if remaining < 0 {
-            return Err(ProductionMapError::RezkaNetLimitExceeded);
+            return Err(ProductionMapError::WipOutputLimit {
+                meters: self.meters,
+                input,
+                used: input - remaining - self.requested,
+                requested: self.requested,
+            });
         }
         let estimate = measured * self.frames as i128;
         if rolls == 0 || remaining * rolls >= estimate {

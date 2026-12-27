@@ -223,6 +223,12 @@ pub(super) fn uses_lamination_workflow(apparatus: &RuntimeApparatusConfiguration
     apparatus.uses_lamination_workflow()
 }
 
+pub(super) fn is_lamination_apparatus(apparatus: &RuntimeApparatusConfiguration) -> bool {
+    uses_lamination_workflow(apparatus)
+        && apparatus.runtime.execution_profile.operation == ExecutionOperation::Laminate
+        && !crate::core::production_map::flexo_lak::is_lak_workflow(apparatus)
+}
+
 pub(super) fn is_rezka_apparatus(apparatus: &RuntimeApparatusConfiguration) -> bool {
     apparatus.is_active()
         && apparatus.runtime.execution_profile.operation == ExecutionOperation::Cut

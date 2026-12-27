@@ -251,6 +251,9 @@ impl ProductionMapService {
                     .and_then(|frame| frame.gross_qty),
                 description: &description,
             })?;
+            if apparatus::is_lamination_apparatus(canonical) && !batch.parent_batch_id.is_empty() {
+                batch.payload_json["lamination_output"] = serde_json::json!(true);
+            }
             if is_rezka {
                 apply_rezka_frame_metadata(&mut batch, identity, order_map, apparatus);
                 if let Some(frame) = progress.rezka_frames.get(if recording { 0 } else { index })

@@ -395,6 +395,8 @@ pub struct AdminErrorDetails {
     pub scanned_kadr_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_bobina_in_net: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wip_balance: Option<serde_json::Value>,
 }
 
 impl std::ops::Deref for AdminErrorResponse {

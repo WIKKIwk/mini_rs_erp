@@ -321,6 +321,15 @@ impl MemoryProductionMapStore {
                 return Err(ProductionMapError::WipRouteChanged);
             }
         }
+        if let Some(expected) = write.event.payload_json["lamination_expected_generation"].as_str()
+            && let Some(session) = &write.session
+        {
+            let current = self.order_run_session(&session.session_id).await?
+                .ok_or(ProductionMapError::WipMoveDenied)?;
+            if crate::core::production_map::roll_output::cycle(&session.session_id, &current.payload_json) != expected {
+                return Err(ProductionMapError::WipMoveDenied);
+            }
+        }
         let rezka_weight_warning = if let Some(balance) = rezka_weight::Balance::for_write(write)? {
             balance.check_memory(&write.event.order_id, &*self.order_progress_batches.read().await,
                 &*self.opening_wip_records.read().await)?

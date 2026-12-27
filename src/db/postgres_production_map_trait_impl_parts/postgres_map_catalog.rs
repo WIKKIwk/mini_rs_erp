@@ -88,6 +88,9 @@ macro_rules! postgres_map_catalog {
                 actor: &QueueActionActor) -> Result<Vec<crate::core::production_map::ScannedWipInput>, ProductionMapError> {
                 scanned_wip::load(self, apparatus, order, stage, actor).await
             }
+            async fn commit_wip_move(&self, write: crate::core::production_map::MoveWipWrite) -> Result<(), ProductionMapError> {
+                scanned_wip::move_output(self, write).await
+            }
             async fn return_scanned_wip(&self, target: &crate::core::production_map::ScannedWipReturn,
                 actor: &QueueActionActor, assigned: &[String]) -> Result<(), ProductionMapError> {
                 scanned_wip::execute(self, target, actor, assigned).await

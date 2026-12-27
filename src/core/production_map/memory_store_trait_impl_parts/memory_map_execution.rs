@@ -305,6 +305,39 @@ memory_map_scheduling! {
         MemoryProductionMapStore::delete_opening_wip_batch(self, write).await
     }
 
+    async fn commit_wip_move(&self, mut w: MoveWipWrite) -> Result<(), ProductionMapError> {
+        use ProductionMapError::WipMoveDenied as Denied;
+        let _guard = self.queue_progress_lock.lock().await;
+        let order = &w.session.order_id;
+        if self.maps.read().await.get(order).is_none_or(|m|
+            super::wip_route::production_map_fingerprint(m) != w.map_fingerprint) {
+            return Err(Denied);
+        }
+        let mut sessions = self.order_run_sessions.write().await;
+        let mut batches = self.order_progress_batches.write().await;
+        let mut opening = self.opening_wip_records.write().await;
+        if sessions.get(&w.session.session_id) != Some(&w.before)
+            || batches.get(&w.output.batch_id) != Some(&w.original)
+            || w.inputs.iter().any(|b| batches.get(&b.batch_id).is_none_or(|prev|
+                prev.revision != b.revision || (b.wip_status == OrderProgressBatchWipStatus::InUse
+                    && prev.wip_status != OrderProgressBatchWipStatus::Waiting)))
+            || w.opening.iter().any(|(old,_)| !opening.values().any(|r| r.batches.contains(old))) {
+            return Err(Denied);
+        }
+        rezka_weight::Balance::for_move(&w)?
+            .check_memory(order, &batches, &opening)?;
+        for (old,next) in w.opening {
+            *opening.values_mut().flat_map(|r| &mut r.batches).find(|b| **b == old).ok_or(Denied)? = next;
+        }
+        w.inputs.push(w.output);
+        for mut batch in w.inputs {
+            batch.revision += 1;
+            batches.insert(batch.batch_id.clone(), batch);
+        }
+        sessions.insert(w.session.session_id.clone(),w.session);
+        Ok(())
+    }
+
     async fn put_order_run_session(
         &self,
         session: OrderRunSession,

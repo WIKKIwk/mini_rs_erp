@@ -227,17 +227,7 @@ async fn history_tx(
     .fetch_all(&mut **tx)
     .await
     .map_err(failed)?;
-    let map = sqlx::query_scalar("SELECT map_json FROM mini_production_maps WHERE id=$1 FOR SHARE")
-        .bind(order)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(failed)?
-        .ok_or(ProductionMapError::MissingId)?;
-    let blocked: bool = sqlx::query_scalar("SELECT
-        EXISTS(SELECT 1 FROM mini_order_control_states WHERE order_id=$1 AND (state<>'active' OR early_close IS NOT NULL)) OR
-        EXISTS(SELECT 1 FROM mini_stage_order_controls WHERE order_id=$1 AND stage_node_id=$2 AND
-          (record_json->>'state'<>'active' OR record_json->'early_close' IS NOT NULL AND record_json->'early_close'<>'null'::jsonb))")
-        .bind(order).bind(stage).fetch_one(&mut **tx).await.map_err(failed)?;
+    let (map, blocked) = move_scope_tx(tx, order, stage).await?;
     Ok(History {
         claims,
         sessions,
@@ -481,3 +471,71 @@ async fn project(
 }
 
 include!("scanned_wip_parts/operations.rs");
+
+async fn move_scope_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    order: &str,
+    stage: &str,
+) -> Result<(Value, bool), ProductionMapError> {
+    let map = sqlx::query_scalar("SELECT map_json FROM mini_production_maps WHERE id=$1 FOR SHARE")
+        .bind(order)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(failed)?
+        .ok_or(ProductionMapError::MissingId)?;
+    let blocked: bool = sqlx::query_scalar("SELECT
+        EXISTS(SELECT 1 FROM mini_order_control_states WHERE order_id=$1 AND (state<>'active' OR early_close IS NOT NULL)) OR
+        EXISTS(SELECT 1 FROM mini_stage_order_controls WHERE order_id=$1 AND stage_node_id=$2 AND
+          (record_json->>'state'<>'active' OR record_json->'early_close' IS NOT NULL AND record_json->'early_close'<>'null'::jsonb))")
+        .bind(order).bind(stage).fetch_one(&mut **tx).await.map_err(failed)?;
+    Ok((map, blocked))
+}
+
+pub(super) async fn move_output(
+    store: &PostgresProductionMapStore,
+    w: MoveWipWrite,
+) -> Result<(), ProductionMapError> {
+    use ProductionMapError::WipMoveDenied as Denied;
+    let mut tx = store.pool.begin().await.map_err(failed)?;
+    let order = &w.session.order_id;
+    lock_order_and_apparatuses_tx(&mut tx, order, &[&w.session.apparatus]).await?;
+    let (map, blocked) = move_scope_tx(&mut tx, order, &w.session.stage_node_id).await?;
+    let map: ProductionMapDefinition = serde_json::from_value(map).map_err(|_| Denied)?;
+    if blocked || wip_route::production_map_fingerprint(&map) != w.map_fingerprint {
+        return Err(Denied);
+    }
+    sqlx::query("SELECT session_id FROM mini_order_run_sessions WHERE session_id=$1 FOR UPDATE")
+        .bind(&w.session.session_id).execute(&mut *tx).await.map_err(failed)?;
+    if order_query_helpers::load_order_run_session(&mut *tx, &w.session.session_id).await?
+        .as_ref() != Some(&w.before) {
+        return Err(Denied);
+    }
+    let free = super::reactivation::free_outputs_tx(
+        &mut tx, &w.before, std::slice::from_ref(&w.output.batch_id)
+    ).await?.map_err(|_| Denied)?;
+    if free.first() != Some(&w.original) {
+        return Err(Denied);
+    }
+    for batch in &w.inputs {
+        let current = order_query_helpers::load_progress_batch(&mut *tx, &batch.batch_id)
+            .await?.ok_or(Denied)?;
+        if current.revision != batch.revision || (batch.wip_status == OrderProgressBatchWipStatus::InUse
+            && current.wip_status != OrderProgressBatchWipStatus::Waiting) {
+            return Err(Denied);
+        }
+        put_order_progress_batch_tx(&mut tx,batch).await?;
+    }
+    for (old,next) in &w.opening {
+        let (record,_) = opening_wip_helpers::load_opening_wip_batch_tx(&mut tx,&old.batch_id)
+            .await?.ok_or(Denied)?;
+        if record.batch != *old || record.intake.status != OpeningWipIntakeStatus::Confirmed {
+            return Err(Denied);
+        }
+        update_opening_wip_batch_tx(&mut tx,next).await?;
+    }
+    let balance = rezka_weight::Balance::for_move(&w)?;
+    order_query_helpers::check_rezka_balance_tx(&mut tx,order,balance).await?;
+    put_order_progress_batch_tx(&mut tx,&w.output).await?;
+    put_order_run_session_tx(&mut tx,&w.session).await?;
+    tx.commit().await.map_err(failed)
+}

@@ -512,7 +512,7 @@ pub(super) async fn check_rezka_balance_tx(
     let ids: Vec<_> = balance.sources.iter().cloned().collect();
     let sql = format!("{SELECT_ORDER_PROGRESS_BATCHES}
         WHERE batch.order_id = $1 AND (batch.batch_id = ANY($2)
-        OR (batch.parent_batch_id = ANY($2) AND batch.payload_json ? 'rezka_output_kind'))");
+        OR batch.parent_batch_id = ANY($2))");
     let rows = sqlx::query_as::<_, ProgressBatchRow>(&sql)
         .bind(order)
         .bind(&ids)

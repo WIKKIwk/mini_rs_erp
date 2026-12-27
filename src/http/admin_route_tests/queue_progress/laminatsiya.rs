@@ -1368,15 +1368,20 @@ async fn laminatsiya_queue_exposes_start_for_waiting_print_wip_behind_unready_qu
 
 #[tokio::test]
 async fn laminatsiya_merge_splices_same_order_wips_and_rejects_another_order() {
-    assert_lamination_workflow_merge("apparatus:default:asset-007").await;
+    assert_lamination_workflow_merge("apparatus:default:asset-007", false).await;
 }
 
 #[tokio::test]
 async fn cold_glue_merge_splices_same_order_wips_and_rejects_another_order() {
-    assert_lamination_workflow_merge("apparatus:default:holodniy_kley").await;
+    assert_lamination_workflow_merge("apparatus:default:holodniy_kley", false).await;
 }
 
-async fn assert_lamination_workflow_merge(apparatus: &str) {
+#[tokio::test]
+async fn lamination_moves_only_the_selected_roll_to_a_same_order_input() {
+    assert_lamination_workflow_merge("apparatus:default:asset-007", true).await;
+}
+
+async fn assert_lamination_workflow_merge(apparatus: &str, move_output: bool) {
     let print_requests = Arc::new(Mutex::new(Vec::<ScaleDriverPrintRequest>::new()));
     let mut state = test_state();
     if apparatus == "apparatus:default:holodniy_kley" {
@@ -1674,6 +1679,38 @@ async fn assert_lamination_workflow_merge(apparatus: &str) {
             .len(),
         1
     );
+
+    if move_output {
+        let roll = serde_json::json!({
+            "apparatus":apparatus, "order_id":order_id, "action":"pause",
+            "finished_goods_meter":60, "finished_goods_kg":18,
+            "printer":"zebra", "print_mode":"rfid"
+        });
+        let response = router.clone().oneshot(
+            roll_request(&roll_service, &worker_token, &roll.to_string()).await
+        ).await.unwrap();
+        let status = response.status();
+        let body = json_body(response).await;
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+        let output = &body["progress_batch"];
+        let move_request = |qr: &str| request_with_body(
+            "POST", "/v1/mobile/admin/production-maps/wip-output/move", &worker_token,
+            &serde_json::json!({
+                "batch_id":output["batch_id"], "from_input_batch_id":first_batch_id, "qr_payload":qr
+            }).to_string());
+        let rejected = router.clone().oneshot(move_request(&foreign_qr)).await.unwrap();
+        assert_ne!(rejected.status(), StatusCode::OK);
+        let moved = router.oneshot(move_request(&second_qr)).await.unwrap();
+        let status = moved.status();
+        let reply = json_body(moved).await;
+        assert_eq!(status, StatusCode::OK, "{reply:?}");
+        let saved = roll_service.progress_batch_for_qr(
+            output["batch_id"].as_str().unwrap(), output["qr_payload"].as_str().unwrap()
+        ).await.unwrap();
+        assert_eq!(saved.parent_batch_id, second_batch_id);
+        assert_eq!(saved.payload_json["source_input_links"].as_array().unwrap().len(), 1);
+        return;
+    }
 
     let foreign_merge = router
         .clone()

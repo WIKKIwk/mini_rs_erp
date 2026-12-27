@@ -816,10 +816,9 @@ async fn rezka_net_limit_follows_the_scanned_roll_across_pause_and_merge() {
             },
         )
         .await;
-    assert_eq!(
-        rejected.unwrap_err(),
-        ProductionMapError::RezkaNetLimitExceeded
-    );
+    assert_eq!(rejected.unwrap_err(), ProductionMapError::WipOutputLimit {
+        meters: false, input: 10_000_000, used: 9_000_000, requested: 1_000_001,
+    });
     assert_eq!(
         store.progress_batches_for_order(ORDER).await.unwrap(),
         before
@@ -917,7 +916,7 @@ async fn rezka_four_frames_warn_after_second_group_and_allow_smaller_rolls() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error, ProductionMapError::RezkaNetLimitExceeded);
+        assert!(matches!(error, ProductionMapError::WipOutputLimit { meters: false, .. }));
     }
     assert_eq!(
         store.progress_batches_for_order(ORDER).await.unwrap().len(),
@@ -963,7 +962,7 @@ async fn rezka_weight_correction_replaces_the_original_roll_in_the_balance() {
         .correct_progress_batch(correction(11.1), &actor())
         .await
         .unwrap_err();
-    assert_eq!(error, ProductionMapError::RezkaNetLimitExceeded);
+    assert!(matches!(error, ProductionMapError::WipOutputLimit { meters: false, .. }));
     assert_eq!(store.progress_batch(&roll.batch_id).await.unwrap().unwrap(), roll);
     service
         .correct_progress_batch(correction(11.0), &actor())
@@ -1025,5 +1024,284 @@ async fn producer_history_reports_only_direct_input_weights_even_after_a_splice(
             .payload_json
             .get("history_input_net_kg")
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn move_printed_frames_keeps_qrs_and_limits_the_new_input_independently() {
+    use queue_state::ApparatusQueueAction as Action;
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let service = fixture_with_frames(false, 3, true, store.clone(), resolver(), 3).await;
+    start(&service, 0).await;
+    let cycle = store
+        .active_order_run_session(CUT, ORDER)
+        .await
+        .unwrap()
+        .unwrap()
+        .session_id;
+    let frame = |gross| RezkaFrameProgressInput {
+        produced_qty: Some(100.0),
+        gross_qty: Some(gross),
+        diameter: Some(45.0),
+        bobina_kg: Some(1.0),
+        ..Default::default()
+    };
+    let mut printed = vec![];
+    for index in 1..=2 {
+        printed.push(
+            timed_action(
+                &service,
+                Action::RollComplete,
+                QueueProgressInput {
+                    rezka_output_cycle: cycle.clone(),
+                    rezka_record_frame_index: Some(index),
+                    rezka_frames: vec![frame(5.0)],
+                    ..Default::default()
+                },
+            )
+            .await
+            .progress_batch
+            .unwrap(),
+        );
+    }
+    let close = |gross| QueueProgressInput {
+        rezka_output_cycle: cycle.clone(),
+        rezka_frames: vec![frame(5.0), frame(5.0), frame(gross)],
+        ..Default::default()
+    };
+    let assigned = [CUT.to_string()];
+    let blocked = || {
+        service.apply_apparatus_queue_action_with_progress(
+            CUT,
+            ORDER,
+            Action::DetachRoll,
+            &assigned,
+            actor(),
+            close(4.0),
+        )
+    };
+    assert!(matches!(
+        blocked().await,
+        Err(ProductionMapError::WipOutputLimit { meters: false, .. })
+    ));
+    let mut other = actor();
+    other.ref_ = "another".into();
+    let transfer = |i: usize, qr, who| {
+        service.move_wip_output(&printed[i].batch_id, "input-0", qr, &assigned, who)
+    };
+    assert!(transfer(1, "input-qr-1", other).await.is_err());
+    assert!(transfer(1, "input-qr-0", actor()).await.is_err());
+    assert_eq!(
+        store
+            .progress_batch(&printed[1].batch_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .parent_batch_id,
+        "input-0"
+    );
+    for i in [1, 0] {
+        transfer(i, "input-qr-1", actor()).await.unwrap();
+        let b = store
+            .progress_batch(&printed[i].batch_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(b.qr_payload, printed[i].qr_payload);
+        assert_eq!(b.parent_batch_id, "input-1");
+        assert_eq!(
+            b.payload_json["source_input_links"][0]["input_batch_id"],
+            "input-1"
+        );
+        assert_eq!(
+            b.payload_json["source_input_links"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    assert!(transfer(0, "input-qr-2", actor()).await.is_err());
+    assert!(matches!(
+        blocked().await,
+        Err(ProductionMapError::WipOutputLimit { meters: false, .. })
+    ));
+    let closed = timed_action(&service, Action::DetachRoll, close(3.0)).await;
+    assert_eq!(closed.progress_batches.len(), 1);
+    assert_eq!(closed.progress_batches[0].parent_batch_id, "input-1");
+    timed_action(&service, Action::Resume, Default::default()).await;
+    timed_action(
+        &service,
+        Action::Merge,
+        QueueProgressInput {
+            qr_payload: "input-qr-2".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let merged = timed_action(
+        &service,
+        Action::DetachRoll,
+        QueueProgressInput {
+            rezka_frames: vec![frame(4.0); 3],
+            ..Default::default()
+        },
+    )
+    .await;
+    let links = merged.progress_batches[0].payload_json["source_input_links"]
+        .as_array()
+        .unwrap();
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0]["input_batch_id"], "input-1");
+    assert_eq!(links[1]["input_batch_id"], "input-2");
+}
+
+#[tokio::test]
+async fn lamination_move_uses_meters_preserves_detach_and_rejects_overflow() {
+    use queue_state::ApparatusQueueAction as Action;
+    let (service, store) = fixture(false, 3, true).await;
+    let mut map = store.map_by_id(ORDER).await.unwrap().unwrap();
+    let node = map.nodes.iter_mut().find(|n| n.id == "cut").unwrap();
+    node.apparatus_id = LAM.into();
+    node.rezka_kadr_count = None;
+    store.put_map(map).await.unwrap();
+    for i in 0..3 {
+        let mut input = store
+            .progress_batch(&format!("input-{i}"))
+            .await
+            .unwrap()
+            .unwrap();
+        input.next_apparatus = LAM.into();
+        if i == 2 {
+            input.finished_goods_meter = Some(30.0);
+            input.produced_qty = 30.0;
+        }
+        store.put_order_progress_batch(input).await.unwrap();
+    }
+    let assigned = [LAM.to_owned()];
+    let run = |action, progress| {
+        service.apply_apparatus_queue_action_with_progress(
+            LAM,
+            ORDER,
+            action,
+            &assigned,
+            actor(),
+            progress,
+        )
+    };
+    run(
+        Action::Start,
+        QueueProgressInput {
+            qr_payload: "input-qr-0".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let roll = |m| QueueProgressInput {
+        finished_goods_kg: Some(19.0),
+        bobina_kg: Some(1.0),
+        finished_goods_meter: Some(m),
+        ..Default::default()
+    };
+    let printed = run(Action::DetachRoll, roll(60.0))
+        .await
+        .unwrap()
+        .progress_batch
+        .unwrap();
+    let transfer =
+        |qr| service.move_wip_output(&printed.batch_id, "input-0", qr, &assigned, actor());
+    assert!(matches!(
+        transfer("input-qr-2").await,
+        Err(ProductionMapError::WipOutputLimit { meters: true, .. })
+    ));
+    assert_eq!(
+        store
+            .progress_batch("input-2")
+            .await
+            .unwrap()
+            .unwrap()
+            .wip_status,
+        OrderProgressBatchWipStatus::Waiting
+    );
+    transfer("input-qr-1").await.unwrap();
+    transfer("input-qr-1").await.unwrap();
+    let moved = store
+        .progress_batch(&printed.batch_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved.parent_batch_id, "input-1");
+    assert_eq!(moved.qr_payload, printed.qr_payload);
+    assert_eq!(moved.completed_at_unix, printed.completed_at_unix);
+    run(Action::Resume, Default::default()).await.unwrap();
+    assert!(matches!(
+        run(Action::DetachRoll, roll(41.0)).await,
+        Err(ProductionMapError::WipOutputLimit {
+            meters: true,
+            input: 100_000_000,
+            used: 60_000_000,
+            requested: 41_000_000
+        })
+    ));
+    let rest = run(Action::DetachRoll, roll(40.0))
+        .await
+        .unwrap()
+        .progress_batch
+        .unwrap();
+    assert_eq!(rest.parent_batch_id, "input-1");
+}
+
+#[tokio::test]
+async fn transfer_cannot_relabel_a_physical_splice_or_used_roll() {
+    use queue_state::ApparatusQueueAction as Action;
+    let (service, store) = fixture(false, 3, true).await;
+    start(&service, 0).await;
+    timed_action(
+        &service,
+        Action::Merge,
+        QueueProgressInput {
+            qr_payload: "input-qr-1".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let splice = timed_action(&service, Action::DetachRoll, output())
+        .await
+        .progress_batch
+        .unwrap();
+    let assigned = [CUT.to_owned()];
+    let transfer = |id| service.move_wip_output(id, "input-1", "input-qr-2", &assigned, actor());
+    assert_eq!(
+        splice.payload_json["source_input_links"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(matches!(
+        transfer(&splice.batch_id).await,
+        Err(ProductionMapError::WipMoveDenied)
+    ));
+    timed_action(&service, Action::Resume, Default::default()).await;
+    let mut used = timed_action(&service, Action::DetachRoll, output())
+        .await
+        .progress_batch
+        .unwrap();
+    used.wip_status = OrderProgressBatchWipStatus::InUse;
+    used.used_by_session_id = "downstream".into();
+    store.put_order_progress_batch(used.clone()).await.unwrap();
+    assert!(matches!(
+        transfer(&used.batch_id).await,
+        Err(ProductionMapError::WipMoveDenied)
+    ));
+    assert_eq!(
+        store
+            .progress_batch("input-2")
+            .await
+            .unwrap()
+            .unwrap()
+            .wip_status,
+        OrderProgressBatchWipStatus::Waiting
     );
 }

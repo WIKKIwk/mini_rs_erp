@@ -400,6 +400,9 @@ macro_rules! production_map_catalog_methods {
             async fn scanned_wip_inputs(
                 &self, _apparatus: &str, _order: &str, _stage: &str, _actor: &QueueActionActor,
             ) -> StoreResult<Vec<super::ScannedWipInput>> { Ok(Vec::new()) }
+            async fn commit_wip_move(&self, _write: super::MoveWipWrite) -> StoreResult<()> {
+                Err(ProductionMapError::QueueActionNotAllowed)
+            }
             async fn return_scanned_wip(
                 &self, _target: &super::ScannedWipReturn, _actor: &QueueActionActor, _assigned: &[String],
             ) -> StoreResult<()> { Err(ProductionMapError::QueueActionNotAllowed) }

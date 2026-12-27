@@ -214,7 +214,17 @@ pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMa
         ProductionMapError::RezkaKadrCountRequired => bad_request("rezka_kadr_count_required"),
         ProductionMapError::InvalidRezkaFrameGroups => bad_request("rezka_frame_groups_invalid"),
         ProductionMapError::RezkaFrameCountMismatch => bad_request("rezka_frame_count_mismatch"),
-        ProductionMapError::RezkaNetLimitExceeded => conflict("rezka_net_limit_exceeded"),
+        ProductionMapError::WipMoveDenied => conflict("wip_move_denied"),
+        ProductionMapError::WipOutputLimit { meters, input, used, requested } => {
+            let (status, Json(mut response)) = conflict(if meters {
+                "lamination_meter_limit_exceeded"
+            } else { "rezka_net_limit_exceeded" });
+            let qty = |n| crate::core::quantity::erp_quantity_from_units(i64::try_from(n).unwrap_or(i64::MAX));
+            response.wip_balance = Some(serde_json::json!({
+                "input":qty(input), "used":qty(used), "remaining":qty(input-used), "requested":qty(requested)
+            }));
+            (status, Json(response))
+        }
         ProductionMapError::RezkaOutputCycleConflict => conflict("rezka_output_cycle_conflict"),
         ProductionMapError::RezkaBobinaModeChanged(enabled) => {
             let (status, Json(mut response)) = conflict("rezka_bobina_mode_changed");

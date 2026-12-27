@@ -141,6 +141,7 @@ impl ProductionMapService {
         &self,
         context: ProgressBuildContext<'_>,
         progress: QueueProgressInput,
+        correction: Option<&OrderRunSession>,
     ) -> Result<QueueProgressRecords, ProductionMapError> {
         let ProgressBuildContext {
             apparatus,
@@ -180,12 +181,12 @@ impl ProductionMapService {
         {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
-        let mut current_session = self
-            .store
-            .active_order_run_session(apparatus, order_id)
-            .await?
-            .filter(|session| session.status == OrderRunStatus::Active)
-            .ok_or(ProductionMapError::QueueActionNotAllowed)?;
+        let mut current_session = match correction {
+            Some(session) => session.clone(),
+            None => self.store.active_order_run_session(apparatus, order_id).await?
+                .filter(|session| session.status == OrderRunStatus::Active)
+                .ok_or(ProductionMapError::QueueActionNotAllowed)?,
+        };
         ensure_wip_started_at(&mut current_session);
         let current_links = session_progress_links(&current_session);
         if current_links.batch_id.trim().is_empty() {

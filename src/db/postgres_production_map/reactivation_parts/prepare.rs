@@ -229,43 +229,10 @@ async fn prepare(
     if is_lamination {
         output_ids.clear();
     }
-    // Lock packages before their rolls, matching receipt/movement lock order.
-    let paddons = sqlx::query_as::<_,(String,bool)>("SELECT p.id,(p.locked_at IS NOT NULL OR p.receipt_json IS NOT NULL) FROM mini_paddons p WHERE EXISTS(SELECT 1 FROM mini_paddon_items i WHERE i.paddon_id=p.id AND i.progress_batch_id=ANY($1) AND i.removed_at IS NULL) ORDER BY p.id FOR UPDATE")
-        .bind(&output_ids).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-    if paddons.iter().any(|(_, locked)| *locked) {
-        deny!("source_not_free");
-    }
-    sqlx::query("SELECT batch_id FROM mini_progress_batches WHERE batch_id=ANY($1) ORDER BY batch_id FOR UPDATE")
-        .bind(&output_ids).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-    let mut outputs = Vec::new();
-    for id in &output_ids {
-        let Some(batch) = order_query_helpers::load_progress_batch(&mut **tx, id).await? else {
-            deny!("source_not_free");
-        };
-        if batch.session_id != session.session_id
-            || batch.wip_status != OrderProgressBatchWipStatus::Waiting
-            || !batch.used_by_session_id.is_empty()
-            || !batch.processed_by_session_id.is_empty()
-            || !batch.used_by_apparatus.is_empty()
-            || !batch.processed_by_apparatus.is_empty()
-            || batch.is_layer_remainder()
-            || !field(&batch.payload_json, "finished_goods_stock_id").is_empty()
-            || !field(&batch.payload_json, "received_warehouse").is_empty()
-        {
-            deny!("source_not_free");
-        }
-        let external: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_paddon_receipt_lines WHERE progress_batch_id=$1) OR EXISTS(SELECT 1 FROM mini_layer_remainder_operations WHERE source_kind='progress_batch' AND source_id=$1) OR EXISTS(SELECT 1 FROM mini_paddon_items i JOIN mini_paddons p ON p.id=i.paddon_id WHERE i.progress_batch_id=$1 AND i.removed_at IS NULL AND (NOT(p.id=ANY($2)) OR p.locked_at IS NOT NULL OR p.receipt_json IS NOT NULL))")
-            .bind(id).bind(paddons.iter().map(|(id,_)| id.clone()).collect::<Vec<_>>()).fetch_one(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
-        if external {
-            deny!("source_not_free");
-        }
-        let previously_used:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_order_run_sessions WHERE session_id<>$2 AND (payload_json->>'input_progress_batch_id'=$1 OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload_json->'input_lineage')='array' THEN payload_json->'input_lineage' ELSE '[]'::jsonb END) link WHERE link->>'input_batch_id'=$1)))")
-            .bind(id).bind(&session.session_id).fetch_one(&mut **tx).await.map_err(|_|ProductionMapError::StoreFailed)?;
-        if previously_used {
-            deny!("source_not_free");
-        }
-        outputs.push(batch);
-    }
+    let outputs = match free_outputs_tx(tx, &session, &output_ids).await? {
+        Ok(outputs) => outputs,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let input_id = field(&session.payload_json, "input_progress_batch_id");
     let mut input_released = is_lamination && input_id.is_empty();
     let remaining_rolls = if is_lamination {
@@ -469,4 +436,49 @@ async fn prepare(
         input_released,
         raw_released,
     }))
+}
+
+pub(super) async fn free_outputs_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &OrderRunSession,
+    output_ids: &[String],
+) -> Result<Result<Vec<OrderProgressBatch>, &'static str>, ProductionMapError> {
+    // Lock packages before their rolls, matching receipt/movement lock order.
+    let paddons = sqlx::query_as::<_,(String,bool)>("SELECT p.id,(p.locked_at IS NOT NULL OR p.receipt_json IS NOT NULL) FROM mini_paddons p WHERE EXISTS(SELECT 1 FROM mini_paddon_items i WHERE i.paddon_id=p.id AND i.progress_batch_id=ANY($1) AND i.removed_at IS NULL) ORDER BY p.id FOR UPDATE")
+        .bind(output_ids).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    if paddons.iter().any(|(_, locked)| *locked) {
+        deny!("source_not_free");
+    }
+    sqlx::query("SELECT batch_id FROM mini_progress_batches WHERE batch_id=ANY($1) ORDER BY batch_id FOR UPDATE")
+        .bind(output_ids).fetch_all(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+    let mut outputs = Vec::new();
+    for id in output_ids {
+        let Some(batch) = order_query_helpers::load_progress_batch(&mut **tx, id).await? else {
+            deny!("source_not_free");
+        };
+        if batch.session_id != session.session_id
+            || batch.wip_status != OrderProgressBatchWipStatus::Waiting
+            || !batch.used_by_session_id.is_empty()
+            || !batch.processed_by_session_id.is_empty()
+            || !batch.used_by_apparatus.is_empty()
+            || !batch.processed_by_apparatus.is_empty()
+            || batch.is_layer_remainder()
+            || !field(&batch.payload_json, "finished_goods_stock_id").is_empty()
+            || !field(&batch.payload_json, "received_warehouse").is_empty()
+        {
+            deny!("source_not_free");
+        }
+        let external: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_paddon_receipt_lines WHERE progress_batch_id=$1) OR EXISTS(SELECT 1 FROM mini_layer_remainder_operations WHERE source_kind='progress_batch' AND source_id=$1) OR EXISTS(SELECT 1 FROM mini_paddon_items i JOIN mini_paddons p ON p.id=i.paddon_id WHERE i.progress_batch_id=$1 AND i.removed_at IS NULL AND (NOT(p.id=ANY($2)) OR p.locked_at IS NOT NULL OR p.receipt_json IS NOT NULL))")
+            .bind(id).bind(paddons.iter().map(|(id,_)| id.clone()).collect::<Vec<_>>()).fetch_one(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+        if external {
+            deny!("source_not_free");
+        }
+        let previously_used:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mini_order_run_sessions WHERE session_id<>$2 AND (payload_json->>'input_progress_batch_id'=$1 OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload_json->'input_lineage')='array' THEN payload_json->'input_lineage' ELSE '[]'::jsonb END) link WHERE link->>'input_batch_id'=$1)))")
+            .bind(id).bind(&session.session_id).fetch_one(&mut **tx).await.map_err(|_|ProductionMapError::StoreFailed)?;
+        if previously_used {
+            deny!("source_not_free");
+        }
+        outputs.push(batch);
+    }
+    Ok(Ok(outputs))
 }

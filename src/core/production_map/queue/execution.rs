@@ -319,6 +319,12 @@ impl ProductionMapService {
             event.payload_json["rezka_expected_output_revision"] = session.payload_json
                 .get("rezka_output_revision").cloned().unwrap_or_else(|| serde_json::json!(0));
         }
+        if apparatus::is_lamination_apparatus(&canonical)
+            && let Some(session) = &active_session
+        {
+            event.payload_json["lamination_expected_generation"] =
+                serde_json::json!(crate::core::production_map::roll_output::cycle(&session.session_id, &session.payload_json));
+        }
         if stage_reentry {
             event.from_state = queue_state::ApparatusQueueOrderState::Completed;
             event.payload_json["stage_reentry"] = serde_json::json!(true);

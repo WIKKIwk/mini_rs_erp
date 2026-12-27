@@ -1514,25 +1514,28 @@ async fn grouped_rezka_wip_survives_lamination_and_reenters_same_final_rezka() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
     assert_eq!(body["error"], "rezka_frame_count_mismatch");
-    let (status, body) = queue_action_json(
-        &router,
-        &worker_token,
-        serde_json::json!({
-            "apparatus": "apparatus:default:asset-010",
-            "order_id": order_id,
-            "action": "complete",
-            "uom": "m",
-            "total_waste": 0.0,
-            "print_transport": "offline",
-            "printer": "zebra",
-            "print_mode": "label",
-            "rezka_frames": [
-                {"produced_qty": 120, "gross_qty": 12, "diameter": 45},
-                {"produced_qty": 120, "gross_qty": 12, "diameter": 45}
-            ]
-        }),
-    )
-    .await;
+    let mut cut = serde_json::json!({
+        "apparatus": "apparatus:default:asset-010",
+        "order_id": order_id,
+        "action": "complete",
+        "uom": "m",
+        "total_waste": 0.0,
+        "print_transport": "offline",
+        "printer": "zebra",
+        "print_mode": "label",
+        "rezka_frames": [
+            {"produced_qty": 120, "gross_qty": 12, "diameter": 45},
+            {"produced_qty": 120, "gross_qty": 12, "diameter": 45}
+        ]
+    });
+    let (status, body) = queue_action_json(&router, &worker_token, cut.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
+    assert_eq!(body["error"], "rezka_net_limit_exceeded");
+    assert_eq!(body["wip_balance"]["input"], 12.0);
+    assert_eq!(body["wip_balance"]["requested"], 24.0);
+    cut["rezka_frames"][0]["gross_qty"] = serde_json::json!(4);
+    cut["rezka_frames"][1]["gross_qty"] = serde_json::json!(8);
+    let (status, body) = queue_action_json(&router, &worker_token, cut).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let grouped_outputs = body["progress_batches"]
         .as_array()
@@ -1888,8 +1891,8 @@ async fn grouped_rezka_wip_survives_lamination_and_reenters_same_final_rezka() {
             "printer": "zebra",
             "print_mode": "label",
             "rezka_frames": [
-                {"produced_qty": 100, "gross_qty": 10, "diameter": 43},
-                {"produced_qty": 100, "gross_qty": 10, "diameter": 43}
+                {"produced_qty": 100, "gross_qty": 4.85, "diameter": 43},
+                {"produced_qty": 100, "gross_qty": 4.85, "diameter": 43}
             ]
         }),
     )

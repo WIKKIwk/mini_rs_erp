@@ -76,6 +76,7 @@ mod service_opening_wip;
 mod service_order_control;
 #[path = "progress_session/service_progress.rs"]
 mod service_progress;
+pub use service_progress::MoveWipWrite;
 #[path = "progress_session/service_progress_correction.rs"]
 mod service_progress_correction;
 pub(crate) use service_progress_correction::{correct_recorded_rezka_frame, rezka_reference_frame_index};
