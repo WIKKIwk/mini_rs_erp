@@ -100,6 +100,8 @@ async fn waste_bin_lifecycle() {
     .execute(&mut *init)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!("../../../migrations/postgres/0272_waste_bin_modes.sql"))
+        .execute(&mut *init).await.unwrap();
     drop(init);
 
     let pool = PgPoolOptions::new()
@@ -123,6 +125,7 @@ async fn waste_bin_lifecycle() {
     let vali = actor("aparatchi", "Vali");
     let receiver = actor(RECEIVER_ROLE, "receiver");
     let access = WasteBinAccessInput {
+        waste_mode: None,
         name: "Quruq chiqindi".into(),
         apparatus_ids: vec![REZKA.into(), BOSMA.into()],
     };
@@ -224,6 +227,38 @@ async fn waste_bin_lifecycle() {
         .fetch_one(&mut *tx).await.unwrap();
     assert_eq!(covered, 5_000_000);
     tx.rollback().await.unwrap();
+
+    let special = |mode: &str| WasteBinAccessInput {
+        name: mode.into(), apparatus_ids: vec![BOSMA.into()], waste_mode: Some(mode.into()),
+    };
+    let mut codes = Vec::new();
+    for mode in ["clean", "film", "mixed"] {
+        let bin = store.register(mode, 1.0, None, &special(mode), &receiver).await.unwrap();
+        codes.push(bin["code"].as_str().unwrap().to_owned());
+    }
+    let clean = store.assign(&codes[0], BOSMA, &ali).await.unwrap();
+    let film = store.assign(&codes[1], BOSMA, &ali).await.unwrap();
+    assert_eq!(store.assign(&codes[2], BOSMA, &ali).await, Err(WasteBinError::Conflict));
+    assert_eq!(store.active_for_operator(BOSMA, &ali).await.unwrap()["bins"].as_array().unwrap().len(), 2);
+    let clean_id = clean["cycle"]["id"].as_str().unwrap();
+    let film_id = film["cycle"]["id"].as_str().unwrap();
+    for (kind, kg) in [("clean", 2.0), ("film", 4.0)] {
+        let entry = WasteEntry {
+            request_id: kind, apparatus_id: BOSMA, order_id: "split-bins", session_id: None,
+            kg, waste_kind: Some(kind), reason: kind, actor: &ali, reconcile_manual: true,
+        };
+        production_write(&pool, entry).await.unwrap();
+        production_write(&pool, entry).await.unwrap();
+    }
+    assert_eq!(store.detail(&codes[0]).await.unwrap()["cycle"]["expected_kg"], 2.0);
+    assert_eq!(store.detail(&codes[1]).await.unwrap()["cycle"]["expected_kg"], 4.0);
+    store.submit(&codes[0], clean_id, None, &ali).await.unwrap();
+    store.submit(&codes[1], film_id, None, &ali).await.unwrap();
+    let mixed = store.assign(&codes[2], BOSMA, &ali).await.unwrap();
+    assert_eq!(mixed["cycle"]["waste_mode"], "mixed");
+    assert_eq!(store.configure(&codes[2], None, None, &special("film"), &receiver).await,
+        Err(WasteBinError::Conflict));
+    store.submit(&codes[2], mixed["cycle"]["id"].as_str().unwrap(), None, &ali).await.unwrap();
 
     let first_bin = store
         .register("first-registration", 5.0, Some(0.5), &access, &receiver)

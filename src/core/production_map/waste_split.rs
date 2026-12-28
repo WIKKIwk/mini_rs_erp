@@ -10,13 +10,17 @@ pub struct WasteSplit {
 }
 
 impl WasteSplit {
+    pub(crate) fn supports(machine: &RuntimeApparatusConfiguration) -> bool {
+        pechat::is_pechat_apparatus(machine) || apparatus::is_lamination_apparatus(machine)
+    }
+
     pub(crate) fn validate(
         self,
         machine: &RuntimeApparatusConfiguration,
         legacy: Option<f64>,
     ) -> Result<(), ProductionMapError> {
         if legacy.is_some()
-            || !(pechat::is_pechat_apparatus(machine) || apparatus::is_lamination_apparatus(machine))
+            || !Self::supports(machine)
         {
             return Err(ProductionMapError::ProgressInputInvalid);
         }

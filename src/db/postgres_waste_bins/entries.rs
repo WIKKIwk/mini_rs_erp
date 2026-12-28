@@ -89,7 +89,7 @@ pub(crate) async fn record_production_waste(
         return Ok(());
     }
 
-    let cycle_id = access::open_cycle(db, entry.apparatus_id).await?;
+    let cycle_id = access::open_cycle(db, entry.apparatus_id, entry.waste_kind).await?;
     let entry_id = new_id();
     let created = sqlx::query(
         "INSERT INTO mini_waste_bin_entries
@@ -167,7 +167,7 @@ pub(crate) async fn correct_split(
         serde_json::from_value(batch.payload_json["waste_split"].clone())
             .map_err(|_| WasteBinError::Conflict)?;
     let mut changes = Vec::new();
-    let mut report_cycle = None;
+    let mut report_cycles = Vec::new();
     for (kind, label, old, kg) in [
         ("clean", "Toza atxot", previous.clean_kg, split.clean_kg),
         ("film", "Plyonka atxot", previous.film_kg, split.film_kg),
@@ -189,7 +189,7 @@ pub(crate) async fn correct_split(
             return Err(WasteBinError::Conflict);
         }
         if let Some((_, _, Some(cycle), _)) = &existing {
-            report_cycle = Some(cycle.clone());
+            report_cycles.push(cycle.clone());
         }
         changes.push((kind, label, kg, request, existing));
     }
@@ -230,7 +230,10 @@ pub(crate) async fn correct_split(
         };
         // Keep reclassified weight in the original open bin. Without one the
         // new balance stays pending, never assigned to an unrelated later bin.
-        let cycle = report_cycle.as_deref().filter(|_| remaining > 0);
+        let cycle = if remaining > 0 && !report_cycles.is_empty() {
+            access::open_cycle(db, &batch.apparatus, Some(kind)).await?
+                .filter(|id| report_cycles.contains(id))
+        } else { None };
         sqlx::query(
             "UPDATE mini_waste_bin_entries SET reported_units=$2, units=$3, cycle_id=$4,
                     reconcile_manual=true, assigned_at=CASE WHEN $4::text IS NULL THEN NULL ELSE COALESCE(assigned_at, now()) END,
@@ -314,12 +317,14 @@ impl PostgresWasteBinStore {
         let rows: Vec<(String, Option<String>)> = sqlx::query_as(
             "SELECT id, cycle_id FROM mini_waste_bin_entries
              WHERE id=ANY($1) AND apparatus_id=$2 AND units>0
-                AND ($3='admin' OR (actor_role=$3 AND actor_ref=$4))",
+                AND ($3='admin' OR (actor_role=$3 AND actor_ref=$4))
+                AND ($5::text IS NULL OR $5='mixed' OR waste_kind=$5)",
         )
         .bind(ids)
         .bind(&apparatus)
         .bind(&actor.role)
         .bind(&actor.ref_)
+        .bind(&bins[0].waste_mode)
         .fetch_all(&mut *tx)
         .await?;
         if rows.len() != distinct.len() {
@@ -336,7 +341,7 @@ impl PostgresWasteBinStore {
             .filter_map(|(id, assigned)| assigned.is_none().then_some(id.as_str()))
             .collect();
         if !pending.is_empty() {
-            if access::open_cycle(&mut tx, &apparatus).await?.as_deref() != Some(cycle_id) {
+            if access::open_cycle(&mut tx, &apparatus, bins[0].waste_mode.as_deref()).await?.as_deref() != Some(cycle_id) {
                 return Err(WasteBinError::Conflict);
             }
             sqlx::query(

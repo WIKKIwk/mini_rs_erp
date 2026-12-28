@@ -31,6 +31,7 @@ fn actor(role: &str, name: &str) -> QueueActionActor {
 
 fn bin_access(name: &str, apparatuses: &[&str]) -> WasteBinAccessInput {
     WasteBinAccessInput {
+        waste_mode: None,
         name: name.into(),
         apparatus_ids: apparatuses.iter().map(|id| (*id).into()).collect(),
     }

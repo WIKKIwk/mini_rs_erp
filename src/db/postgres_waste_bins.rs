@@ -5,7 +5,7 @@ mod read;
 mod tests;
 mod warehouse;
 
-use crate::core::production_map::QueueActionActor;
+use crate::core::production_map::{QueueActionActor, WasteSplit};
 use crate::core::quantity::{erp_quantity_from_units, erp_quantity_to_units};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -75,6 +75,7 @@ pub struct PostgresWasteBinStore {
 
 #[derive(sqlx::FromRow)]
 struct Bin {
+    waste_mode: Option<String>,
     code: String,
     name: String,
     tare_units: i64,
@@ -89,12 +90,14 @@ impl Bin {
 
     fn matches_access(&self, access: &WasteBinAccessInput) -> bool {
         self.name == access.name && self.apparatus_ids == access.apparatus_ids
+            && self.waste_mode == access.waste_mode
     }
 
     fn snapshot(&self, current_status: &str, cycle: Value) -> Value {
         json!({
             "code": self.code,
             "name": self.name,
+            "waste_mode": self.waste_mode,
             "apparatus_ids": self.apparatus_ids,
             "configured": !self.apparatus_ids.is_empty(),
             "qr_payload": format!("{QR_PREFIX}{}", self.code),
@@ -142,6 +145,52 @@ fn units(kg: f64) -> Result<i64, WasteBinError> {
     erp_quantity_to_units(kg)
         .filter(|_| kg >= 0.0)
         .ok_or(WasteBinError::InvalidInput)
+}
+
+fn split_units(value: WasteSplit) -> Result<(i64, i64), WasteBinError> {
+    value.validate_amounts().map_err(|_| WasteBinError::InvalidInput)?;
+    Ok((units(value.clean_kg)?, units(value.film_kg)?))
+}
+
+fn receipt_allocation(
+    mode: Option<&str>, declared: (i64, i64), net: i64, expected: i64,
+    actual: Option<WasteSplit>,
+) -> Result<Option<(i64, i64)>, WasteBinError> {
+    let fixed = match mode {
+        Some("clean") => Some((net, 0)),
+        Some("film") => Some((0, net)),
+        None if declared == (0, 0) && actual.is_none() => return Ok(None),
+        Some("mixed") | None if declared.0.checked_add(declared.1) == Some(net)
+            && expected == net => Some(declared),
+        Some("mixed") | None => None,
+        _ => return Err(WasteBinError::InvalidInput),
+    };
+    if let Some(actual) = actual {
+        let pair = split_units(actual)?;
+        if pair.0.checked_add(pair.1) != Some(net) || fixed.is_some_and(|f| f != pair)
+            || (mode.is_none() && declared == (0, 0))
+        {
+            return Err(WasteBinError::InvalidInput);
+        }
+        Ok(Some(pair))
+    } else {
+        fixed.map(Some).ok_or(WasteBinError::InvalidInput)
+    }
+}
+
+#[test]
+fn waste_bin_modes_preserve_mass_without_guessing_a_discrepancy() {
+    let allocate = |mode, net, actual| receipt_allocation(mode, (12_000_000, 8_000_000), net, 20_000_000, actual);
+    assert_eq!(allocate(Some("mixed"), 20_000_000, None), Ok(Some((12_000_000, 8_000_000))));
+    assert!(allocate(Some("mixed"), 19_500_000, None).is_err());
+    let pair = Some(WasteSplit { clean_kg: 11.5, film_kg: 8.0 });
+    assert_eq!(allocate(Some("mixed"), 19_500_000, pair), Ok(Some((11_500_000, 8_000_000))));
+    assert!(allocate(Some("mixed"), 19_499_999, pair).is_err());
+    assert!(allocate(Some("film"), 19_500_000, pair).is_err());
+    assert_eq!(allocate(Some("clean"), 12, None), Ok(Some((12, 0))));
+    assert_eq!(allocate(Some("film"), 8, None), Ok(Some((0, 8))));
+    assert_eq!(receipt_allocation(None, (0,0), 15, 15, None), Ok(None));
+    assert!(receipt_allocation(None, (0,0), 19_500_000, 15, pair).is_err());
 }
 
 fn new_id() -> String {
@@ -192,18 +241,6 @@ async fn lock_bins(db: &mut PgConnection, codes: &[String]) -> Result<Vec<Bin>, 
     Ok(rows)
 }
 
-async fn open_cycle_id(
-    db: &mut PgConnection,
-    apparatus: &str,
-) -> Result<Option<String>, WasteBinError> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM mini_waste_bin_cycles WHERE apparatus_id = $1 AND sealed_at IS NULL",
-    )
-    .bind(apparatus)
-    .fetch_optional(db)
-    .await?)
-}
-
 async fn create_cycle(
     db: &mut PgConnection,
     code: &str,
@@ -212,8 +249,8 @@ async fn create_cycle(
 ) -> Result<String, WasteBinError> {
     let id = new_id();
     sqlx::query(
-        "INSERT INTO mini_waste_bin_cycles(id, bin_code, apparatus_id, opened_by_role, opened_by_ref, opened_by_display_name)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO mini_waste_bin_cycles(id, bin_code, apparatus_id, opened_by_role, opened_by_ref, opened_by_display_name, waste_mode)
+         SELECT $1, code, $3, $4, $5, $6, waste_mode FROM mini_waste_bins WHERE code=$2",
     )
     .bind(&id)
     .bind(code)
@@ -392,27 +429,21 @@ impl PostgresWasteBinStore {
         let apparatus = identity(apparatus)?;
         let mut tx = self.pool.begin().await?;
         lock_apparatus(&mut tx, apparatus).await?;
-        let cycle_id = match actor {
-            Some(_) => access::open_cycle(&mut tx, apparatus).await?,
-            None => open_cycle_id(&mut tx, apparatus).await?,
-        };
-        let bin = match cycle_id {
-            Some(id) => {
-                let cycle = read::load_cycle(&mut tx, &id).await?;
-                let summary = read::load_bin(&mut tx, &cycle.bin_code)
-                    .await?
-                    .snapshot("open", cycle.snapshot(&mut tx, true).await?);
-                if actor.is_some() {
-                    operator_snapshot(summary)
-                } else {
-                    summary
-                }
-            }
-            None => Value::Null,
-        };
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM mini_waste_bin_cycles WHERE apparatus_id=$1 AND sealed_at IS NULL
+             ORDER BY waste_mode, id",
+        ).bind(apparatus).fetch_all(&mut *tx).await?;
+        let mut bins = Vec::new();
+        for id in ids {
+            let cycle = read::load_cycle(&mut tx, &id).await?;
+            let bin = read::load_bin(&mut tx, &cycle.bin_code).await?;
+            if actor.is_some() && !cycle.allows(&bin) { continue; }
+            let snapshot = bin.snapshot("open", cycle.snapshot(&mut tx, true).await?);
+            bins.push(if actor.is_some() { operator_snapshot(snapshot) } else { snapshot });
+        }
         let pending = read::pending_entries(&mut tx, apparatus, actor).await?;
         tx.commit().await?;
-        Ok(json!({"bin": bin, "pending": pending}))
+        Ok(json!({"bin": bins.first(), "bins": bins, "pending": pending}))
     }
 
     pub async fn assign(
@@ -474,7 +505,7 @@ impl PostgresWasteBinStore {
                 .iter()
                 .find(|bin| bin.code == *next)
                 .ok_or(WasteBinError::NotFound)?;
-            if !replacement.allows(&apparatus) {
+            if !replacement.allows(&apparatus) || replacement.waste_mode != old.waste_mode {
                 return Err(WasteBinError::Forbidden);
             }
         }
@@ -540,6 +571,15 @@ impl PostgresWasteBinStore {
     }
 
     pub async fn receive_with_expected(
+        &self, raw_code: &str, cycle_id: &str, warehouse_id: &str, gross_kg: f64,
+        measurement_source: &str, note: &str, actor: &QueueActionActor,
+        checked_expected_kg: Option<f64>,
+    ) -> Result<Value, WasteBinError> {
+        self.receive_materials(raw_code, cycle_id, warehouse_id, gross_kg, measurement_source,
+            note, actor, checked_expected_kg, None, None).await
+    }
+
+    pub async fn receive_materials(
         &self,
         raw_code: &str,
         cycle_id: &str,
@@ -549,6 +589,8 @@ impl PostgresWasteBinStore {
         note: &str,
         actor: &QueueActionActor,
         checked_expected_kg: Option<f64>,
+        checked_split: Option<WasteSplit>,
+        actual_split: Option<WasteSplit>,
     ) -> Result<Value, WasteBinError> {
         receiver(actor)?;
         let code = code(raw_code)?;
@@ -570,8 +612,21 @@ impl PostgresWasteBinStore {
         if checked_expected.is_some_and(|checked| checked != expected) {
             return Err(WasteBinError::ExpectedWeightChanged);
         }
+        let net = gross.checked_sub(bin.tare_units).filter(|n| *n >= 0)
+            .ok_or(WasteBinError::InvalidInput)?;
+        let measured = (cycle.clean_units.unwrap_or(0), cycle.film_units.unwrap_or(0));
+        if let Some(checked) = checked_split {
+            if split_units(checked)? != measured {
+                return Err(WasteBinError::ExpectedWeightChanged);
+            }
+        }
+        let allocation = receipt_allocation(
+            cycle.waste_mode.as_deref(), measured, net, expected, actual_split,
+        )?;
+        let (clean, film) = allocation.unzip();
         if let Some(receipt) = cycle.receipt()? {
             if receipt.gross_units != gross
+                || (receipt.clean_units, receipt.film_units) != (clean, film)
                 || receipt.measurement_source != measurement_source
                 || receipt.note != note
                 || receipt.received_by_ref != actor.ref_
@@ -580,10 +635,6 @@ impl PostgresWasteBinStore {
                 return Err(WasteBinError::Conflict);
             }
         } else {
-            let net = gross
-                .checked_sub(bin.tare_units)
-                .filter(|n| *n >= 0)
-                .ok_or(WasteBinError::InvalidInput)?;
             if (net - expected).abs() > bin.tolerance_units && note.is_empty() {
                 return Err(WasteBinError::DiscrepancyNoteRequired);
             }
@@ -594,8 +645,9 @@ impl PostgresWasteBinStore {
             }
             sqlx::query(
                 "INSERT INTO mini_waste_bin_receipts(cycle_id, gross_units, tare_units, expected_units,
-                    tolerance_units, measurement_source, note, received_by_ref, received_by_display_name)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                    tolerance_units, measurement_source, note, received_by_ref, received_by_display_name,
+                    clean_units, film_units)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(cycle_id)
             .bind(gross)
@@ -606,6 +658,7 @@ impl PostgresWasteBinStore {
             .bind(note)
             .bind(&actor.ref_)
             .bind(&actor.display_name)
+            .bind(clean).bind(film)
             .execute(&mut *tx)
             .await?;
             warehouse::stock_receipt(&mut tx, cycle_id, &warehouse, actor).await?;

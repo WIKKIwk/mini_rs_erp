@@ -3,13 +3,14 @@ use super::*;
 use std::collections::HashMap;
 
 pub(super) const BINS: &str = r#"
-    SELECT b.code, b.name, b.tare_units, b.tolerance_units,
+    SELECT b.code, b.name, b.waste_mode, b.tare_units, b.tolerance_units,
         ARRAY(SELECT a.apparatus_id FROM mini_waste_bin_apparatuses a
               WHERE a.bin_code = b.code ORDER BY a.apparatus_id COLLATE "C") AS apparatus_ids
     FROM mini_waste_bins b"#;
 
 const CYCLES: &str = "
-    SELECT c.id, c.bin_code, c.apparatus_id,
+    SELECT c.id, c.bin_code, c.apparatus_id, c.waste_mode,
+        m.clean_units, m.film_units,
         COALESCE((SELECT name FROM mini_apparatus WHERE id = c.apparatus_id), c.apparatus_id) AS apparatus_name,
         EXTRACT(EPOCH FROM c.opened_at)::bigint AS opened_at_unix,
         c.opened_by_role, c.opened_by_ref, c.opened_by_display_name,
@@ -23,6 +24,7 @@ const CYCLES: &str = "
         c.reset_by_ref, c.reset_by_display_name,
         CASE WHEN r.cycle_id IS NOT NULL THEN
             jsonb_build_object('gross_units', r.gross_units, 'tare_units', r.tare_units,
+                'clean_units', r.clean_units, 'film_units', r.film_units,
                 'expected_units', r.expected_units, 'tolerance_units', r.tolerance_units,
                 'measurement_source', r.measurement_source, 'note', r.note,
                 'received_by_ref', r.received_by_ref, 'received_by_display_name', r.received_by_display_name,
@@ -32,11 +34,15 @@ const CYCLES: &str = "
                 'stocked_at_unix', EXTRACT(EPOCH FROM w.stocked_at)::bigint)
         END AS receipt_payload
     FROM mini_waste_bin_cycles c
+    LEFT JOIN mini_waste_cycle_materials m ON m.cycle_id=c.id
     LEFT JOIN mini_waste_bin_receipts r ON r.cycle_id = c.id
     LEFT JOIN mini_waste_warehouse_receipts w ON w.cycle_id = c.id";
 
 #[derive(sqlx::FromRow)]
 pub(super) struct Cycle {
+    pub waste_mode: Option<String>,
+    pub clean_units: Option<i64>,
+    pub film_units: Option<i64>,
     pub id: String,
     pub bin_code: String,
     pub apparatus_id: String,
@@ -59,6 +65,8 @@ pub(super) struct Cycle {
 
 #[derive(serde::Deserialize)]
 pub(super) struct Receipt {
+    pub clean_units: Option<i64>,
+    pub film_units: Option<i64>,
     pub gross_units: i64,
     pub tare_units: i64,
     pub expected_units: i64,
@@ -82,6 +90,8 @@ impl Receipt {
             "gross_kg": erp_quantity_from_units(self.gross_units),
             "tare_kg": erp_quantity_from_units(self.tare_units),
             "net_kg": erp_quantity_from_units(net),
+            "clean_kg": self.clean_units.map(erp_quantity_from_units),
+            "film_kg": self.film_units.map(erp_quantity_from_units),
             "expected_kg": erp_quantity_from_units(self.expected_units),
             "difference_kg": erp_quantity_from_units(difference),
             "outside_tolerance": difference.abs() > self.tolerance_units,
@@ -152,6 +162,9 @@ impl Cycle {
             "sealed_by_display_name": self.sealed_by_display_name,
             "sealed_on_receipt": self.sealed_on_receipt,
             "expected_kg": erp_quantity_from_units(self.visible_units),
+            "waste_mode": self.waste_mode,
+            "clean_kg": self.clean_units.map(erp_quantity_from_units),
+            "film_kg": self.film_units.map(erp_quantity_from_units),
             "receipt": self.receipt()?.map(|receipt| receipt.snapshot()),
             "reset_at_unix": self.reset_at_unix,
             "reset_by_ref": self.reset_by_ref,

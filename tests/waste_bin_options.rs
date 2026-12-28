@@ -203,6 +203,19 @@ async fn receiver_can_configure_bins_with_apparatuses_and_no_operator_selection(
     let (status, error) = call(&router, REGISTER, &receiver, Some(input.clone())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error["code"], "waste_access_invalid");
+    let catalog = apparatus_options["apparatuses"].as_array().unwrap();
+    let eligible = catalog.iter().find(|o| o["split_waste"] == true).unwrap();
+    assert!(catalog.iter().any(|o| o["id"] == CUT && o["split_waste"] == false));
+    let mut typed = input.clone();
+    for mode in ["mixed", "clean", "film"] {
+        typed["waste_mode"] = json!(mode);
+        typed["apparatus_ids"] = json!([eligible["id"], CUT]);
+        assert_eq!(call(&router, REGISTER, &receiver, Some(typed.clone())).await.0, StatusCode::BAD_REQUEST);
+        typed["apparatus_ids"] = json!([eligible["id"]]);
+        assert_eq!(call(&router, REGISTER, &worker, Some(typed.clone())).await.0, StatusCode::FORBIDDEN);
+        // Only valid receiver requests can reach the absent verification store.
+        assert_eq!(call(&router, REGISTER, &receiver, Some(typed.clone())).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
     input["apparatus_ids"] = json!([CUT, OTHER_CUT]);
     // In verification mode the store is absent after the valid access checks.
     assert_eq!(

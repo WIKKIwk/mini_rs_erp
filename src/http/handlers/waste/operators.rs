@@ -23,6 +23,7 @@ pub(super) struct ApparatusOption {
     name: String,
     #[serde(skip)]
     is_cutting: bool,
+    split_waste: bool,
 }
 
 #[derive(Serialize)]
@@ -72,6 +73,7 @@ pub(super) async fn apparatus_options(state: &AppState) -> Result<Vec<ApparatusO
         .map(|configuration| ApparatusOption {
             id: configuration.runtime.apparatus_id.to_string(),
             name: configuration.runtime.display.display_name.clone(),
+            split_waste: crate::core::production_map::WasteSplit::supports(&configuration),
             is_cutting: configuration.runtime.execution_profile.operation
                 == ExecutionOperation::Cut,
         })
@@ -250,6 +252,7 @@ pub(super) async fn catalog(state: &AppState) -> Result<Catalog, ApiError> {
 pub(super) async fn validate_apparatuses(
     state: &AppState,
     ids: &[String],
+    mode: Option<&str>,
 ) -> Result<(), ApiError> {
     if !(1..=128).contains(&ids.len()) {
         return Err(access_error());
@@ -257,7 +260,7 @@ pub(super) async fn validate_apparatuses(
     let options = apparatus_options(state).await?;
     if ids
         .iter()
-        .any(|id| !options.iter().any(|option| option.id == id.trim()))
+        .any(|id| !options.iter().any(|option| option.id == id.trim() && (mode.is_none() || option.split_waste)))
     {
         return Err(access_error());
     }

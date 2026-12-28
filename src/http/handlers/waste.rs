@@ -431,6 +431,7 @@ struct RegisterRequest {
     tolerance_kg: Option<f64>,
     name: String,
     apparatus_ids: Vec<String>,
+    waste_mode: Option<String>,
     #[serde(rename = "operators")]
     _legacy_operators: Option<serde::de::IgnoredAny>,
 }
@@ -444,8 +445,9 @@ async fn register(
     let access = WasteBinAccessInput {
         name: input.name,
         apparatus_ids: input.apparatus_ids,
+        waste_mode: input.waste_mode,
     };
-    operators::validate_apparatuses(&state, &access.apparatus_ids).await?;
+    operators::validate_apparatuses(&state, &access.apparatus_ids, access.waste_mode.as_deref()).await?;
     result(
         store(&state)?
             .register(
@@ -467,6 +469,7 @@ struct ConfigureRequest {
     tolerance_kg: Option<f64>,
     name: String,
     apparatus_ids: Vec<String>,
+    waste_mode: Option<String>,
     #[serde(rename = "operators")]
     _legacy_operators: Option<serde::de::IgnoredAny>,
 }
@@ -480,8 +483,9 @@ async fn configure(
     let access = WasteBinAccessInput {
         name: input.name,
         apparatus_ids: input.apparatus_ids,
+        waste_mode: input.waste_mode,
     };
-    operators::validate_apparatuses(&state, &access.apparatus_ids).await?;
+    operators::validate_apparatuses(&state, &access.apparatus_ids, access.waste_mode.as_deref()).await?;
     result(
         store(&state)?
             .configure(
@@ -597,6 +601,8 @@ struct ReceiveRequest {
     warehouse_id: String,
     gross_kg: f64,
     checked_expected_kg: Option<f64>,
+    checked_split: Option<crate::core::production_map::WasteSplit>,
+    actual_split: Option<crate::core::production_map::WasteSplit>,
     measurement_source: String,
     #[serde(default)]
     note: String,
@@ -611,7 +617,7 @@ async fn receive(
     warehouse_credit(
         &state,
         store(&state)?
-            .receive_with_expected(
+            .receive_materials(
                 &input.code,
                 &input.cycle_id,
                 &input.warehouse_id,
@@ -620,6 +626,8 @@ async fn receive(
                 &input.note,
                 &actor,
                 input.checked_expected_kg,
+                input.checked_split,
+                input.actual_split,
             )
             .await,
     )

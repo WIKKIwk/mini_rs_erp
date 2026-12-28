@@ -64,6 +64,7 @@ impl PostgresWasteBinStore {
                 'id', w.id,
                 'warehouse', w.name,
                 'on_hand_kg', COALESCE(stock.on_hand_kg, 0),
+                'clean_kg', stock.clean_kg, 'film_kg', stock.film_kg, 'other_kg', stock.other_kg,
                 'receipt_count', COALESCE(stock.receipt_count, 0)
              )
              FROM mini_warehouses w

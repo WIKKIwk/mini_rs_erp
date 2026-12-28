@@ -680,6 +680,7 @@ async fn postgres_unsaved_issue_waste_survives_order_and_closed_history_reads() 
                 ..actor()
             };
             let access = WasteBinAccessInput {
+                waste_mode: None,
                 name: "Smenalar uchun quti".into(),
                 apparatus_ids: vec![CUT.into()],
             };
@@ -693,6 +694,7 @@ async fn postgres_unsaved_issue_waste_survives_order_and_closed_history_reads() 
             Some(active["cycle"]["id"].as_str().unwrap().to_owned())
         } else {
             let access = WasteBinAccessInput {
+                waste_mode: None,
                 name: "Rezka chiqindisi".into(),
                 apparatus_ids: vec![CUT.into()],
             };
