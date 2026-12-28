@@ -238,12 +238,26 @@ impl Balance {
         }
     }
 
-    pub(crate) fn check(self) -> Result<Option<Value>, ProductionMapError> {
+    pub(crate) fn check(self, order: &str) -> Result<Option<Value>, ProductionMapError> {
+        let exempt = std::env::var("MINI_ERP_REZKA_NET_LIMIT_EXEMPT_ORDER_ID").ok();
+        self.check_with_exemption(order, exempt.as_deref())
+    }
+
+    fn check_with_exemption(
+        self,
+        order: &str,
+        exempt: Option<&str>,
+    ) -> Result<Option<Value>, ProductionMapError> {
         // Meter-only historical inputs have no trustworthy kg limit.
         if self.inputs.len() != self.sources.len() {
             if self.require_input {
                 return Err(ProductionMapError::WipMoveDenied);
             }
+            return Ok(None);
+        }
+        // An explicit server-side exception only skips the kg cap and forecast.
+        // The meter limit and mandatory WIP source checks still apply.
+        if !self.meters && !order.is_empty() && exempt == Some(order) {
             return Ok(None);
         }
         let input: i128 = self.inputs.values().map(|&n| i128::from(n)).sum();
@@ -296,6 +310,48 @@ impl Balance {
         {
             self.opening(batch);
         }
-        self.check()
+        self.check(order)
+    }
+}
+
+#[cfg(test)]
+mod exemption_tests {
+    use super::*;
+
+    fn balance(meters: bool) -> Balance {
+        Balance {
+            sources: BTreeSet::from(["input".into()]),
+            inputs: BTreeMap::from([("input".into(), 10_000_000)]),
+            outputs: BTreeMap::from([("roll".into(), (11_000_000, true))]),
+            frames: 1,
+            meters,
+            requested: 11_000_000,
+            require_input: false,
+        }
+    }
+
+    #[test]
+    fn only_exact_rezka_order_ignores_the_net_limit() {
+        let order = "zakaz-0767";
+        let exempt = Some(order);
+        assert_eq!(balance(false).check_with_exemption(order, exempt).unwrap(), None);
+        for (id, setting, meters) in [
+            (order, None, false),
+            ("zakaz-0766", exempt, false),
+            (order, exempt, true),
+            ("", Some(""), false),
+        ] {
+            assert!(matches!(
+                balance(meters).check_with_exemption(id, setting),
+                Err(ProductionMapError::WipOutputLimit { .. })
+            ));
+        }
+        let mut missing = balance(false);
+        missing.require_input = true;
+        missing.inputs.clear();
+        assert!(matches!(
+            missing.check_with_exemption(order, exempt),
+            Err(ProductionMapError::WipMoveDenied)
+        ));
     }
 }

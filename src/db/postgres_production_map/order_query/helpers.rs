@@ -529,5 +529,5 @@ pub(super) async fn check_rezka_balance_tx(
     for row in rows {
         balance.existing(&progress_batch_from_row(row)?);
     }
-    balance.check()
+    balance.check(order)
 }
