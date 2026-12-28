@@ -5809,6 +5809,46 @@ fn test_progress_batch(
 }
 
 #[tokio::test]
+async fn waste_split_correction_preserves_totals_and_revision_on_denial() {
+    let store = Arc::new(MemoryProductionMapStore::new());
+    let service = default_service_with_store(store.clone()).await;
+    let actor = QueueActionActor { role: "aparatchi".into(), ref_: "worker".into(), display_name: "Worker".into() };
+    let mut batch = test_progress_batch("split", "order", LAMINATION_1_ID, "qr", OrderProgressBatchWipStatus::Waiting, "");
+    batch.worker_ref = actor.ref_.clone();
+    batch.produced_qty = 10.0;
+    batch.uom = "m".into();
+    batch.lamination_print_leftover_rolls = Some(0.0);
+    batch.payload_json = serde_json::json!({"waste_split":{"clean_kg":1.0,"film_kg":0.0}});
+    store.put_order_progress_batch(batch.clone()).await.unwrap();
+    let mut request = serde_json::to_value(&batch).unwrap();
+    request["expected_revision"] = 1.into();
+    request["reason"] = "Tarozi".into();
+    request["waste_split"] = serde_json::json!({"clean_kg":0.0,"film_kg":2.75});
+    let correct = |value| service.correct_progress_batch(serde_json::from_value(value).unwrap(), &actor);
+    for field in ["total_waste", "rezka_edge_waste", "negative"] {
+        let mut invalid = request.clone();
+        if field == "negative" {
+            invalid["waste_split"]["clean_kg"] = (-1).into();
+        } else {
+            invalid[field] = 2.into();
+        }
+        assert_eq!(correct(invalid).await.unwrap_err(), ProductionMapError::ProgressInputInvalid);
+        assert_eq!(store.progress_batch("split").await.unwrap().unwrap(), batch);
+    }
+    let corrected = correct(request.clone()).await.unwrap();
+    assert_eq!(corrected.payload_json["waste_split"], request["waste_split"]);
+    assert_eq!(corrected.total_waste, None);
+    assert_eq!(corrected.revision, 2);
+    let history = store.progress_batch_correction_records().await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].old_values["payload_json"]["waste_split"], batch.payload_json["waste_split"]);
+    assert_eq!(history[0].new_values["payload_json"]["waste_split"], request["waste_split"]);
+    assert_eq!(correct(request.clone()).await.unwrap_err(), ProductionMapError::ProgressBatchCorrectionConflict);
+    request["expected_revision"] = 2.into();
+    assert_eq!(correct(request).await.unwrap_err(), ProductionMapError::ProgressBatchCorrectionUnchanged);
+}
+
+#[tokio::test]
 async fn progress_batch_correction_updates_owned_waiting_batch_with_revision() {
     let store = std::sync::Arc::new(MemoryProductionMapStore::new());
     let service = default_service_with_store(store.clone()).await;
@@ -5836,6 +5876,7 @@ async fn progress_batch_correction_updates_owned_waiting_batch_with_revision() {
     let corrected = service
         .correct_progress_batch(
             ProgressBatchCorrectionInput {
+                waste_split: None,
                 batch_id: "batch-correction".to_string(),
                 expected_revision: 1,
                 produced_qty: 12.5,
@@ -5871,6 +5912,7 @@ async fn progress_batch_correction_updates_owned_waiting_batch_with_revision() {
     let stale = service
         .correct_progress_batch(
             ProgressBatchCorrectionInput {
+                waste_split: None,
                 batch_id: "batch-correction".to_string(),
                 expected_revision: 1,
                 produced_qty: 13.0,
@@ -5921,6 +5963,7 @@ async fn progress_batch_correction_rejects_in_use_or_other_workers_batch() {
         .await
         .expect("seed in-use batch");
     let input = ProgressBatchCorrectionInput {
+        waste_split: None,
         batch_id: "batch-in-use-correction".to_string(),
         expected_revision: 1,
         produced_qty: 2.0,

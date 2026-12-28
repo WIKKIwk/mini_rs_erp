@@ -130,8 +130,8 @@ pub(crate) async fn record_production_waste(
     let assigned_cycle = cycle_id.filter(|_| unrecorded > 0);
     sqlx::query(
         "UPDATE mini_waste_bin_entries SET units=$2, cycle_id=$3,
-            assigned_at=CASE WHEN $3 IS NULL THEN NULL ELSE now() END,
-            assigned_by_ref=CASE WHEN $3 IS NULL THEN NULL ELSE $4 END WHERE id=$1",
+            assigned_at=CASE WHEN $3::text IS NULL THEN NULL ELSE now() END,
+            assigned_by_ref=CASE WHEN $3::text IS NULL THEN NULL ELSE $4 END WHERE id=$1",
     )
     .bind(entry_id)
     .bind(unrecorded)
@@ -139,6 +139,106 @@ pub(crate) async fn record_production_waste(
     .bind(&entry.actor.ref_)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+// Called only after the optimistic batch update succeeded, in the same transaction.
+// Event rows are immutable. Their identity and timestamp anchor both corrected entries.
+pub(crate) async fn correct_split(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &crate::core::production_map::OrderProgressBatch,
+    split: crate::core::production_map::WasteSplit,
+) -> Result<(), WasteBinError> {
+    let db = &mut **tx;
+    lock_apparatus(db, &batch.apparatus).await?;
+    let events: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT event_id, worker_role, worker_ref, worker_display_name
+         FROM mini_order_progress_events
+         WHERE batch_id=$1 AND order_id=$2 AND session_id=$3 AND canonical_apparatus_id=$4
+           AND jsonb_typeof(payload_json->'waste_split')='object' LIMIT 2",
+    )
+    .bind(&batch.batch_id).bind(&batch.order_id).bind(&batch.session_id).bind(&batch.apparatus)
+    .fetch_all(&mut *db).await?;
+    let [(event_id, role, worker, name)] = events.as_slice() else {
+        return Err(WasteBinError::Conflict);
+    };
+    let actor = QueueActionActor { role: role.clone(), ref_: worker.clone(), display_name: name.clone() };
+    let previous: crate::core::production_map::WasteSplit =
+        serde_json::from_value(batch.payload_json["waste_split"].clone())
+            .map_err(|_| WasteBinError::Conflict)?;
+    let mut changes = Vec::new();
+    let mut report_cycle = None;
+    for (kind, label, old, kg) in [
+        ("clean", "Toza atxot", previous.clean_kg, split.clean_kg),
+        ("film", "Plyonka atxot", previous.film_kg, split.film_kg),
+    ] {
+        let request = format!("{kind}:progress:{event_id}");
+        let existing: Option<(String, i64, Option<String>, bool)> = sqlx::query_as(
+            "SELECT e.id, e.reported_units, e.cycle_id, c.sealed_at IS NOT NULL
+             FROM mini_waste_bin_entries e LEFT JOIN mini_waste_bin_cycles c ON c.id=e.cycle_id
+             WHERE e.origin='production' AND e.actor_role=$1 AND e.actor_ref=$2
+               AND e.request_id=$3 AND e.waste_kind=$4 AND e.order_id=$5 AND e.apparatus_id=$6
+             FOR UPDATE OF e",
+        )
+        .bind(role).bind(worker).bind(&request).bind(kind).bind(&batch.order_id).bind(&batch.apparatus)
+        .fetch_optional(&mut *db).await?;
+        if existing.as_ref().is_some_and(|r| r.3) {
+            return Err(WasteBinError::Forbidden);
+        }
+        if existing.as_ref().map_or(0, |r| r.1) != units(old)? {
+            return Err(WasteBinError::Conflict);
+        }
+        if let Some((_, _, Some(cycle), _)) = &existing {
+            report_cycle = Some(cycle.clone());
+        }
+        changes.push((kind, label, kg, request, existing));
+    }
+    // Validate both entries first. Release their allocations before claiming deposits again.
+    for (_, _, _, _, existing) in &changes {
+        if let Some((id, ..)) = existing {
+            sqlx::query("DELETE FROM mini_waste_bin_manual_coverage WHERE report_id=$1")
+                .bind(id).execute(&mut *db).await?;
+        }
+    }
+    for (kind, label, kg, request, existing) in changes {
+        let reported = units(kg)?;
+        let reason = format!("{label} · Ishlab chiqarish hisoboti");
+        let id = if let Some((id, ..)) = existing {
+            id
+        } else {
+            if reported == 0 { continue; }
+            let id = new_id();
+            sqlx::query(
+                "INSERT INTO mini_waste_bin_entries
+                    (id, origin, request_id, apparatus_id, order_id, session_id, reported_units, units,
+                     reconcile_manual, reason, actor_role, actor_ref, actor_display_name, waste_kind, created_at)
+                 SELECT $1,'production',$2,canonical_apparatus_id,order_id,session_id,$3,0,
+                        true,$4,worker_role,worker_ref,worker_display_name,$5,created_at
+                 FROM mini_order_progress_events WHERE event_id=$6",
+            )
+            .bind(&id).bind(&request).bind(reported).bind(&reason).bind(kind).bind(event_id)
+            .execute(&mut *db).await?;
+            id
+        };
+        let entry = WasteEntry {
+            request_id: &request, apparatus_id: &batch.apparatus, order_id: &batch.order_id,
+            session_id: Some(&batch.session_id), kg, waste_kind: Some(kind),
+            reason: &reason, actor: &actor, reconcile_manual: true,
+        };
+        let remaining = if reported == 0 { 0 } else {
+            cover_manual(db, &id, entry, reported).await?
+        };
+        // Keep reclassified weight in the original open bin. Without one the
+        // new balance stays pending, never assigned to an unrelated later bin.
+        let cycle = report_cycle.as_deref().filter(|_| remaining > 0);
+        sqlx::query(
+            "UPDATE mini_waste_bin_entries SET reported_units=$2, units=$3, cycle_id=$4,
+                    reconcile_manual=true, assigned_at=CASE WHEN $4::text IS NULL THEN NULL ELSE COALESCE(assigned_at, now()) END,
+                    assigned_by_ref=CASE WHEN $4::text IS NULL THEN NULL ELSE COALESCE(assigned_by_ref,actor_ref) END
+             WHERE id=$1",
+        )
+        .bind(id).bind(reported).bind(remaining).bind(cycle).execute(&mut *db).await?;
+    }
     Ok(())
 }
 

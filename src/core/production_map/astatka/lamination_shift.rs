@@ -7,6 +7,24 @@ fn default_report_action() -> queue_state::ApparatusQueueAction {
     queue_state::ApparatusQueueAction::Pause
 }
 
+// A productive shift pause writes the measurements on the shift report alone.
+// Zero-output handoff needs them for validation before the queue counters are cleared.
+fn queue_waste_split(
+    completing: bool,
+    zero_output: bool,
+    split: Option<crate::core::production_map::WasteSplit>,
+) -> Option<crate::core::production_map::WasteSplit> {
+    if completing || zero_output { split } else { None }
+}
+
+#[test]
+fn waste_split_shift_output_belongs_only_to_astatka() {
+    let split = Some(crate::core::production_map::WasteSplit { clean_kg: 1.25, film_kg: 2.75 });
+    assert_eq!(queue_waste_split(false, false, split), None);
+    assert_eq!(queue_waste_split(false, true, split), split);
+    assert_eq!(queue_waste_split(true, false, split), split);
+}
+
 fn is_shift_report(action: &queue_state::ApparatusQueueAction) -> bool {
     *action == queue_state::ApparatusQueueAction::Pause
 }
@@ -381,7 +399,7 @@ impl ProductionMapService {
                 lamination_layer_dispositions_attached: completing,
                 lamination_print_leftover_rolls: Some(input.lamination_print_leftover_rolls),
                 lamination_film_leftover_rolls: Some(input.lamination_film_leftover_rolls),
-                waste_split: input.waste_split,
+                waste_split: queue_waste_split(completing, zero_output, input.waste_split),
                 total_waste: input.total_waste,
                 description: input.description.clone(),
                 ..Default::default()

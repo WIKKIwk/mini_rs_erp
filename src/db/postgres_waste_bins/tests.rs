@@ -60,6 +60,7 @@ async fn waste_bin_lifecycle() {
     for migration in [
         include_str!("../../../migrations/postgres/0040_laminatsiya_astatka_reports.sql"),
         include_str!("../../../migrations/postgres/0269_production_waste_split.sql"),
+        include_str!("../../../migrations/postgres/0270_split_waste_accounting.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut *init).await.unwrap();
     }
@@ -166,6 +167,63 @@ async fn waste_bin_lifecycle() {
             .unwrap()["status"],
         "sealed"
     );
+
+    // A manual 5 kg deposit is covered once, even across two materials and a retry.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO mini_waste_bin_entries
+        (id,origin,request_id,apparatus_id,order_id,session_id,reported_units,units,
+         reconcile_manual,reason,actor_role,actor_ref,actor_display_name)
+        VALUES ('old','manual','old',$1,'split','shift',5000000,5000000,false,'old','aparatchi','Vali','Vali')")
+        .bind(BOSMA).execute(&mut *tx).await.unwrap();
+    for _ in 0..2 {
+        for (kind, kg) in [("clean", 2.0), ("film", 4.0)] {
+            let entry = WasteEntry {
+                request_id: &format!("{kind}:progress:split"),
+                apparatus_id: BOSMA, order_id: "split", session_id: Some("shift"),
+                kg, waste_kind: Some(kind), reason: kind, actor: &vali, reconcile_manual: true,
+            };
+            record_production_waste(&mut tx, &entry).await.unwrap();
+        }
+    }
+    let amounts: Vec<(String,i64)> = sqlx::query_as(
+        "SELECT waste_kind, accounting_units FROM mini_waste_accounting
+         WHERE order_id='split' AND accounting_units>0 ORDER BY waste_kind")
+        .fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(amounts, vec![("clean".into(),2_000_000), ("film".into(),4_000_000)]);
+    let recorded: i64 = sqlx::query_scalar("SELECT sum(units)::bigint FROM mini_waste_bin_entries WHERE order_id='split'")
+        .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(recorded, 6_000_000);
+    use crate::core::production_map::{OrderProgressBatch, WasteSplit};
+    sqlx::query("CREATE TEMP TABLE mini_order_progress_events ON COMMIT DROP AS
+        SELECT 'split'::text event_id, 'roll'::text batch_id, 'split'::text order_id, 'shift'::text session_id,
+          $1::text canonical_apparatus_id, 'aparatchi'::text worker_role, 'Vali'::text worker_ref,
+          'Vali'::text worker_display_name, jsonb_build_object('waste_split','{}'::jsonb) payload_json, now() created_at")
+        .bind(BOSMA).execute(&mut *tx).await.unwrap();
+    let mut batch: OrderProgressBatch = serde_json::from_value(json!({
+        "batch_id":"roll","session_id":"shift","started_at_unix":1,"completed_at_unix":2,
+        "apparatus":BOSMA,"order_id":"split","action":"complete","status":"completed",
+        "produced_qty":100,"uom":"m","qr_payload":"roll","label_item_code":"item","label_item_name":"Item",
+        "executor_name":"Vali","worker_role":"aparatchi","worker_ref":"Vali","worker_display_name":"Vali",
+        "wip_status":"waiting","payload_json":{"waste_split":{"clean_kg":2.0,"film_kg":4.0}}
+    })).unwrap();
+    let changed = WasteSplit { clean_kg: 0.0, film_kg: 7.0 };
+    correct_split(&mut tx, &batch, changed).await.unwrap();
+    let remainder: i64 = sqlx::query_scalar("SELECT units FROM mini_waste_bin_entries WHERE request_id='film:progress:split'")
+        .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(remainder, 2_000_000);
+    batch.payload_json["waste_split"] = json!(changed);
+    sqlx::query("INSERT INTO mini_waste_bin_cycles
+        (id, bin_code, apparatus_id, opened_by_ref, opened_by_display_name, expected_units, sealed_at, sealed_by_ref, sealed_by_display_name)
+        VALUES ('closed-split', 'OLD-EMPTY', $1, 'Vali', 'Vali', 2000000, now(), 'Vali', 'Vali')")
+        .bind(BOSMA).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE mini_waste_bin_entries SET cycle_id='closed-split', assigned_at=now(), assigned_by_ref='Vali'
+        WHERE request_id='film:progress:split'").execute(&mut *tx).await.unwrap();
+    assert_eq!(correct_split(&mut tx, &batch, WasteSplit { clean_kg: 1.0, film_kg: 1.0 }).await,
+        Err(WasteBinError::Forbidden));
+    let covered: i64 = sqlx::query_scalar("SELECT sum(units)::bigint FROM mini_waste_bin_manual_coverage WHERE manual_entry_id='old'")
+        .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(covered, 5_000_000);
+    tx.rollback().await.unwrap();
 
     let first_bin = store
         .register("first-registration", 5.0, Some(0.5), &access, &receiver)

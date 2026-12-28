@@ -293,11 +293,11 @@ impl PostgresWasteBinStore {
                 'reference', e.order_id,
                 'detail', COALESCE(a.name, e.apparatus_id),
                 'waste_kind', e.waste_kind, 'reason', e.reason,
-                'quantity', e.units::numeric / 1000000,
+                'quantity', e.accounting_units::numeric / 1000000,
                 'recorded_at', floor(EXTRACT(EPOCH FROM e.created_at))::bigint)
-             FROM mini_waste_bin_entries e
+             FROM mini_waste_accounting e
              LEFT JOIN mini_apparatus a ON a.id=e.apparatus_id
-             WHERE e.actor_role=$1 AND e.actor_ref=$2 AND e.units>0
+             WHERE e.actor_role=$1 AND e.actor_ref=$2 AND e.accounting_units>0
                AND e.created_at >= ($3::text::date::timestamp AT TIME ZONE 'Asia/Tashkent')
                AND e.created_at < (($3::text::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
              ORDER BY e.created_at DESC, e.id DESC",

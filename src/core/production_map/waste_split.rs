@@ -17,10 +17,16 @@ impl WasteSplit {
     ) -> Result<(), ProductionMapError> {
         if legacy.is_some()
             || !(pechat::is_pechat_apparatus(machine) || apparatus::is_lamination_apparatus(machine))
-            || [self.clean_kg, self.film_kg].iter().any(|&kg| {
-                !kg.is_finite() || kg < 0.0 || crate::core::quantity::erp_quantity_to_units(kg).is_none()
-            })
         {
+            return Err(ProductionMapError::ProgressInputInvalid);
+        }
+        self.validate_amounts()
+    }
+
+    pub(crate) fn validate_amounts(self) -> Result<(), ProductionMapError> {
+        if [self.clean_kg, self.film_kg].iter().any(|&kg| {
+            kg < 0.0 || crate::core::quantity::normalize_erp_quantity(kg) != Some(kg)
+        }) {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
         Ok(())
@@ -42,6 +48,8 @@ mod tests {
         assert!(split.validate(&machine, None).is_ok());
         assert!(split.validate(&machine, Some(1.75)).is_err());
         assert!(WasteSplit { clean_kg: -1.0, ..split }.validate(&machine, None).is_err());
+        assert!(WasteSplit { clean_kg: 0.0000001, ..split }.validate(&machine, None).is_err());
+        assert!(WasteSplit { clean_kg: 0.000001, ..split }.validate(&machine, None).is_ok());
         assert!(serde_json::from_str::<WasteSplit>(r#"{"film_kg":2}"#).is_err());
         machine.runtime.execution_profile.technology = ProcessTechnology::Flexographic;
         assert!(split.validate(&machine, None).is_err());

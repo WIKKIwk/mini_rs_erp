@@ -335,6 +335,16 @@ pub(super) async fn correct_progress_batch(
             Some(_) => ProductionMapError::ProgressBatchCorrectionConflict,
         });
     }
+    if let Some(split) = input.waste_split
+        && current.payload_json["waste_split"] != corrected.payload_json["waste_split"]
+    {
+        use crate::db::postgres_waste_bins::{WasteBinError, correct_split};
+        correct_split(&mut tx, current, split).await.map_err(|err| match err {
+            WasteBinError::Forbidden => ProductionMapError::ProgressBatchCorrectionLocked,
+            WasteBinError::Conflict => ProductionMapError::ProgressBatchCorrectionConflict,
+            _ => ProductionMapError::StoreFailed,
+        })?;
+    }
     sqlx::query(
         "INSERT INTO mini_progress_batch_corrections (
             batch_id, previous_revision, new_revision, reason,

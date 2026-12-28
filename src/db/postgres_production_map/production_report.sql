@@ -79,8 +79,8 @@
     SELECT e.order_id AS oid,e.apparatus_id AS machine,s.stage_node_id AS node,e.actor_ref AS worker,
            e.actor_display_name AS person,e.actor_role AS role,e.id,e.origin,e.session_id AS session,
            e.cycle_id,e.created_at AS at_time,e.reported_units::numeric/1000000 AS reported_kg,
-           e.units::numeric/1000000 AS recorded_kg,e.reason,e.waste_kind
-    FROM mini_waste_bin_entries e LEFT JOIN mini_order_run_sessions s USING(session_id), report_window w
+           e.accounting_units::numeric/1000000 AS recorded_kg,e.reason,e.waste_kind
+    FROM mini_waste_accounting e LEFT JOIN mini_order_run_sessions s USING(session_id), report_window w
     WHERE e.created_at>=w.lo AND e.created_at<w.hi
 ), scans AS (
     SELECT i.order_id AS oid,i.canonical_apparatus_id AS machine,i.stage_node_id AS node,

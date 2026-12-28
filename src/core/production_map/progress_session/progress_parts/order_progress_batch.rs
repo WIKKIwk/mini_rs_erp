@@ -72,6 +72,8 @@ const fn default_progress_batch_revision() -> u64 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProgressBatchCorrectionInput {
     pub batch_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
     pub expected_revision: u64,
     pub produced_qty: f64,
     pub uom: String,
@@ -138,6 +140,9 @@ impl OrderProgressBatch {
         corrected.rezka_lamination_waste = input.rezka_lamination_waste;
         corrected.rezka_edge_waste = input.rezka_edge_waste;
         corrected.total_waste = input.total_waste;
+        if let Some(split) = input.waste_split {
+            corrected.payload_json["waste_split"] = serde_json::json!(split);
+        }
         corrected.finished_goods_kg = input.finished_goods_kg;
         corrected.bobina_kg = input.bobina_kg;
         corrected.finished_goods_meter = input.finished_goods_meter;
@@ -162,7 +167,7 @@ impl OrderProgressBatch {
     }
 
     pub(crate) fn correction_values(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut values = serde_json::json!({
             "produced_qty": self.produced_qty,
             "uom": self.uom,
             "return_ink_kg": self.return_ink_kg,
@@ -177,7 +182,11 @@ impl OrderProgressBatch {
             "finished_goods_meter": self.finished_goods_meter,
             "diameter": self.diameter,
             "description": self.description,
-        })
+        });
+        if self.payload_json["waste_split"].is_object() {
+            values["waste_split"] = self.payload_json["waste_split"].clone();
+        }
+        values
     }
 
     fn sync_correction_payload(&mut self) {

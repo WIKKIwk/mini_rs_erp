@@ -101,12 +101,10 @@ async fn save_report(
         ("clean", "Toza atxot", split.clean_kg),
         ("film", "Plyonka atxot", split.film_kg),
     ] {
-        // Legacy manual entries have no material identity to reconcile against.
         save(tx, WasteEntry {
             request_id: &format!("{kind}:{}", entry.request_id),
             reason: &format!("{label} · {}", entry.reason),
             waste_kind: Some(kind),
-            reconcile_manual: false,
             kg,
             ..entry
         }).await?;

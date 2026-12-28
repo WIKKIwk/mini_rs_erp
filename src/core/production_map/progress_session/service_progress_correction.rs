@@ -158,6 +158,24 @@ impl ProductionMapService {
         }
         // Replacement may carry a known zero through unchanged, without
         // introducing zero into workflows that require a positive waste report.
+        if let Some(split) = input.waste_split {
+            // The original batch owns the reporting format, even if the machine is renamed.
+            if !current.payload_json["waste_split"].is_object()
+                || input.rezka_bosma_waste.is_some() || input.rezka_lamination_waste.is_some()
+                || input.rezka_edge_waste.is_some()
+            {
+                return Err(ProductionMapError::ProgressInputInvalid);
+            }
+            split.validate_amounts()?;
+        }
+        for (value, previous) in [
+            (input.lamination_print_leftover_rolls, current.lamination_print_leftover_rolls),
+            (input.lamination_film_leftover_rolls, current.lamination_film_leftover_rolls),
+        ] {
+            if value == Some(0.0) && previous != Some(0.0) {
+                return Err(ProductionMapError::ProgressInputInvalid);
+            }
+        }
         if current.payload_json["waste_split"].is_object() && input.total_waste.is_some() {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
@@ -206,8 +224,8 @@ fn validate_progress_batch_correction_input(
     }
     let optional_values = [
         input.return_ink_kg,
-        input.lamination_print_leftover_rolls,
-        input.lamination_film_leftover_rolls,
+        input.lamination_print_leftover_rolls.filter(|v| *v != 0.0),
+        input.lamination_film_leftover_rolls.filter(|v| *v != 0.0),
         input.rezka_bosma_waste,
         input.rezka_lamination_waste,
         input.rezka_edge_waste,
