@@ -14,7 +14,8 @@ struct LaminatsiyaAstatkaReportRow {
     to_at_unix: i64,
     lamination_print_leftover_rolls: f64,
     lamination_film_leftover_rolls: f64,
-    total_waste: f64,
+    total_waste: Option<f64>,
+    waste_split: Option<sqlx::types::Json<crate::core::production_map::WasteSplit>>,
     finished_goods_meter: Option<f64>,
     finished_goods_kg: Option<f64>,
     bobina_kg: Option<f64>,
@@ -59,7 +60,7 @@ pub(super) async fn load_laminatsiya_astatka_reports_for_order(
              EXTRACT(EPOCH FROM to_at)::bigint AS to_at_unix,
              lamination_print_leftover_rolls::double precision AS lamination_print_leftover_rolls,
              lamination_film_leftover_rolls::double precision AS lamination_film_leftover_rolls,
-             total_waste::double precision AS total_waste,
+             total_waste::double precision AS total_waste, waste_split,
              finished_goods_meter::double precision AS finished_goods_meter,
              finished_goods_kg::double precision AS finished_goods_kg,
              bobina_kg::double precision AS bobina_kg,
@@ -88,6 +89,7 @@ pub(super) async fn load_laminatsiya_astatka_reports_for_order(
             lamination_print_leftover_rolls: row.lamination_print_leftover_rolls,
             lamination_film_leftover_rolls: row.lamination_film_leftover_rolls,
             total_waste: row.total_waste,
+            waste_split: row.waste_split.map(|v| v.0),
             finished_goods_meter: row.finished_goods_meter,
             finished_goods_kg: row.finished_goods_kg,
             bobina_kg: row.bobina_kg,
@@ -133,11 +135,11 @@ pub(super) async fn put_laminatsiya_astatka_report_tx(
              worker_ref,
              worker_display_name,
              description,
-             created_at
+             waste_split, created_at
          )
          VALUES ($1, $2, COALESCE((SELECT name FROM mini_apparatus WHERE id = $3), $3), $3,
                  to_timestamp($4), to_timestamp($5), $6, $7, $8,
-                 $9, $10, $11, $12, $13, $14, $15, to_timestamp($16))
+                 $9, $10, $11, $12, $13, $14, $15, $16, to_timestamp($17))
          ON CONFLICT (report_id) DO UPDATE SET
              order_id = EXCLUDED.order_id,
              apparatus = EXCLUDED.apparatus,
@@ -146,6 +148,7 @@ pub(super) async fn put_laminatsiya_astatka_report_tx(
              lamination_print_leftover_rolls = EXCLUDED.lamination_print_leftover_rolls,
              lamination_film_leftover_rolls = EXCLUDED.lamination_film_leftover_rolls,
              total_waste = EXCLUDED.total_waste,
+             waste_split = EXCLUDED.waste_split,
              finished_goods_meter = EXCLUDED.finished_goods_meter,
              finished_goods_kg = EXCLUDED.finished_goods_kg,
              bobina_kg = EXCLUDED.bobina_kg,
@@ -170,6 +173,7 @@ pub(super) async fn put_laminatsiya_astatka_report_tx(
     .bind(report.worker_ref.trim())
     .bind(report.worker_display_name.trim())
     .bind(report.description.trim())
+    .bind(report.waste_split.map(sqlx::types::Json))
     .bind(report.created_at_unix as f64)
     .execute(&mut **tx)
     .await

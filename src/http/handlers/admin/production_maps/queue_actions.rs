@@ -100,6 +100,15 @@ pub async fn production_map_queue_action(
     let id = parse_canonical_queue_apparatus_id(&request.apparatus)?;
     let configuration = state.production_maps.resolve_order_apparatus(id.as_str(), &request.order_id)
         .await.map_err(production_map_error)?;
+    if let Some(split) = request.waste_split {
+        split.validate(&configuration, request.total_waste).map_err(production_map_error)?;
+        if !(request.action == queue_state::ApparatusQueueAction::Complete || (request.action == queue_state::ApparatusQueueAction::Pause && request.worker_handoff)
+            || request.action == queue_state::ApparatusQueueAction::Merge) || request.rezka_bosma_waste.is_some()
+            || request.rezka_lamination_waste.is_some() || request.rezka_edge_waste.is_some()
+        {
+            return Err(bad_request("progress_input_invalid"));
+        }
+    }
     let apparatus = queue_apparatus_metadata(&configuration);
     if principal.role == PrincipalRole::RezkaMaster && (!apparatus.is_rezka()
         || !state.principal_assigned_apparatus(&principal).await.contains(&apparatus.id.to_string())
@@ -134,6 +143,7 @@ pub async fn production_map_queue_action(
             rezka_bosma_waste: input.progress.rezka_bosma_waste,
             rezka_lamination_waste: input.progress.rezka_lamination_waste,
             rezka_edge_waste: input.progress.rezka_edge_waste,
+            waste_split: input.progress.waste_split,
             total_waste: input.progress.total_waste,
             finished_goods_meter: input.progress.finished_goods_meter,
             diameter: input.progress.diameter,

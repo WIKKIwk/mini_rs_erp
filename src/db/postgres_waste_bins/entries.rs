@@ -8,6 +8,7 @@ pub(crate) struct WasteEntry<'a> {
     pub order_id: &'a str,
     pub session_id: Option<&'a str>,
     pub kg: f64,
+    pub waste_kind: Option<&'static str>,
     pub reason: &'a str,
     pub actor: &'a QueueActionActor,
     pub reconcile_manual: bool,
@@ -38,6 +39,7 @@ struct RecordedRequest {
     order_id: Option<String>,
     session_id: Option<String>,
     reported_units: i64,
+    waste_kind: Option<String>,
     reconcile_manual: bool,
     reason: String,
 }
@@ -48,7 +50,7 @@ async fn previously_recorded(
     reported: i64,
 ) -> Result<bool, WasteBinError> {
     let existing: Option<RecordedRequest> = sqlx::query_as(
-        "SELECT apparatus_id, order_id, session_id, reported_units, reconcile_manual, reason
+        "SELECT apparatus_id, order_id, session_id, reported_units, waste_kind, reconcile_manual, reason
          FROM mini_waste_bin_entries
          WHERE origin='production' AND actor_role=$1 AND actor_ref=$2 AND request_id=$3",
     )
@@ -63,6 +65,7 @@ async fn previously_recorded(
     if stored.apparatus_id != entry.apparatus_id
         || stored.order_id.as_deref() != Some(entry.order_id)
         || stored.session_id.as_deref() != entry.session_id
+        || stored.waste_kind.as_deref() != entry.waste_kind
         || stored.reported_units != reported
         || stored.reconcile_manual != entry.reconcile_manual
         || stored.reason != entry.reason
@@ -91,8 +94,8 @@ pub(crate) async fn record_production_waste(
     let created = sqlx::query(
         "INSERT INTO mini_waste_bin_entries
           (id, origin, request_id, apparatus_id, order_id, session_id, reported_units,
-           units, reconcile_manual, reason, actor_role, actor_ref, actor_display_name)
-         VALUES ($1,'production',$2,$3,$4,$5,$6,0,$7,$8,$9,$10,$11)
+           units, reconcile_manual, reason, actor_role, actor_ref, actor_display_name, waste_kind)
+         VALUES ($1,'production',$2,$3,$4,$5,$6,0,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (origin, actor_role, actor_ref, request_id) DO NOTHING",
     )
     .bind(&entry_id)
@@ -106,6 +109,7 @@ pub(crate) async fn record_production_waste(
     .bind(&entry.actor.role)
     .bind(&entry.actor.ref_)
     .bind(&entry.actor.display_name)
+    .bind(entry.waste_kind)
     .execute(&mut *db)
     .await?
     .rows_affected();

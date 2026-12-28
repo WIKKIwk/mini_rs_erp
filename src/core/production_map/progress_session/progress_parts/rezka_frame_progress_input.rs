@@ -40,6 +40,7 @@ impl RezkaFrameProgressInput {
         inherit_global_waste: bool,
     ) -> QueueProgressInput {
         QueueProgressInput {
+            waste_split: None,
             lamination_layer_dispositions_attached: false,
             complete_without_output: false,
             freeze_request_id: base.freeze_request_id.clone(),
@@ -128,6 +129,7 @@ pub struct QueueProgressInput {
     pub rezka_bosma_waste: Option<f64>,
     pub rezka_lamination_waste: Option<f64>,
     pub rezka_edge_waste: Option<f64>,
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
     pub total_waste: Option<f64>,
     pub finished_goods_kg: Option<f64>,
     pub bobina_kg: Option<f64>,
@@ -163,6 +165,7 @@ impl QueueProgressInput {
             || self.rezka_bosma_waste.is_some()
             || self.rezka_lamination_waste.is_some()
             || self.rezka_edge_waste.is_some()
+            || self.waste_split.is_some()
             || self.total_waste.is_some()
             || self.finished_goods_kg.is_some()
             || self.bobina_kg.is_some()

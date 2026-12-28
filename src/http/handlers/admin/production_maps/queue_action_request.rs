@@ -40,6 +40,7 @@ struct ApparatusQueueActionRequest {
     rezka_lamination_waste: Option<f64>,
     #[serde(default)]
     rezka_edge_waste: Option<f64>,
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
     #[serde(default)]
     total_waste: Option<f64>,
     #[serde(default)]

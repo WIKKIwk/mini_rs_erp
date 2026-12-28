@@ -57,6 +57,12 @@ async fn waste_bin_lifecycle() {
     .execute(&mut *init)
     .await
     .unwrap();
+    for migration in [
+        include_str!("../../../migrations/postgres/0040_laminatsiya_astatka_reports.sql"),
+        include_str!("../../../migrations/postgres/0269_production_waste_split.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&mut *init).await.unwrap();
+    }
     sqlx::raw_sql(include_str!(
         "../../../migrations/postgres/0210_waste_warehouses.sql"
     ))
@@ -182,6 +188,7 @@ async fn waste_bin_lifecycle() {
         kg: 8.0,
         reason: "Astatka hisoboti",
         actor: &vali,
+        waste_kind: None,
         reconcile_manual: true,
     };
     assert_eq!(

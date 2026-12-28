@@ -535,6 +535,15 @@ async fn admin_freeze_request_is_finalized_by_assigned_replacement_worker_safe_s
 
 #[tokio::test]
 async fn laminatsiya_complete_requires_or_persists_completion_metrics() {
+    check_laminatsiya_complete_requires_or_persists_completion_metrics(false).await;
+}
+
+#[tokio::test]
+async fn waste_split_laminatsiya() {
+    check_laminatsiya_complete_requires_or_persists_completion_metrics(true).await;
+}
+
+async fn check_laminatsiya_complete_requires_or_persists_completion_metrics(split: bool) {
     let print_requests = Arc::new(Mutex::new(Vec::<ScaleDriverPrintRequest>::new()));
     let mut state = test_state();
     state.gscale = GscaleService::new().with_driver(Arc::new(FakeProgressDriver {
@@ -616,23 +625,29 @@ async fn laminatsiya_complete_requires_or_persists_completion_metrics() {
         "laminatsiya_completion_metrics_required"
     );
 
+    let mut payload = serde_json::json!({
+        "apparatus": "apparatus:default:asset-007",
+        "order_id": "zakaz-laminatsiya-complete",
+        "action": "complete",
+        "lamination_film_leftover_rolls": 3.5,
+        "finished_goods_kg": 14.75,
+        "finished_goods_meter": 110.5,
+        "printer": "zebra",
+        "print_mode": "rfid"
+    });
+    if split {
+        payload["waste_split"] = serde_json::json!({"clean_kg":1.25,"film_kg":3.0});
+    } else {
+        payload["total_waste"] = serde_json::json!(2.25);
+    }
+    let payload = payload.to_string();
     let completed = router
         .clone()
         .oneshot(request_with_body(
             "POST",
             "/v1/mobile/admin/production-maps/queue-action",
             &worker_token,
-            r#"{
-                "apparatus":"apparatus:default:asset-007",
-                "order_id":"zakaz-laminatsiya-complete",
-                "action":"complete",
-                "lamination_film_leftover_rolls":3.5,
-                "total_waste":2.25,
-                "finished_goods_kg":14.75,
-                "finished_goods_meter":110.5,
-                "printer":"zebra",
-                "print_mode":"rfid"
-            }"#,
+            &payload,
         ))
         .await
         .expect("complete with metrics");
@@ -648,7 +663,14 @@ async fn laminatsiya_complete_requires_or_persists_completion_metrics() {
         completed_body["progress_batch"]["lamination_film_leftover_rolls"],
         3.5
     );
-    assert_eq!(completed_body["progress_batch"]["total_waste"], 2.25);
+    if split {
+        for record in ["progress_batch", "progress_event"] {
+            assert!(completed_body[record]["total_waste"].is_null());
+            assert_eq!(completed_body[record]["payload_json"]["waste_split"], serde_json::json!({"clean_kg":1.25,"film_kg":3.0}));
+        }
+    } else {
+        assert_eq!(completed_body["progress_batch"]["total_waste"], 2.25);
+    }
     assert_eq!(completed_body["progress_batch"]["finished_goods_kg"], 14.75);
     assert_eq!(
         completed_body["progress_batch"]["finished_goods_meter"],

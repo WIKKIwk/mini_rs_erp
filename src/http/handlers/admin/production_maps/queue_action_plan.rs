@@ -133,7 +133,7 @@ impl QueueMetricCoverage {
             has_complete_bosma:
                 crate::core::production_map::bosma_completion_metrics_are_complete(
                     return_ink_kg.is_some() || returned_paint_report_attached,
-                    input.progress.total_waste,
+                    input.progress.total_waste.is_some() || input.progress.waste_split.is_some(),
                     input.progress.finished_goods_kg,
                     input.progress.finished_goods_meter,
                 ),
@@ -141,7 +141,7 @@ impl QueueMetricCoverage {
                 crate::core::production_map::laminatsiya_completion_metrics_are_complete(
                     input.progress.lamination_print_leftover_rolls,
                     input.progress.lamination_film_leftover_rolls,
-                    input.progress.total_waste,
+                    input.progress.total_waste.is_some() || input.progress.waste_split.is_some(),
                     input.progress.finished_goods_kg,
                     input.progress.finished_goods_meter,
                 ),

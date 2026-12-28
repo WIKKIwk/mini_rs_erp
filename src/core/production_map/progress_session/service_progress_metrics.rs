@@ -10,6 +10,8 @@ pub(super) struct ProgressMetrics {
     pub(super) rezka_bosma_waste: Option<f64>,
     pub(super) rezka_lamination_waste: Option<f64>,
     pub(super) rezka_edge_waste: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
     pub(super) total_waste: Option<f64>,
     pub(super) finished_goods_kg: Option<f64>,
     pub(super) bobina_kg: Option<f64>,
@@ -92,7 +94,14 @@ pub(super) fn validated_progress_metrics(
     }
     let allow_partial_station_completion =
         (is_laminatsiya || is_rezka) && is_complete && progress.allow_partial_station_completion;
+    if let Some(split) = progress.waste_split {
+        split.validate(canonical, progress.total_waste)?;
+        if !is_complete || allow_partial_station_completion {
+            return Err(ProductionMapError::ProgressInputInvalid);
+        }
+    }
     let metrics = ProgressMetrics {
+        waste_split: progress.waste_split,
         return_ink_kg: if is_complete {
             valid_optional_progress_qty(progress.return_ink_kg)?
         } else {
@@ -190,7 +199,11 @@ pub(super) fn validated_laminatsiya_worker_handoff_metrics(
     if !apparatus::uses_lamination_workflow(canonical) {
         return Err(ProductionMapError::ProgressInputInvalid);
     }
+    if let Some(split) = progress.waste_split {
+        split.validate(canonical, progress.total_waste)?;
+    }
     let metrics = ProgressMetrics {
+        waste_split: progress.waste_split,
         return_ink_kg: None,
         lamination_print_leftover_rolls: valid_non_negative_optional_progress_qty(
             progress.lamination_print_leftover_rolls,
@@ -213,7 +226,7 @@ pub(super) fn validated_laminatsiya_worker_handoff_metrics(
     }
     if metrics.lamination_print_leftover_rolls.is_none()
         || (!is_flexo_lak && metrics.lamination_film_leftover_rolls.is_none())
-        || metrics.total_waste.is_none()
+        || (metrics.total_waste.is_none() && metrics.waste_split.is_none())
     {
         return Err(ProductionMapError::LaminatsiyaCompletionMetricsRequired);
     }
@@ -241,6 +254,7 @@ pub(super) fn validated_laminatsiya_removed_roll_metrics(
         rezka_bosma_waste: None,
         rezka_lamination_waste: None,
         rezka_edge_waste: None,
+        waste_split: None,
         total_waste: None,
         finished_goods_kg,
         bobina_kg: valid_optional_progress_qty(progress.bobina_kg)?,
@@ -272,7 +286,7 @@ fn validate_progress_metrics(
         && pechat::is_pechat_apparatus(canonical)
         && !bosma_completion_metrics_are_complete(
             metrics.return_ink_kg.is_some() || returned_paint_report_attached,
-            metrics.total_waste,
+            metrics.total_waste.is_some() || metrics.waste_split.is_some(),
             metrics.finished_goods_kg,
             metrics.finished_goods_meter,
         )
@@ -285,7 +299,7 @@ fn validate_progress_metrics(
         && !laminatsiya_completion_metrics_are_complete(
             metrics.lamination_print_leftover_rolls,
             metrics.lamination_film_leftover_rolls,
-            metrics.total_waste,
+            metrics.total_waste.is_some() || metrics.waste_split.is_some(),
             metrics.finished_goods_kg,
             metrics.finished_goods_meter,
         )
@@ -345,12 +359,12 @@ fn valid_non_negative_optional_progress_qty(
 
 pub(crate) fn bosma_completion_metrics_are_complete(
     has_return_ink_or_report: bool,
-    total_waste: Option<f64>,
+    has_waste: bool,
     finished_goods_kg: Option<f64>,
     finished_goods_meter: Option<f64>,
 ) -> bool {
     has_return_ink_or_report
-        && total_waste.is_some()
+        && has_waste
         && finished_goods_kg.is_some()
         && finished_goods_meter.is_some()
 }
@@ -358,12 +372,12 @@ pub(crate) fn bosma_completion_metrics_are_complete(
 pub(crate) fn laminatsiya_completion_metrics_are_complete(
     lamination_print_leftover_rolls: Option<f64>,
     lamination_film_leftover_rolls: Option<f64>,
-    total_waste: Option<f64>,
+    has_waste: bool,
     finished_goods_kg: Option<f64>,
     finished_goods_meter: Option<f64>,
 ) -> bool {
     (lamination_print_leftover_rolls.is_some() || lamination_film_leftover_rolls.is_some())
-        && total_waste.is_some()
+        && has_waste
         && finished_goods_kg.is_some()
         && finished_goods_meter.is_some()
 }

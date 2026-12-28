@@ -97,6 +97,7 @@ pub(super) struct TrainingQueuePrintInput {
     pub rezka_bosma_waste: Option<f64>,
     pub rezka_lamination_waste: Option<f64>,
     pub rezka_edge_waste: Option<f64>,
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
     pub total_waste: Option<f64>,
     pub finished_goods_meter: Option<f64>,
     pub diameter: Option<f64>,

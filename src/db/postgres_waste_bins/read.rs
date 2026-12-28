@@ -182,7 +182,7 @@ const ENTRIES: &str = "
     SELECT jsonb_build_object('id', id, 'request_id', request_id, 'apparatus_id', apparatus_id,
         'order_id', order_id, 'session_id', session_id, 'origin', origin,
         'kg', units::numeric / 1000000, 'reported_kg', reported_units::numeric / 1000000,
-        'reason', reason, 'actor_ref', actor_ref, 'actor_display_name', actor_display_name,
+        'waste_kind', waste_kind, 'reason', reason, 'actor_ref', actor_ref, 'actor_display_name', actor_display_name,
         'created_at_unix', EXTRACT(EPOCH FROM created_at)::bigint)
     FROM mini_waste_bin_entries";
 
@@ -292,7 +292,7 @@ impl PostgresWasteBinStore {
             "SELECT jsonb_build_object(
                 'reference', e.order_id,
                 'detail', COALESCE(a.name, e.apparatus_id),
-                'reason', e.reason,
+                'waste_kind', e.waste_kind, 'reason', e.reason,
                 'quantity', e.units::numeric / 1000000,
                 'recorded_at', floor(EXTRACT(EPOCH FROM e.created_at))::bigint)
              FROM mini_waste_bin_entries e

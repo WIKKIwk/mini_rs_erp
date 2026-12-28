@@ -10,7 +10,10 @@ pub struct BosmaAstatkaReport {
     pub apparatus: String,
     pub from_at_unix: i64,
     pub to_at_unix: i64,
-    pub total_waste: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_waste: Option<f64>,
     // Optional legacy output metrics; new astatka reports only record waste/paint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_goods_meter: Option<f64>,
@@ -31,10 +34,12 @@ impl ProductionMapService {
         let apparatus_id = ApparatusId::new(report.apparatus.trim().to_string())
             .map_err(|_| ProductionMapError::ProgressInputInvalid)?;
         let canonical = self.resolve_order_apparatus(apparatus_id.as_str(), &report.order_id).await?;
+        if let Some(split) = report.waste_split {
+            split.validate(&canonical, report.total_waste)?;
+        }
         if canonical.runtime.apparatus_id != apparatus_id
             || !pechat::is_pechat_apparatus(&canonical)
-            || !report.total_waste.is_finite()
-            || report.total_waste < 0.0
+            || (report.waste_split.is_none() && !report.total_waste.is_some_and(|kg| kg.is_finite() && kg >= 0.0))
             || [
                 report.finished_goods_meter,
                 report.finished_goods_kg,
@@ -55,7 +60,8 @@ impl ProductionMapService {
         report.description = report.description.trim().to_string();
         let previous_reports = self.store.bosma_astatka_reports_for_order(&report.order_id).await?;
         if let Some(saved) = previous_reports.iter().find(|item| item.report_id == report.report_id) {
-            if saved.total_waste != report.total_waste
+            if saved.waste_split != report.waste_split
+                || saved.total_waste != report.total_waste
                 || saved.finished_goods_meter != report.finished_goods_meter
                 || saved.finished_goods_kg != report.finished_goods_kg
                 || saved.bobina_kg != report.bobina_kg

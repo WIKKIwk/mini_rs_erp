@@ -207,6 +207,7 @@ impl QueueActionCommand {
                 rezka_bosma_waste: request.rezka_bosma_waste,
                 rezka_lamination_waste: request.rezka_lamination_waste,
                 rezka_edge_waste: request.rezka_edge_waste,
+                waste_split: request.waste_split,
                 total_waste: request.total_waste,
                 finished_goods_kg: request.finished_goods_kg,
                 bobina_kg: request.bobina_kg,

@@ -39,7 +39,10 @@ pub struct LaminatsiyaAstatkaShiftInput {
     pub request_id: String,
     pub lamination_print_leftover_rolls: f64,
     pub lamination_film_leftover_rolls: f64,
-    pub total_waste: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_waste: Option<f64>,
     pub finished_goods_meter: Option<f64>,
     pub finished_goods_kg: Option<f64>,
     pub bobina_kg: Option<f64>,
@@ -187,10 +190,14 @@ impl ProductionMapService {
         {
             return Err(ProductionMapError::ProgressInputInvalid);
         }
+        if let Some(split) = input.waste_split {
+            split.validate(&canonical, input.total_waste)?;
+        } else if !input.total_waste.is_some_and(|kg| kg.is_finite() && kg >= 0.0) {
+            return Err(ProductionMapError::LaminatsiyaAstatkaMetricsRequired);
+        }
         for value in [
             input.lamination_print_leftover_rolls,
             input.lamination_film_leftover_rolls,
-            input.total_waste,
         ] {
             if !value.is_finite() || value < 0.0 {
                 return Err(ProductionMapError::LaminatsiyaAstatkaMetricsRequired);
@@ -374,7 +381,8 @@ impl ProductionMapService {
                 lamination_layer_dispositions_attached: completing,
                 lamination_print_leftover_rolls: Some(input.lamination_print_leftover_rolls),
                 lamination_film_leftover_rolls: Some(input.lamination_film_leftover_rolls),
-                total_waste: Some(input.total_waste),
+                waste_split: input.waste_split,
+                total_waste: input.total_waste,
                 description: input.description.clone(),
                 ..Default::default()
             };
@@ -431,6 +439,7 @@ impl ProductionMapService {
                 to_at_unix: now,
                 lamination_print_leftover_rolls: input.lamination_print_leftover_rolls,
                 lamination_film_leftover_rolls: input.lamination_film_leftover_rolls,
+                waste_split: input.waste_split,
                 total_waste: input.total_waste,
                 finished_goods_meter: if queue_write.is_some() {
                     input.finished_goods_meter

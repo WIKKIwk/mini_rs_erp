@@ -28,6 +28,8 @@ pub use layer_remainder::{LaminationSettings, LaminationLabelSettingsPatch, Lami
 pub mod pechat;
 pub(crate) mod resume_guard;
 pub(crate) mod roll_output;
+mod waste_split;
+pub use waste_split::WasteSplit;
 mod prepared_queue_action;
 pub(crate) mod re_pause;
 pub use re_pause::ResumePauseControl;

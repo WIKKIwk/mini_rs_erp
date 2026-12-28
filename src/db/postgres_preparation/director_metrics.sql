@@ -22,9 +22,10 @@
     UNION ALL
     SELECT 'waste',w.id,w.created_at,w.order_id,w.apparatus_id,w.actor_ref,w.actor_display_name,
         w.reason,w.units::numeric/1000000,NULL,'qadoq',NULL,NULL,NULL,
+        jsonb_strip_nulls(jsonb_build_object('waste_kind',w.waste_kind)) ||
         CASE WHEN $4 THEN jsonb_build_object(
             'person_role',CASE WHEN w.actor_role IN ('aparatchi','worker','tayyorlov_ishchisi') THEN 'worker' ELSE w.actor_role END,
-            'apparatus_id',w.apparatus_id,'machine',coalesce(a.name,w.apparatus_id)) END
+            'apparatus_id',w.apparatus_id,'machine',coalesce(a.name,w.apparatus_id)) ELSE '{}'::jsonb END
     FROM mini_waste_bin_entries w
     LEFT JOIN mini_apparatus a ON $4 AND a.id=w.apparatus_id
     WHERE w.units>0 AND w.created_at>=$1::text::timestamptz

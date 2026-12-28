@@ -422,7 +422,10 @@ pub struct LaminatsiyaAstatkaReport {
     pub to_at_unix: i64,
     pub lamination_print_leftover_rolls: f64,
     pub lamination_film_leftover_rolls: f64,
-    pub total_waste: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waste_split: Option<crate::core::production_map::WasteSplit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_waste: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_goods_meter: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

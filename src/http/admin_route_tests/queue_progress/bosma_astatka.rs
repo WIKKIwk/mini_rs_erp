@@ -160,6 +160,10 @@ async fn bosma_astatka_http_reports_without_changing_running_paused_or_completed
         for legacy in [false, true] {
             let mut report_payload = payload.clone();
             report_payload["request_id"] = serde_json::json!(format!("bosma-astatka-{action}-{legacy}"));
+            if !legacy {
+                report_payload.as_object_mut().unwrap().remove("total_waste");
+                report_payload["waste_split"] = serde_json::json!({"clean_kg": 1.5, "film_kg": 0.0});
+            }
             if legacy {
                 report_payload["finished_goods_meter"] = serde_json::json!(80);
                 report_payload["finished_goods_kg"] = serde_json::json!(12);
@@ -179,7 +183,12 @@ async fn bosma_astatka_http_reports_without_changing_running_paused_or_completed
             let response = json_body(response).await;
             assert_eq!(status, StatusCode::OK, "{response}");
             let report = &response["report"];
-            assert_eq!(report["total_waste"], 0.0);
+            if legacy {
+                assert_eq!(report["total_waste"], 0.0);
+            } else {
+                assert!(report["total_waste"].is_null());
+                assert_eq!(report["waste_split"], report_payload["waste_split"]);
+            }
             for (field, expected_value) in [
                 ("finished_goods_meter", 80.0),
                 ("finished_goods_kg", 12.0),

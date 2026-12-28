@@ -54,7 +54,7 @@
            b.label_item_code AS item, b.qr_payload AS qr, b.wip_status AS wip,
            b.current_location AS location, b.canonical_next_apparatus_id AS destination,
            b.canonical_current_apparatus_id AS current_machine, b.parent_batch_id AS parent,
-           b.description AS note, b.total_waste AS waste, b.payload_json->>'total_waste_uom' AS unit,
+           b.description AS note, b.payload_json->'waste_split' AS waste_split, b.total_waste AS waste, b.payload_json->>'total_waste_uom' AS unit,
            b.rezka_bosma_waste AS printing, b.rezka_lamination_waste AS laminate, b.rezka_edge_waste AS edge,
            b.lamination_print_leftover_rolls AS printed_left, b.lamination_film_leftover_rolls AS film_left,
            b.return_ink_kg AS ink, b.payload_json->>'rezka_frame_issues' AS issues,
@@ -79,7 +79,7 @@
     SELECT e.order_id AS oid,e.apparatus_id AS machine,s.stage_node_id AS node,e.actor_ref AS worker,
            e.actor_display_name AS person,e.actor_role AS role,e.id,e.origin,e.session_id AS session,
            e.cycle_id,e.created_at AS at_time,e.reported_units::numeric/1000000 AS reported_kg,
-           e.units::numeric/1000000 AS recorded_kg,e.reason
+           e.units::numeric/1000000 AS recorded_kg,e.reason,e.waste_kind
     FROM mini_waste_bin_entries e LEFT JOIN mini_order_run_sessions s USING(session_id), report_window w
     WHERE e.created_at>=w.lo AND e.created_at<w.hi
 ), scans AS (
@@ -129,15 +129,15 @@
     SELECT order_id AS oid,canonical_apparatus_id AS machine,worker_ref AS worker,worker_display_name AS person,
            report_id,from_at AS started, to_at AS at_time,'Laminatsiya' AS kind,lamination_print_leftover_rolls AS printed_left,
            lamination_film_leftover_rolls AS film_left,total_waste AS waste,NULL::numeric AS printing,
-           NULL::numeric AS laminate,NULL::numeric AS edge,description AS note
+           NULL::numeric AS laminate,NULL::numeric AS edge,description AS note,waste_split
     FROM mini_laminatsiya_astatka_reports, report_window w WHERE to_at>=w.lo AND to_at<w.hi
     UNION ALL
     SELECT order_id,canonical_apparatus_id,worker_ref,worker_display_name,report_id,from_at,to_at,'Rezka',NULL,NULL,total_waste,
-           rezka_bosma_waste,rezka_lamination_waste,rezka_edge_waste,description
+           rezka_bosma_waste,rezka_lamination_waste,rezka_edge_waste,description,NULL
     FROM mini_rezka_astatka_reports,report_window w WHERE to_at>=w.lo AND to_at<w.hi
     UNION ALL
     SELECT order_id,apparatus,NULL,NULL,report_id,to_timestamp(from_at_unix),to_timestamp(to_at_unix),'Bosma',NULL,NULL,
-           (report_json->>'total_waste')::numeric,NULL,NULL,NULL,report_json->>'description'
+           (report_json->>'total_waste')::numeric,NULL,NULL,NULL,report_json->>'description',report_json->'waste_split'
     FROM mini_bosma_astatka_reports,report_window w WHERE to_timestamp(to_at_unix)>=w.lo AND to_timestamp(to_at_unix)<w.hi
 ), plates AS (
     SELECT b.order_id AS oid, b.canonical_apparatus_id AS machine,p.worker,

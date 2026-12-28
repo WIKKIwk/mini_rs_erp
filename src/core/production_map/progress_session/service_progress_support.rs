@@ -458,7 +458,8 @@ pub(super) fn bosma_closing_output<'a>(
 
 pub(super) fn validate_bosma_closing_metrics(progress: &QueueProgressInput) -> Result<(), ProductionMapError> {
     let nonnegative = |value: f64| value.is_finite() && value >= 0.0;
-    if !progress.total_waste.is_some_and(nonnegative)
+    if progress.waste_split.is_some() == progress.total_waste.is_some()
+        || progress.total_waste.is_some_and(|kg| !nonnegative(kg))
         || progress.return_ink_kg.is_some_and(|value| !nonnegative(value))
         || (progress.return_ink_kg.is_none() && !progress.returned_paint_report_attached)
         || [progress.produced_qty, progress.gross_qty, progress.finished_goods_kg,

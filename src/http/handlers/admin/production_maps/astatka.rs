@@ -13,7 +13,8 @@ struct BosmaAstatkaRequest {
     request_id: String,
     apparatus: String,
     order_id: String,
-    total_waste: f64,
+    waste_split: Option<crate::core::production_map::WasteSplit>,
+    total_waste: Option<f64>,
     finished_goods_meter: Option<f64>,
     finished_goods_kg: Option<f64>,
     #[serde(alias = "babina_kg")]
@@ -102,6 +103,7 @@ pub async fn production_map_bosma_astatka(
             apparatus,
             from_at_unix: 0,
             to_at_unix: 0,
+            waste_split: input.waste_split,
             total_waste: input.total_waste,
             finished_goods_meter: input.finished_goods_meter,
             finished_goods_kg: input.finished_goods_kg,
@@ -131,6 +133,7 @@ struct LaminatsiyaAstatkaRequest {
     #[serde(default)]
     lamination_film_leftover_rolls: Option<f64>,
     #[serde(default)]
+    waste_split: Option<crate::core::production_map::WasteSplit>,
     total_waste: Option<f64>,
     #[serde(default)]
     finished_goods_meter: Option<f64>,
@@ -292,7 +295,8 @@ pub async fn production_map_laminatsiya_astatka(
                             .map(|w| w.film_net_kg)
                             .or(input.lamination_film_leftover_rolls),
                     )?,
-                    total_waste: required(input.total_waste)?,
+                    waste_split: input.waste_split,
+                    total_waste: input.total_waste,
                     finished_goods_meter: input.finished_goods_meter,
                     finished_goods_kg: input.finished_goods_kg,
                     bobina_kg: input.bobina_kg,
@@ -323,6 +327,7 @@ pub async fn production_map_laminatsiya_astatka(
             queue_action_actor(&principal),
             input.lamination_print_leftover_rolls,
             input.lamination_film_leftover_rolls,
+            input.waste_split,
             input.total_waste,
             input.finished_goods_meter,
             input.finished_goods_kg,

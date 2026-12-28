@@ -39,6 +39,13 @@ fn known(list: &[&V], k: &str) -> Option<f64> {
         Some(round(values.sum()))
     }
 }
+const SPLIT_WASTE: [(&str, &str); 2] = [("clean_kg", "Toza atxot"), ("film_kg", "Plyonka atxot")];
+
+fn split_kg(list: &[&V], kind: &str) -> Option<f64> {
+    list.iter().filter_map(|r| number(&r["waste_split"][kind]))
+        .reduce(|a, b| a + b).map(round)
+}
+
 fn waste(list: &[&V]) -> String {
     let mut sums = IndexMap::new();
     for r in list {
@@ -48,6 +55,9 @@ fn waste(list: &[&V]) -> String {
     }
     sums.into_iter()
         .map(|(u, n)| format!("{:?} {u}", round(n)).trim().to_owned())
+        .chain(SPLIT_WASTE.into_iter().filter_map(|(kind, name)| {
+            split_kg(list, kind).map(|kg| format!("{name} {kg} kg"))
+        }))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -154,6 +164,12 @@ pub fn build(report: &Report, worker: Option<&str>, period: &str, filters: &str)
         .filter(|o| !personal || scope.orders.contains(s(o, "oid")))
         .collect();
     let batches = scope.get("batches");
+    let split = batches.iter().chain(scope.get("leftovers")).any(|r| r["waste_split"].is_object());
+    if split {
+        for id in [6, 8, 10] {
+            sheets[id].columns.extend(["Toza atxot, kg", "Plyonka atxot, kg"]);
+        }
+    }
     let events = scope.get("events");
     let mut machines: IndexMap<&str, Stats> = IndexMap::new();
     let mut daily: IndexMap<_, Stats> = IndexMap::new();
@@ -404,7 +420,7 @@ pub fn build(report: &Report, worker: Option<&str>, period: &str, filters: &str)
             .copied()
             .filter(|r| s(r, "unit").eq_ignore_ascii_case("kg") && !r["waste"].is_null())
             .collect();
-        sheets[10].body.push(row![
+        let mut row = row![
             date,
             id,
             stats.person,
@@ -445,10 +461,14 @@ pub fn build(report: &Report, worker: Option<&str>, period: &str, filters: &str)
             stats.rate(kg),
             list.first().map(|x| local(&x["finished"])),
             list.last().map(|x| local(&x["finished"]))
-        ]);
+        ];
+        if split {
+            row.extend(SPLIT_WASTE.map(|(kind, _)| json!(split_kg(list, kind))));
+        }
+        sheets[10].body.push(row);
     }
     route(report, scope, personal, &mut sheets[5].body);
-    details(report, scope, &mut sheets, count);
+    details(report, scope, &mut sheets, count, split);
     sheets
 }
 

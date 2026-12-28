@@ -158,6 +158,9 @@ impl ProductionMapService {
         }
         // Replacement may carry a known zero through unchanged, without
         // introducing zero into workflows that require a positive waste report.
+        if current.payload_json["waste_split"].is_object() && input.total_waste.is_some() {
+            return Err(ProductionMapError::ProgressInputInvalid);
+        }
         if input.total_waste == Some(0.0) && current.total_waste != Some(0.0) {
             return Err(ProductionMapError::ProgressInputInvalid);
         }

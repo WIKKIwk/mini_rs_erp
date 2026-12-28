@@ -20,6 +20,23 @@ fn run(raw: V, c: &[Criteria], fmt: Format) -> Vec<Artifact> {
     )
     .unwrap()
 }
+#[test]
+fn waste_split_columns_do_not_create_a_combined_total() {
+    let mut raw = fixture()["raw"].take();
+    let b = &mut raw["batches"][0];
+    b["waste"] = V::Null;
+    b["waste_split"] = json!({"clean_kg": 1.5, "film_kg": 2.75});
+    let report = filter::Report::new(&mut raw, vec![], &[], true);
+    let sheets = tables::build(&report, None, "2026-10-13", "Barchasi");
+    for i in [6, 8, 10] {
+        let sheet = &sheets[i];
+        assert!(sheet.columns.ends_with(&["Toza atxot, kg", "Plyonka atxot, kg"]));
+        assert!(sheet.body.iter().all(|r| r.len() == sheet.columns.len()));
+        assert!(sheet.body.iter().any(|r| r.ends_with(&[json!(1.5), json!(2.75)])));
+    }
+    assert!(sheets[8].body[0][8].is_null());
+}
+
 // Frozen output of V2's original 18 tables, including two workers on one session,
 // a midnight split, a correction, detach, pause and two inputs for one batch.
 #[test]

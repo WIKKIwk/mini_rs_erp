@@ -2,6 +2,15 @@ use super::*;
 
 #[tokio::test]
 async fn bosma_closing_http_keeps_output_and_persists_accounting() {
+    check_bosma_closing_http_keeps_output_and_persists_accounting(false).await;
+}
+
+#[tokio::test]
+async fn waste_split_bosma() {
+    check_bosma_closing_http_keeps_output_and_persists_accounting(true).await;
+}
+
+async fn check_bosma_closing_http_keeps_output_and_persists_accounting(split: bool) {
     let state = test_state();
     state.admin.upsert_role_assignment(crate::core::authz::RoleAssignmentUpsert {
         principal_role: PrincipalRole::Aparatchi, principal_ref: "bosma-closer".into(),
@@ -32,6 +41,10 @@ async fn bosma_closing_http_keeps_output_and_persists_accounting() {
             {"usage":"rasxot","category":"colors","name":"Oq","values":{"Mix":9,"Oq":0,"Qora":0}},
             {"usage":"astatka","category":"colors","name":"Oq","values":{"Mix":0,"Oq":0,"Qora":0}}
         ]});
+    if split {
+        close.as_object_mut().unwrap().remove("total_waste");
+        close["waste_split"] = serde_json::json!({"clean_kg":0,"film_kg":2.75});
+    }
     close["finished_goods_kg"] = serde_json::json!(12);
     let rejected = router.clone().oneshot(request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", &worker, &close.to_string())).await.unwrap();
     assert_eq!(rejected.status(), StatusCode::BAD_REQUEST, "must not accept duplicate output");
@@ -43,7 +56,12 @@ async fn bosma_closing_http_keeps_output_and_persists_accounting() {
     assert_eq!(body["states"][order], "completed");
     assert_eq!(body["session"]["status"], "completed");
     assert_eq!(body["progress_event"]["produced_qty"], 0.0);
-    assert_eq!(body["progress_event"]["total_waste"], 0.0);
+    if split {
+        assert!(body["progress_event"]["total_waste"].is_null());
+        assert_eq!(body["progress_event"]["payload_json"]["waste_split"], serde_json::json!({"clean_kg":0.0,"film_kg":2.75}));
+    } else {
+        assert_eq!(body["progress_event"]["total_waste"], 0.0);
+    }
     assert_eq!(body["progress_event"]["return_ink_kg"], 0.0);
     assert!(body["progress_batch"].is_null());
     assert_eq!(body["progress_batches"], serde_json::json!([]));

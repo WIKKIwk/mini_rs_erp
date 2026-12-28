@@ -78,6 +78,7 @@ impl PreparedApparatusQueueAction {
                 "lamination_print_leftover_rolls",
                 "lamination_film_leftover_rolls",
                 "total_waste",
+                "waste_split",
             ] {
                 event.payload_json[field] = serde_json::Value::Null;
             }
@@ -87,6 +88,7 @@ impl PreparedApparatusQueueAction {
                 "lamination_print_leftover_rolls",
                 "lamination_film_leftover_rolls",
                 "total_waste",
+                "waste_split",
             ] {
                 session.payload_json[field] = serde_json::Value::Null;
             }

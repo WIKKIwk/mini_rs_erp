@@ -159,6 +159,9 @@ impl ProductionMapService {
         {
             return Err(ProductionMapError::QueueActionNotAllowed);
         }
+        if let Some(split) = progress.waste_split {
+            split.validate(canonical, progress.total_waste)?;
+        }
         let splice_waste_kg = match progress.total_waste {
             Some(value) if value.is_finite() && value >= 0.0 => Some(value),
             Some(_) => return Err(ProductionMapError::ProgressInputInvalid),
@@ -445,6 +448,9 @@ impl ProductionMapService {
                 .map_err(|_| ProductionMapError::StoreFailed)?;
         }
         event.total_waste = splice_waste_kg;
+        if let Some(split) = progress.waste_split {
+            event.payload_json["waste_split"] = serde_json::json!(split);
+        }
 
         let mut progress_batch_updates = Vec::new();
         let mut opening_wip_batch_updates = Vec::new();

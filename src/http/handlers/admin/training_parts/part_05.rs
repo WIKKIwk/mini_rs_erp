@@ -15,9 +15,8 @@ fn training_laminatsiya_full_metrics_are_complete(input: &TrainingQueuePrintInpu
             || input
                 .lamination_film_leftover_rolls
                 .is_some_and(|value| value.is_finite() && value >= 0.0))
-        && input
-            .total_waste
-            .is_some_and(|value| value.is_finite() && value > 0.0)
+        && (input.waste_split.is_some() || input.total_waste
+            .is_some_and(|value| value.is_finite() && value > 0.0))
 }
 
 fn training_apparatus_node<'a>(
@@ -180,6 +179,7 @@ fn training_progress_batches(
             "rezka_bosma_waste": rezka_bosma_waste,
             "rezka_lamination_waste": rezka_lamination_waste,
             "rezka_edge_waste": rezka_edge_waste,
+            "waste_split": owns_metrics.then_some(input.waste_split).flatten(),
             "total_waste": total_waste,
             "total_waste_uom": "kg",
             "finished_goods_kg": finished_goods_kg,

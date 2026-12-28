@@ -202,7 +202,8 @@ async fn checks(pool: PgPool) {
             request_id: format!("optional-complete-{index}"),
             lamination_print_leftover_rolls: index as f64,
             lamination_film_leftover_rolls: index as f64,
-            total_waste: index as f64,
+            waste_split: (index == 0).then_some(WasteSplit { clean_kg: 1.25, film_kg: 2.75 }),
+            total_waste: (index != 0).then_some(index as f64),
             finished_goods_meter: Some(100.0),
             finished_goods_kg: Some(10.0),
             bobina_kg: Some(1.0),
@@ -304,6 +305,12 @@ async fn checks(pool: PgPool) {
                 .unwrap(),
             result
         );
+        if index == 0 {
+            let entries: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT waste_kind, units FROM mini_waste_bin_entries WHERE order_id=$1 ORDER BY waste_kind",
+            ).bind(&order_id).fetch_all(&runtime).await.unwrap();
+            assert_eq!(entries, vec![("clean".into(), 1_250_000), ("film".into(), 2_750_000)]);
+        }
         let after = store.progress_batches_for_order(&order_id).await.unwrap();
         assert_eq!(after.len(), 5);
         for batch in previous {

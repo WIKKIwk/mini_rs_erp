@@ -195,6 +195,7 @@ pub(super) fn clear_rezka_duplicate_metrics(batch: &mut OrderProgressBatch) {
         payload.remove("rezka_lamination_waste");
         payload.remove("rezka_edge_waste");
         payload.remove("total_waste");
+        payload.remove("waste_split");
     }
     batch.payload_json["rezka_metrics_owner"] = serde_json::json!(false);
 }

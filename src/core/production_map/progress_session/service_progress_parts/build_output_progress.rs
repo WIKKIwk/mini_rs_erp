@@ -135,9 +135,13 @@ impl ProductionMapService {
         let first_healthy_index = frame_values
             .iter()
             .position(|value| value.quantity.is_some());
+        if let Some(split) = progress.waste_split {
+            split.validate(canonical, progress.total_waste)?;
+        }
         let (session_qty, session_uom, session_metrics) =
             if progress.complete_without_output {
                 (0.0, "m", ProgressMetrics {
+                    waste_split: progress.waste_split,
                     total_waste: progress.total_waste,
                     return_ink_kg: progress.return_ink_kg,
                     ..ProgressMetrics::default()

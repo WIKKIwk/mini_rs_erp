@@ -15,6 +15,7 @@ impl ProductionMapService {
         actor: QueueActionActor,
         lamination_print_leftover_rolls: Option<f64>,
         lamination_film_leftover_rolls: Option<f64>,
+        waste_split: Option<crate::core::production_map::WasteSplit>,
         total_waste: Option<f64>,
         finished_goods_meter: Option<f64>,
         finished_goods_kg: Option<f64>,
@@ -43,10 +44,14 @@ impl ProductionMapService {
             } else {
                 lamination_film_leftover_rolls
             };
+        if let Some(split) = waste_split {
+            split.validate(&canonical, total_waste)?;
+        } else if !total_waste.is_some_and(|kg| kg.is_finite() && kg >= 0.0) {
+            return Err(ProductionMapError::LaminatsiyaAstatkaMetricsRequired);
+        }
         for metric in [
             lamination_print_leftover_rolls,
             lamination_film_leftover_rolls,
-            total_waste,
         ] {
             if !metric.is_some_and(|value| value.is_finite() && value >= 0.0) {
                 return Err(ProductionMapError::LaminatsiyaAstatkaMetricsRequired);
@@ -100,7 +105,8 @@ impl ProductionMapService {
                 .expect("validated laminatsiya astatka metric"),
             lamination_film_leftover_rolls: lamination_film_leftover_rolls
                 .expect("validated laminatsiya astatka metric"),
-            total_waste: total_waste.expect("validated laminatsiya astatka metric"),
+            waste_split,
+            total_waste,
             finished_goods_meter,
             finished_goods_kg,
             bobina_kg,

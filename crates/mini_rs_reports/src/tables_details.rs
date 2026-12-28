@@ -12,6 +12,7 @@ pub(super) fn details(
     scope: &Scope,
     sheets: &mut [Sheet; 18],
     daily_count: usize,
+    split: bool,
 ) {
     let no = |r: &V| s(report.orders[s(r, "oid")], "number");
     let batches = scope.get("batches");
@@ -22,7 +23,7 @@ pub(super) fn details(
             unknown += 1;
         }
         let end = local(&b["finished"]);
-        sheets[6].body.push(row![
+        let mut row = row![
             no(b),
             report.machine(s(b, "machine")),
             b["person"],
@@ -60,7 +61,11 @@ pub(super) fn details(
             rows(b, "inputs").len(),
             b["waste"],
             b["unit"]
-        ]);
+        ];
+        if split {
+            row.extend(SPLIT_WASTE.map(|(kind, _)| b["waste_split"][kind].clone()));
+        }
+        sheets[6].body.push(row);
         for link in rows(b, "inputs") {
             sheets[11].body.push(row![
                 no(b),
@@ -168,7 +173,7 @@ pub(super) fn details(
         }
     }
     for r in batches.iter().chain(scope.get("leftovers")) {
-        if r["kind"].is_null()
+        if r["kind"].is_null() && !r["waste_split"].is_object()
             && s(r, "issues").is_empty()
             && [
                 "waste",
@@ -184,7 +189,7 @@ pub(super) fn details(
         {
             continue;
         }
-        sheets[8].body.push(row![
+        let mut row = row![
             no(r),
             report.machine(s(r, "machine")),
             r["person"],
@@ -215,7 +220,11 @@ pub(super) fn details(
             r["worker"],
             r["report_id"],
             local(&r["started"])
-        ]);
+        ];
+        if split {
+            row.extend(SPLIT_WASTE.map(|(kind, _)| r["waste_split"][kind].clone()));
+        }
+        sheets[8].body.push(row);
     }
     let history = scope.get("history");
     for h in history {
@@ -435,11 +444,16 @@ pub(super) fn details(
         history.iter().filter(|h| h["kind"] == "Tuzatish").count(),
         "O‘zgargan maydonlar alohida jadvalda"
     ]);
-    qa.push(row![
-        "Qutiga yozildi, kg",
-        total(bins, "recorded_kg"),
-        "Rulon chiqindisiga qo‘shilmaydi"
-    ]);
+    for (kind, label) in [
+        ("", "Qutiga yozildi, kg"),
+        ("clean", "Toza atxot, kg"),
+        ("film", "Plyonka atxot, kg"),
+    ] {
+        let matching: Vec<_> = bins.iter().copied().filter(|r| s(r, "waste_kind") == kind).collect();
+        if !matching.is_empty() || bins.is_empty() && kind.is_empty() {
+            qa.push(row![label, total(&matching, "recorded_kg"), "Rulon chiqindisiga qo‘shilmaydi"]);
+        }
+    }
     for (unit, n) in used {
         qa.push(row![
             format!("Sof sarf, {unit}"),

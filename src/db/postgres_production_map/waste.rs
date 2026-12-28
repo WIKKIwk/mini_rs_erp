@@ -25,9 +25,13 @@ pub(super) async fn record_progress(
             )
         });
     let splice = event.action == ApparatusQueueAction::Merge;
-    save(
+    let split = serde_json::from_value(event.payload_json["waste_split"].clone())
+        .map_err(|_| ProductionMapError::ProgressInputInvalid)?;
+    save_report(
         tx,
+        split,
         WasteEntry {
+            waste_kind: None,
             request_id: &format!("progress:{}", event.event_id),
             apparatus_id: &event.apparatus,
             order_id: &event.order_id,
@@ -52,9 +56,14 @@ pub(super) async fn record_astatka(
     actor: &QueueActionActor,
 ) -> Result<(), ProductionMapError> {
     let (order_id, apparatus_id, report_id) = report.identity();
+    let split = match report {
+        StageAstatkaReport::Bosma(report) => report.waste_split,
+        StageAstatkaReport::Laminate(report) => report.waste_split,
+        StageAstatkaReport::Cut(_) => None,
+    };
     let kg = match report {
-        StageAstatkaReport::Bosma(report) => report.total_waste,
-        StageAstatkaReport::Laminate(report) => report.total_waste,
+        StageAstatkaReport::Bosma(report) => report.total_waste.unwrap_or_default(),
+        StageAstatkaReport::Laminate(report) => report.total_waste.unwrap_or_default(),
         StageAstatkaReport::Cut(report) => reported_waste_kg(
             Some(report.total_waste),
             [
@@ -64,9 +73,11 @@ pub(super) async fn record_astatka(
             ],
         ),
     };
-    save(
+    save_report(
         tx,
+        split,
         WasteEntry {
+            waste_kind: None,
             request_id: &format!("astatka:{report_id}"),
             apparatus_id,
             order_id,
@@ -78,6 +89,29 @@ pub(super) async fn record_astatka(
         },
     )
     .await
+}
+
+async fn save_report(
+    tx: &mut Transaction<'_, Postgres>,
+    split: Option<crate::core::production_map::WasteSplit>,
+    entry: WasteEntry<'_>,
+) -> Result<(), ProductionMapError> {
+    let Some(split) = split else { return save(tx, entry).await };
+    for (kind, label, kg) in [
+        ("clean", "Toza atxot", split.clean_kg),
+        ("film", "Plyonka atxot", split.film_kg),
+    ] {
+        // Legacy manual entries have no material identity to reconcile against.
+        save(tx, WasteEntry {
+            request_id: &format!("{kind}:{}", entry.request_id),
+            reason: &format!("{label} · {}", entry.reason),
+            waste_kind: Some(kind),
+            reconcile_manual: false,
+            kg,
+            ..entry
+        }).await?;
+    }
+    Ok(())
 }
 
 async fn save(

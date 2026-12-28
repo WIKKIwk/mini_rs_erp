@@ -144,6 +144,7 @@ async fn report(service: &ProductionMapService, apparatus: &str) {
             worker(apparatus),
             Some(0.0),
             Some(0.0),
+            None,
             Some(0.0),
             None,
             None,
