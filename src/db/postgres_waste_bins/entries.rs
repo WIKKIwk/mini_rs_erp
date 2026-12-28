@@ -123,7 +123,7 @@ pub(crate) async fn record_production_waste(
     }
 
     let unrecorded = if entry.reconcile_manual {
-        cover_manual(db, &entry_id, entry, reported).await?
+        cover_manual(db, &entry_id, entry, reported, false).await?
     } else {
         reported
     };
@@ -174,7 +174,13 @@ pub(crate) async fn correct_split(
     ] {
         let request = format!("{kind}:progress:{event_id}");
         let existing: Option<(String, i64, Option<String>, bool)> = sqlx::query_as(
-            "SELECT e.id, e.reported_units, e.cycle_id, c.sealed_at IS NOT NULL
+            "SELECT e.id, e.reported_units, e.cycle_id,
+                    c.sealed_at IS NOT NULL OR EXISTS (
+                        SELECT 1 FROM mini_waste_bin_manual_coverage mc
+                        JOIN mini_waste_bin_entries m ON m.id=mc.manual_entry_id
+                        JOIN mini_waste_bin_cycles physical ON physical.id=m.cycle_id
+                        WHERE mc.report_id=e.id AND physical.sealed_at IS NOT NULL
+                    ) AS sealed
              FROM mini_waste_bin_entries e LEFT JOIN mini_waste_bin_cycles c ON c.id=e.cycle_id
              WHERE e.origin='production' AND e.actor_role=$1 AND e.actor_ref=$2
                AND e.request_id=$3 AND e.waste_kind=$4 AND e.order_id=$5 AND e.apparatus_id=$6
@@ -226,14 +232,26 @@ pub(crate) async fn correct_split(
             reason: &reason, actor: &actor, reconcile_manual: true,
         };
         let remaining = if reported == 0 { 0 } else {
-            cover_manual(db, &id, entry, reported).await?
+            cover_manual(db, &id, entry, reported, true).await?
         };
-        // Keep reclassified weight in the original open bin. Without one the
-        // new balance stays pending, never assigned to an unrelated later bin.
-        let cycle = if remaining > 0 && !report_cycles.is_empty() {
-            access::open_cycle(db, &batch.apparatus, Some(kind)).await?
-                .filter(|id| report_cycles.contains(id))
-        } else { None };
+        // A zero amount had no entry. Its matching bin must already have been open
+        // at report time, unless the operator explicitly linked this report later.
+        let cycle = if remaining > 0 {
+            match access::open_cycle(db, &batch.apparatus, Some(kind)).await? {
+                Some(target) if !report_cycles.contains(&target) => sqlx::query_scalar(
+                    "SELECT c.id FROM mini_waste_bin_cycles c
+                     JOIN mini_waste_bin_entries e ON e.id=$2
+                     WHERE c.id=$1 AND c.opened_at <= e.created_at",
+                )
+                .bind(target)
+                .bind(&id)
+                .fetch_optional(&mut *db)
+                .await?,
+                linked => linked,
+            }
+        } else {
+            None
+        };
         sqlx::query(
             "UPDATE mini_waste_bin_entries SET reported_units=$2, units=$3, cycle_id=$4,
                     reconcile_manual=true, assigned_at=CASE WHEN $4::text IS NULL THEN NULL ELSE COALESCE(assigned_at, now()) END,
@@ -251,11 +269,12 @@ async fn cover_manual(
     report_id: &str,
     entry: WasteEntry<'_>,
     reported: i64,
+    is_correction: bool,
 ) -> Result<i64, WasteBinError> {
-    let manual: Vec<(String, i64)> = sqlx::query_as(
+    let manual: Vec<(String, i64, bool)> = sqlx::query_as(
         "SELECT e.id, e.units - COALESCE((SELECT sum(c.units)::bigint FROM mini_waste_bin_manual_coverage c
-            WHERE c.manual_entry_id=e.id), 0) AS uncovered
-         FROM mini_waste_bin_entries e
+            WHERE c.manual_entry_id=e.id), 0) AS uncovered, b.sealed_at IS NOT NULL
+         FROM mini_waste_bin_entries e LEFT JOIN mini_waste_bin_cycles b ON b.id=e.cycle_id
          WHERE e.origin='manual' AND e.apparatus_id=$1 AND e.order_id=$2
             AND e.actor_role=$3 AND e.actor_ref=$4 AND (e.session_id IS NULL OR e.session_id=$5)
          ORDER BY e.created_at, e.id",
@@ -268,7 +287,11 @@ async fn cover_manual(
     .fetch_all(&mut *db)
     .await?;
     let mut remaining = reported;
-    for (id, uncovered) in manual.into_iter().filter(|(_, n)| *n > 0) {
+    for (id, uncovered, sealed) in manual.into_iter().filter(|(_, n, _)| *n > 0) {
+        // A correction must not claim previously unallocated weight in a closed bin either.
+        if is_correction && sealed {
+            return Err(WasteBinError::Forbidden);
+        }
         let claimed = uncovered.min(remaining);
         sqlx::query("INSERT INTO mini_waste_bin_manual_coverage(report_id, manual_entry_id, units) VALUES ($1,$2,$3)")
             .bind(report_id)

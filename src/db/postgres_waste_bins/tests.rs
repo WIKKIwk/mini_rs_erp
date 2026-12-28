@@ -197,10 +197,11 @@ async fn waste_bin_lifecycle() {
         .fetch_one(&mut *tx).await.unwrap();
     assert_eq!(recorded, 6_000_000);
     use crate::core::production_map::{OrderProgressBatch, WasteSplit};
-    sqlx::query("CREATE TEMP TABLE mini_order_progress_events ON COMMIT DROP AS
+    const EVENT: &str = "CREATE TEMP TABLE mini_order_progress_events ON COMMIT DROP AS
         SELECT 'split'::text event_id, 'roll'::text batch_id, 'split'::text order_id, 'shift'::text session_id,
           $1::text canonical_apparatus_id, 'aparatchi'::text worker_role, 'Vali'::text worker_ref,
-          'Vali'::text worker_display_name, jsonb_build_object('waste_split','{}'::jsonb) payload_json, now() created_at")
+          'Vali'::text worker_display_name, jsonb_build_object('waste_split','{}'::jsonb) payload_json, now() created_at";
+    sqlx::query(EVENT)
         .bind(BOSMA).execute(&mut *tx).await.unwrap();
     let mut batch: OrderProgressBatch = serde_json::from_value(json!({
         "batch_id":"roll","session_id":"shift","started_at_unix":1,"completed_at_unix":2,
@@ -252,13 +253,71 @@ async fn waste_bin_lifecycle() {
     }
     assert_eq!(store.detail(&codes[0]).await.unwrap()["cycle"]["expected_kg"], 2.0);
     assert_eq!(store.detail(&codes[1]).await.unwrap()["cycle"]["expected_kg"], 4.0);
-    store.submit(&codes[0], clean_id, None, &ali).await.unwrap();
-    store.submit(&codes[1], film_id, None, &ali).await.unwrap();
+    // Both slots were open at report time, but the zero film amount had no entry.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(EVENT).bind(BOSMA).execute(&mut *tx).await.unwrap();
+    record_production_waste(&mut tx, &WasteEntry {
+        request_id: "clean:progress:split", apparatus_id: BOSMA, order_id: "split",
+        session_id: Some("shift"), kg: 12.0, waste_kind: Some("clean"), reason: "clean",
+        actor: &vali, reconcile_manual: true,
+    }).await.unwrap();
+    batch.payload_json["waste_split"] = json!({"clean_kg":12.0,"film_kg":0.0});
+    let corrected = WasteSplit { clean_kg: 12.0, film_kg: 2.0 };
+    correct_split(&mut tx, &batch, corrected).await.unwrap();
+    tx.commit().await.unwrap();
+    for (code, id, net) in [(&codes[0], clean_id, 14.0), (&codes[1], film_id, 6.0)] {
+        assert_eq!(store.detail(code).await.unwrap()["cycle"]["expected_kg"], net);
+        store.submit(code, id, None, &ali).await.unwrap();
+        store.receive(code, id, "main", net + 1.0, "manual", "", &receiver).await.unwrap();
+    }
     let mixed = store.assign(&codes[2], BOSMA, &ali).await.unwrap();
     assert_eq!(mixed["cycle"]["waste_mode"], "mixed");
     assert_eq!(store.configure(&codes[2], None, None, &special("film"), &receiver).await,
         Err(WasteBinError::Conflict));
-    store.submit(&codes[2], mixed["cycle"]["id"].as_str().unwrap(), None, &ali).await.unwrap();
+    // The manual entry carries all the physical weight, so both report cycle IDs are NULL.
+    let mixed_id = mixed["cycle"]["id"].as_str().unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(EVENT).bind(BOSMA).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE mini_order_progress_events SET event_id='manual', order_id='manual'")
+        .execute(&mut *tx).await.unwrap();
+    batch.order_id = "manual".into();
+    sqlx::query("INSERT INTO mini_waste_bin_entries
+        (id,origin,request_id,apparatus_id,order_id,session_id,reported_units,units,
+         reconcile_manual,reason,actor_role,actor_ref,actor_display_name,cycle_id,assigned_at,assigned_by_ref)
+        VALUES ('manual','manual','manual',$1,'manual','shift',5000000,5000000,false,
+                'deposit','aparatchi','Vali','Vali',$2,now(),'Vali')")
+        .bind(BOSMA).bind(mixed_id).execute(&mut *tx).await.unwrap();
+    for (kind, kg) in [("clean", 3.0), ("film", 2.0)] {
+        record_production_waste(&mut tx, &WasteEntry {
+            request_id: &format!("{kind}:progress:manual"), apparatus_id: BOSMA, order_id: "manual",
+            session_id: Some("shift"), kg, waste_kind: Some(kind), reason: kind,
+            actor: &vali, reconcile_manual: true,
+        }).await.unwrap();
+    }
+    batch.payload_json["waste_split"] = json!({"clean_kg":3.0,"film_kg":2.0});
+    let final_split = WasteSplit { clean_kg: 2.0, film_kg: 3.0 };
+    correct_split(&mut tx, &batch, final_split).await.unwrap();
+    tx.commit().await.unwrap();
+    for _ in 0..2 {
+        store.receive_materials(&codes[2], mixed_id, "main", 6.0, "manual", "", &receiver,
+            Some(5.0), Some(final_split), None).await.unwrap();
+    }
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(EVENT).bind(BOSMA).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE mini_order_progress_events SET event_id='manual', order_id='manual'")
+        .execute(&mut *tx).await.unwrap();
+    batch.payload_json["waste_split"] = json!(final_split);
+    assert_eq!(correct_split(&mut tx, &batch, WasteSplit { clean_kg: 3.0, film_kg: 2.0 }).await,
+        Err(WasteBinError::Forbidden));
+    let materials: (i64, i64) = sqlx::query_as(
+        "SELECT clean_units, film_units FROM mini_waste_cycle_materials WHERE cycle_id=$1")
+        .bind(mixed_id).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(materials, (2_000_000, 3_000_000));
+    tx.rollback().await.unwrap();
+    let stock: (i64, i64, i64) = sqlx::query_as(
+        "SELECT clean_kg::bigint, film_kg::bigint, receipt_count FROM mini_waste_warehouse_balances
+         WHERE warehouse_id='main'").fetch_one(&pool).await.unwrap();
+    assert_eq!(stock, (16, 9, 3));
 
     let first_bin = store
         .register("first-registration", 5.0, Some(0.5), &access, &receiver)
