@@ -1329,6 +1329,15 @@ async fn rezka_consumes_laminatsiya_wip_and_creates_distinct_frame_wips() {
 
 #[tokio::test]
 async fn grouped_rezka_wip_survives_lamination_and_reenters_same_final_rezka() {
+    grouped_rezka_run(false).await;
+}
+
+#[tokio::test]
+async fn rezka_net_warning_requires_fresh_confirmation_and_obeys_admin_toggle() {
+    grouped_rezka_run(true).await;
+}
+
+async fn grouped_rezka_run(confirm_overrun: bool) {
     let state = test_state();
     state
         .admin
@@ -1528,11 +1537,40 @@ async fn grouped_rezka_wip_survives_lamination_and_reenters_same_final_rezka() {
             {"produced_qty": 120, "gross_qty": 12, "diameter": 45}
         ]
     });
+    let settings = "/v1/mobile/admin/production-maps/rezka-net-settings";
+    let change = |token: &str, strict: bool| router.clone().oneshot(request_with_body(
+        "PUT", settings, token, &serde_json::json!({"strict": strict}).to_string(),
+    ));
+    let read = router.clone().oneshot(request("GET", settings, &admin_token)).await.unwrap();
+    assert_eq!(json_body(read).await["strict"], false);
+    assert_eq!(change(&worker_token, true).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let (status, warning) = queue_action_json(&router, &worker_token, cut.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{warning:?}");
+    assert_eq!(warning["error"], "rezka_net_confirmation_required");
+    assert_eq!(warning["wip_balance"]["overrun"], 12.0);
+    let proof = warning["wip_balance"]["confirmation_id"].clone();
+    assert!(proof.is_string());
+    cut["rezka_net_confirmation"] = proof;
+    assert_eq!(change(&admin_token, true).await.unwrap().status(), StatusCode::OK);
     let (status, body) = queue_action_json(&router, &worker_token, cut.clone()).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body:?}");
     assert_eq!(body["error"], "rezka_net_limit_exceeded");
     assert_eq!(body["wip_balance"]["input"], 12.0);
     assert_eq!(body["wip_balance"]["requested"], 24.0);
+    assert_eq!(change(&admin_token, false).await.unwrap().status(), StatusCode::OK);
+    let mut changed = cut.clone();
+    changed["rezka_frames"][0]["gross_qty"] = serde_json::json!(13);
+    let (status, stale) = queue_action_json(&router, &worker_token, changed).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(stale["error"], "rezka_net_confirmation_required");
+    assert_ne!(stale["wip_balance"]["confirmation_id"], cut["rezka_net_confirmation"]);
+    if confirm_overrun {
+        let (status, saved) = queue_action_json(&router, &worker_token, cut).await;
+        assert_eq!(status, StatusCode::OK, "{saved:?}");
+        assert_eq!(saved["progress_batches"].as_array().unwrap().len(), 2);
+        return;
+    }
+    cut.as_object_mut().unwrap().remove("rezka_net_confirmation");
     cut["rezka_frames"][0]["gross_qty"] = serde_json::json!(4);
     cut["rezka_frames"][1]["gross_qty"] = serde_json::json!(8);
     let (status, body) = queue_action_json(&router, &worker_token, cut).await;

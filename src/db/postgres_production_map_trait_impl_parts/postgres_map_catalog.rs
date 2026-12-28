@@ -31,6 +31,16 @@ macro_rules! postgres_map_catalog {
                 tx.commit().await.map_err(|_| ProductionMapError::StoreFailed)
             }
 
+            async fn rezka_net_strict(&self) -> Result<bool, ProductionMapError> {
+                sqlx::query_scalar("SELECT strict FROM mini_rezka_net_settings WHERE singleton")
+                    .fetch_one(&self.pool).await.map_err(|_| ProductionMapError::StoreFailed)
+            }
+            async fn set_rezka_net_strict(&self, strict: bool, actor: &QueueActionActor) -> Result<bool, ProductionMapError> {
+                sqlx::query_scalar("UPDATE mini_rezka_net_settings SET strict=$1, updated_by_ref=$2,
+                    updated_at=now() WHERE singleton RETURNING strict")
+                    .bind(strict).bind(&actor.ref_).fetch_one(&self.pool).await
+                    .map_err(|_| ProductionMapError::StoreFailed)
+            }
             async fn qolip_start_settings(&self) -> Result<crate::core::production_map::QolipStartSettings, ProductionMapError> {
                 qolip_start_settings::load(&self.pool).await
             }

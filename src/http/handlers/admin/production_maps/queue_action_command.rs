@@ -8,6 +8,7 @@ struct QueueActionCommand {
     completion: QueueActionCompletionInput,
     print: QueueActionPrintInput,
     print_preflight_hold_id: String,
+    rezka_net_confirmation: Option<String>,
     qolip_confirmation: Option<crate::core::production_map::AutomaticQolipConfirmation>,
 }
 
@@ -178,6 +179,7 @@ impl QueueActionCommand {
         Ok(Self {
             apparatus: apparatus.id.to_string(),
             print_preflight_hold_id: request.print_preflight_hold_id.trim().to_string(),
+            rezka_net_confirmation: request.rezka_net_confirmation,
             qolip_confirmation: request.qolip_confirmation,
             order_id: request.order_id,
             action,

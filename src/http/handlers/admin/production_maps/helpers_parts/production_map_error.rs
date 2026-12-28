@@ -215,6 +215,11 @@ pub(in crate::http::handlers::admin) fn production_map_error(error: ProductionMa
         ProductionMapError::InvalidRezkaFrameGroups => bad_request("rezka_frame_groups_invalid"),
         ProductionMapError::RezkaFrameCountMismatch => bad_request("rezka_frame_count_mismatch"),
         ProductionMapError::WipMoveDenied => conflict("wip_move_denied"),
+        ProductionMapError::RezkaNetConfirmationRequired(balance) => {
+            let (status, Json(mut response)) = conflict("rezka_net_confirmation_required");
+            response.wip_balance = Some(balance);
+            (status, Json(response))
+        }
         ProductionMapError::WipOutputLimit { meters, input, used, requested } => {
             let (status, Json(mut response)) = conflict(if meters {
                 "lamination_meter_limit_exceeded"

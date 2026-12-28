@@ -53,6 +53,7 @@ async fn execute_queue_action(
         completion: _,
         print,
         print_preflight_hold_id,
+        rezka_net_confirmation,
         qolip_confirmation,
     } = input;
     let mut prepared = state
@@ -80,6 +81,9 @@ async fn execute_queue_action(
     }
     prepared.attach_print_preflight_hold_id(&print_preflight_hold_id);
     if apparatus.is_rezka() {
+        if let Some(proof) = rezka_net_confirmation {
+            prepared.attach_rezka_net_confirmation(proof).map_err(production_map_error)?;
+        }
         // Never trust an old device's output_paddon_code. Resolve the user's
         // current server selection inside the output commit transaction.
         prepared.attach_active_paddon();

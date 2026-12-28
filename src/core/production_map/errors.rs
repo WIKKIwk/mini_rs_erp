@@ -239,6 +239,8 @@ pub enum ProductionMapError {
     RezkaOutputCycleConflict,
     #[error("output exceeds scanned WIP capacity")]
     WipOutputLimit { meters: bool, input: i128, used: i128, requested: i128 },
+    #[error("Rezka output exceeds the scanned net weight and requires confirmation")]
+    RezkaNetConfirmationRequired(serde_json::Value),
     #[error("output cannot be moved to this input")]
     WipMoveDenied,
     #[error("Rezka bobina mode changed or the current mode requires a bobina weight")]

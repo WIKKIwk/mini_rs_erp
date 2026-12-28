@@ -9,7 +9,7 @@ macro_rules! migration {
     };
 }
 
-const POSTGRES_MIGRATIONS: [(&str, &str); 270] = [
+const POSTGRES_MIGRATIONS: [(&str, &str); 271] = [
     migration!("0001_mini_erp_foundation"),
     migration!("0002_order_integrity"),
     migration!("0003_erp_data_integrity"),
@@ -280,6 +280,7 @@ const POSTGRES_MIGRATIONS: [(&str, &str); 270] = [
     migration!("0268_personal_login_codes"),
     migration!("0269_production_waste_split"),
     migration!("0270_split_waste_accounting"),
+    migration!("0271_rezka_net_settings"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

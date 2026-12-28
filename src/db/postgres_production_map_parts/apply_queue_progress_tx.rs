@@ -228,10 +228,21 @@ pub(super) async fn apply_queue_progress_tx(
                 return Err(ProductionMapError::WipMoveDenied);
             }
         }
+        let mut confirmed_overrun = None;
         let rezka_weight_warning = if let Some(balance) =
             crate::core::production_map::rezka_weight::Balance::for_write(write)?
         {
-            order_query_helpers::check_rezka_balance_tx(tx, &write.event.order_id, balance).await?
+            match order_query_helpers::check_rezka_balance_tx(tx, &write.event.order_id, balance).await {
+                Err(error @ ProductionMapError::WipOutputLimit { meters: false, .. }) => {
+                    // Hold the policy row until commit so enabling strict mode
+                    // cannot race a previously displayed confirmation.
+                    let strict = sqlx::query_scalar("SELECT strict FROM mini_rezka_net_settings WHERE singleton FOR SHARE")
+                        .fetch_one(&mut **tx).await.map_err(|_| ProductionMapError::StoreFailed)?;
+                    confirmed_overrun = Some(crate::core::production_map::rezka_weight::confirm_overrun(write, error, strict)?);
+                    None
+                }
+                result => result?,
+            }
         } else {
             None
         };
@@ -270,6 +281,13 @@ pub(super) async fn apply_queue_progress_tx(
                     .collect(),
             );
             augmented_event = Some(event);
+        }
+        if write.event.payload_json.get("rezka_net_confirmation").is_some() {
+            let event = augmented_event.get_or_insert_with(|| write.event.clone());
+            event.payload_json.as_object_mut().unwrap().remove("rezka_net_confirmation");
+            if let Some(values) = confirmed_overrun {
+                event.payload_json["rezka_net_overrun"] = values;
+            }
         }
         let event = augmented_event.as_ref().unwrap_or(&write.event);
         let raw_material_stock_warehouses = raw_material_outcome.warehouses;

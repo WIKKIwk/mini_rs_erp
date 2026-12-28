@@ -105,6 +105,24 @@ If the pause changed before the first delivery, the server returns HTTP 409.
 Refresh the control and require a new tap before sending a different pause ID.
 Update mobile clients before enforcing this contract on the server.
 
+### Cutting net weight control
+
+Apply migration `0271_rezka_net_settings` before starting this build.
+Only the admin role can read or change the global setting through
+`GET` or `PUT /v1/mobile/admin/production-maps/rezka-net-settings`.
+The PUT body is `{"strict":true}` or `{"strict":false}`. The default is false.
+
+For a new cutting output above the measured input, strict mode returns
+`409 rezka_net_limit_exceeded`. Warning mode returns
+`409 rezka_net_confirmation_required` with `wip_balance` and saves nothing.
+Show the operator the weights and, only after explicit confirmation, resubmit
+the same queue action with `rezka_net_confirmation` set to
+`wip_balance.confirmation_id`. Keep the original operation and cycle IDs.
+The server checks the current policy and balance at commit and records accepted
+overruns in `mini_queue_action_events.payload_json.rezka_net_overrun`.
+Clients without the confirmation dialog cannot approve excess output.
+Input scanning, corrections, transfers and lamination length limits remain enforced.
+
 ### Retrying roll output
 
 For a whole roll on a print, lamination or cutting machine, capture

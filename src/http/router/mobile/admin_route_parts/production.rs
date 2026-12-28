@@ -1,5 +1,6 @@
 fn production_routes() -> Router<AppState> {
     Router::new()
+        .route("/v1/mobile/admin/production-maps/rezka-net-settings", any(admin::production_maps::production_map_rezka_net_settings))
         .route("/v1/mobile/admin/production-maps/qolip-start-settings", any(admin::production_maps::production_map_qolip_start_settings))
         .merge(admin::production_maps::report_routes())
         .route("/v1/mobile/admin/production-maps/output-stats", get(admin::production_maps::production_map_output_stats))

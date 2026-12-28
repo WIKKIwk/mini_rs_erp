@@ -330,13 +330,26 @@ impl MemoryProductionMapStore {
                 return Err(ProductionMapError::WipMoveDenied);
             }
         }
+        let mut confirmed_overrun = None;
         let rezka_weight_warning = if let Some(balance) = rezka_weight::Balance::for_write(write)? {
-            balance.check_memory(&write.event.order_id, &*self.order_progress_batches.read().await,
-                &*self.opening_wip_records.read().await)?
+            match balance.check_memory(&write.event.order_id, &*self.order_progress_batches.read().await,
+                &*self.opening_wip_records.read().await) {
+                Err(error @ ProductionMapError::WipOutputLimit { meters: false, .. }) => {
+                    confirmed_overrun = Some(rezka_weight::confirm_overrun(write, error, *self.rezka_net_strict.read().await)?);
+                    None
+                }
+                result => result?,
+            }
         } else {
             None
         };
         let mut write = write.clone();
+        if let Some(payload) = write.event.payload_json.as_object_mut() {
+            payload.remove("rezka_net_confirmation");
+            if let Some(values) = confirmed_overrun {
+                payload.insert("rezka_net_overrun".into(), values);
+            }
+        }
         {
             let batches = self.order_progress_batches.read().await;
             for update in &write.progress_batch_updates {

@@ -21,6 +21,8 @@ struct ApparatusQueueActionRequest {
     #[serde(default)]
     qolip_codes: Vec<String>,
     #[serde(default)]
+    rezka_net_confirmation: Option<String>,
+    #[serde(default)]
     qolip_confirmation: Option<crate::core::production_map::AutomaticQolipConfirmation>,
     #[serde(default)]
     produced_qty: Option<f64>,

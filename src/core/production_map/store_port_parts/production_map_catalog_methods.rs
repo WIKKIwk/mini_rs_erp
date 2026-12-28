@@ -12,6 +12,13 @@ macro_rules! production_map_catalog_methods {
                 Err(ProductionMapError::StoreFailed)
             }
 
+            async fn rezka_net_strict(&self) -> StoreResult<bool> {
+                Err(ProductionMapError::StoreFailed)
+            }
+            async fn set_rezka_net_strict(&self, _strict: bool, _actor: &QueueActionActor) -> StoreResult<bool> {
+                Err(ProductionMapError::StoreFailed)
+            }
+
             async fn qolip_start_settings(&self) -> StoreResult<super::QolipStartSettings> {
                 Ok(super::QolipStartSettings::default())
             }

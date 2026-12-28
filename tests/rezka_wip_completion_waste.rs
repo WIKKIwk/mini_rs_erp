@@ -87,6 +87,12 @@ fn actor() -> QueueActionActor {
     }
 }
 
+async fn strict_limit(service: &ProductionMapService) {
+    service.set_rezka_net_strict(true, &QueueActionActor {
+        role: "admin".into(), ref_: "admin".into(), display_name: "Admin".into(),
+    }).await.unwrap();
+}
+
 async fn fixture(
     intermediate: bool,
     input_count: usize,
@@ -790,6 +796,7 @@ async fn postgres_unsaved_issue_waste_survives_order_and_closed_history_reads() 
 async fn rezka_net_limit_follows_the_scanned_roll_across_pause_and_merge() {
     use queue_state::ApparatusQueueAction as Action;
     let (service, store) = fixture(false, 2, true).await;
+    strict_limit(&service).await;
     start(&service, 0).await;
     let first = timed_action(&service, Action::Pause, output()).await;
     assert_eq!(first.progress_batches.len(), 1);
@@ -856,6 +863,7 @@ async fn rezka_four_frames_warn_after_second_group_and_allow_smaller_rolls() {
     source.finished_goods_kg = Some(102.0);
     source.bobina_kg = Some(2.0);
     store.put_order_progress_batch(source).await.unwrap();
+    strict_limit(&service).await;
     start(&service, 0).await;
     let group = |gross| QueueProgressInput {
         rezka_frames: vec![
@@ -1032,6 +1040,7 @@ async fn move_printed_frames_keeps_qrs_and_limits_the_new_input_independently() 
     use queue_state::ApparatusQueueAction as Action;
     let store = Arc::new(MemoryProductionMapStore::new());
     let service = fixture_with_frames(false, 3, true, store.clone(), resolver(), 3).await;
+    strict_limit(&service).await;
     start(&service, 0).await;
     let cycle = store
         .active_order_run_session(CUT, ORDER)
@@ -1310,6 +1319,7 @@ async fn transfer_cannot_relabel_a_physical_splice_or_used_roll() {
 async fn legacy_shortfall_closes_once_on_valid_scan_without_crediting_old_outputs() {
     use queue_state::ApparatusQueueAction as Action;
     let (service, store) = fixture(false, 3, true).await;
+    strict_limit(&service).await;
     start(&service, 0).await;
     timed_action(&service, Action::Pause, output()).await;
     timed_action(&service, Action::Resume, QueueProgressInput::default()).await;

@@ -37,6 +37,7 @@ impl RollRequest {
         // must never dispatch another print, even when these fields differ.
         if let Some(map) = body.as_object_mut() {
             for field in [
+                "rezka_net_confirmation",
                 "include_control",
                 "driver_url",
                 "print_transport",

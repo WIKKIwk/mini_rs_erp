@@ -29,6 +29,14 @@ macro_rules! memory_map_settings {
                 self.put_apparatus_queue_states_with_event_and_progress(&write).await?;
                 Ok(())
             }
+            async fn rezka_net_strict(&self) -> Result<bool, ProductionMapError> {
+                Ok(*self.rezka_net_strict.read().await)
+            }
+            async fn set_rezka_net_strict(&self, strict: bool, _actor: &QueueActionActor) -> Result<bool, ProductionMapError> {
+                let _guard = self.queue_progress_lock.lock().await;
+                *self.rezka_net_strict.write().await = strict;
+                Ok(strict)
+            }
             async fn qolip_start_settings(&self) -> Result<QolipStartSettings, ProductionMapError> {
                 Ok(self.qolip_start_settings.read().await.clone())
             }

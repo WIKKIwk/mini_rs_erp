@@ -238,26 +238,12 @@ impl Balance {
         }
     }
 
-    pub(crate) fn check(self, order: &str) -> Result<Option<Value>, ProductionMapError> {
-        let exempt = std::env::var("MINI_ERP_REZKA_NET_LIMIT_EXEMPT_ORDER_ID").ok();
-        self.check_with_exemption(order, exempt.as_deref())
-    }
-
-    fn check_with_exemption(
-        self,
-        order: &str,
-        exempt: Option<&str>,
-    ) -> Result<Option<Value>, ProductionMapError> {
+    pub(crate) fn check(self) -> Result<Option<Value>, ProductionMapError> {
         // Meter-only historical inputs have no trustworthy kg limit.
         if self.inputs.len() != self.sources.len() {
             if self.require_input {
                 return Err(ProductionMapError::WipMoveDenied);
             }
-            return Ok(None);
-        }
-        // An explicit server-side exception only skips the kg cap and forecast.
-        // The meter limit and mandatory WIP source checks still apply.
-        if !self.meters && !order.is_empty() && exempt == Some(order) {
             return Ok(None);
         }
         let input: i128 = self.inputs.values().map(|&n| i128::from(n)).sum();
@@ -310,48 +296,73 @@ impl Balance {
         {
             self.opening(batch);
         }
-        self.check(order)
+        self.check()
     }
 }
 
-#[cfg(test)]
-mod exemption_tests {
-    use super::*;
-
-    fn balance(meters: bool) -> Balance {
-        Balance {
-            sources: BTreeSet::from(["input".into()]),
-            inputs: BTreeMap::from([("input".into(), 10_000_000)]),
-            outputs: BTreeMap::from([("roll".into(), (11_000_000, true))]),
-            frames: 1,
-            meters,
-            requested: 11_000_000,
-            require_input: false,
-        }
+impl ProductionMapService {
+    pub async fn rezka_net_strict(&self) -> Result<bool, ProductionMapError> {
+        self.store.rezka_net_strict().await
     }
 
-    #[test]
-    fn only_exact_rezka_order_ignores_the_net_limit() {
-        let order = "zakaz-0767";
-        let exempt = Some(order);
-        assert_eq!(balance(false).check_with_exemption(order, exempt).unwrap(), None);
-        for (id, setting, meters) in [
-            (order, None, false),
-            ("zakaz-0766", exempt, false),
-            (order, exempt, true),
-            ("", Some(""), false),
-        ] {
-            assert!(matches!(
-                balance(meters).check_with_exemption(id, setting),
-                Err(ProductionMapError::WipOutputLimit { .. })
-            ));
+    pub async fn set_rezka_net_strict(
+        &self,
+        strict: bool,
+        actor: &QueueActionActor,
+    ) -> Result<bool, ProductionMapError> {
+        if actor.role != "admin" || actor.ref_.trim().is_empty() {
+            return Err(ProductionMapError::QueueActionNotAllowed);
         }
-        let mut missing = balance(false);
-        missing.require_input = true;
-        missing.inputs.clear();
-        assert!(matches!(
-            missing.check_with_exemption(order, exempt),
-            Err(ProductionMapError::WipMoveDenied)
-        ));
+        self.store.set_rezka_net_strict(strict, actor).await
     }
+}
+
+impl PreparedApparatusQueueAction {
+    pub(crate) fn attach_rezka_net_confirmation(&mut self, proof: String) -> Result<(), ProductionMapError> {
+        if proof.len() != 64 || !proof.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ProductionMapError::ProgressInputInvalid);
+        }
+        self.event.payload_json["rezka_net_confirmation"] = Value::String(proof);
+        Ok(())
+    }
+}
+
+/// Called only for new output inside the serialized write. Moves, corrections
+/// and lamination keep their own hard limits. Never persist a client-supplied
+/// confirmation as the audit record.
+pub(crate) fn confirm_overrun(
+    write: &QueueActionProgressWrite,
+    error: ProductionMapError,
+    strict: bool,
+) -> Result<Value, ProductionMapError> {
+    use sha2::{Digest, Sha256};
+    let ProductionMapError::WipOutputLimit { meters: false, input, used, requested } = error else {
+        return Err(error);
+    };
+    if strict {
+        return Err(error);
+    }
+    let session = write.session.as_ref().ok_or(ProductionMapError::ProgressInputInvalid)?;
+    let event = &write.event;
+    // Generated output QR / event IDs differ between preview and confirmation.
+    // Bind to the stable session, inputs, frame positions and measured weights.
+    let frames: Vec<_> = write.progress_batches.iter().map(|batch| {
+        json!([batch.parent_batch_id, batch.payload_json["rezka_frame_index"], batch_net(batch)])
+    }).collect();
+    let fingerprint = json!([
+        event.order_id, event.apparatus, event.action, event.actor.role, event.actor.ref_,
+        session.session_id, session.payload_json["rezka_output_revision"],
+        session.payload_json["input_lineage"], frames, input, used, requested
+    ]);
+    let id = format!("{:x}", Sha256::digest(fingerprint.to_string().as_bytes()));
+    let kg = |n| erp_quantity_from_units(i64::try_from(n).unwrap_or(i64::MAX));
+    let mut values = json!({
+        "input": kg(input), "used": kg(used), "remaining": kg(input - used),
+        "requested": kg(requested), "overrun": kg(used + requested - input),
+    });
+    if event.payload_json["rezka_net_confirmation"].as_str() != Some(&id) {
+        values["confirmation_id"] = Value::String(id);
+        return Err(ProductionMapError::RezkaNetConfirmationRequired(values));
+    }
+    Ok(values)
 }
