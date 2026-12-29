@@ -51,9 +51,37 @@ pub struct OpeningWipQrReportRequest {
 }
 
 #[derive(Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OpeningWipDeleteRequest {
     #[serde(default)]
     batch_id: String,
+    order_id: String,
+    qr_payload: String,
+    reason: String,
+    confirmed: bool,
+    source: String,
+}
+
+#[derive(serde::Deserialize)]
+pub struct OpeningWipAuditQuery {
+    before: Option<i64>,
+}
+
+pub async fn opening_wip_audit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<OpeningWipAuditQuery>,
+) -> Result<Response, AdminError> {
+    let principal = authorize_capability(&state, &headers, Capability::AdminAccess).await?;
+    if principal.role != PrincipalRole::Admin {
+        return Err(forbidden());
+    }
+    let rows = state
+        .production_maps
+        .opening_wip_audit(query.before)
+        .await
+        .map_err(production_map_error)?;
+    Ok(json_response(serde_json::json!({"records":rows})))
 }
 
 pub async fn production_map_opening_wip(
@@ -61,6 +89,7 @@ pub async fn production_map_opening_wip(
     method: Method,
     headers: HeaderMap,
     Query(query): Query<OpeningWipHttpQuery>,
+    peer: Option<axum::Extension<std::net::SocketAddr>>,
     body: Bytes,
 ) -> Result<Response, AdminError> {
     let principal = authorize_any_capability(
@@ -129,14 +158,58 @@ pub async fn production_map_opening_wip(
             {
                 return Err(forbidden());
             }
+            if body.is_empty() {
+                return Err(bad_request("opening_wip_confirmation_required"));
+            }
+            let input: OpeningWipDeleteRequest = parse_json(&body)?;
+            if !input.confirmed || input.reason.trim().is_empty() {
+                return Err(bad_request("opening_wip_confirmation_required"));
+            }
             let batch_id = if query.batch_id.trim().is_empty() {
-                parse_json::<OpeningWipDeleteRequest>(&body)?.batch_id
+                input.batch_id.trim()
             } else {
-                query.batch_id
+                if !input.batch_id.trim().is_empty()
+                    && query.batch_id.trim() != input.batch_id.trim()
+                {
+                    return Err(bad_request("opening_wip_batch_mismatch"));
+                }
+                query.batch_id.trim()
+            };
+            let token = bearer_token(&headers).ok_or_else(unauthorized)?;
+            let request_id = headers
+                .get("idempotency-key")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .ok_or_else(|| bad_request("idempotency_key_required"))?;
+            if request_id.contains(&token) || input.reason.contains(&token) {
+                return Err(bad_request("opening_wip_invalid_input"));
+            }
+            let session = state
+                .sessions
+                .audit_identity(
+                    &token,
+                    &principal,
+                    crate::http::handlers::auth::devices::device(&headers),
+                    peer.map(|addr| addr.0.ip()),
+                )
+                .await
+                .map_err(|err| match err {
+                    crate::error::AppError::Unauthorized => unauthorized(),
+                    _ => server_error("opening_wip_audit_unavailable"),
+                })?;
+            let confirmation = crate::core::production_map::OpeningWipCancellation {
+                order_id: input.order_id,
+                qr_payload: input.qr_payload,
+                request_id: request_id.to_owned(),
+                reason: input.reason,
+                confirmed: input.confirmed,
+                source: input.source,
+                session,
             };
             let deleted = state
                 .production_maps
-                .delete_opening_wip_batch(&batch_id, queue_action_actor(&principal))
+                .delete_opening_wip_batch(batch_id, queue_action_actor(&principal), confirmation)
                 .await
                 .map_err(production_map_error)?;
             Ok(json_response(serde_json::json!({

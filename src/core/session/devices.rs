@@ -229,3 +229,66 @@ impl SessionManager {
         }))
     }
 }
+
+impl SessionManager {
+    pub(crate) async fn audit_identity(
+        &self,
+        token: &str,
+        actor: &Principal,
+        reported: Option<crate::core::session::models::DeviceInfo>,
+        ip: Option<std::net::IpAddr>,
+    ) -> Result<crate::core::session::models::SessionAudit, AppError> {
+        let _operation = self.operations.read().await;
+        let digest = session_digest(token);
+        let record = self.store.get(token).await?.ok_or(AppError::Unauthorized)?;
+        self.require_unexpired(&digest, &record).await?;
+        self.require_active(&record.principal).await?;
+        if actor.role != record.principal.role
+            || actor.ref_ != record.principal.ref_
+            || actor.ref_.trim().is_empty()
+        {
+            return Err(AppError::Unauthorized);
+        }
+        let owner = &actor.ref_;
+        let mut device = record.device.unwrap_or_default();
+        if let Some(client) = reported {
+            if !device.id.is_empty() && device.id != client.id {
+                return Err(AppError::Unauthorized);
+            }
+            device = client;
+        }
+        let (id, name) = if device.id.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let id = handle("device", owner, device.id.as_bytes());
+            let name = self.names.load().await?.remove(&id).unwrap_or_default();
+            (id, name)
+        };
+        let platform = match device
+            .os
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "ios" | "ipados" => "ios",
+            "android" => "android",
+            "web" => "web",
+            "linux" => "linux",
+            "windows" => "windows",
+            "macos" => "macos",
+            _ => "unknown",
+        };
+        Ok(crate::core::session::models::SessionAudit {
+            session_id: handle("session", owner, &digest),
+            device_id: id,
+            device_name: name,
+            device_model: device.model,
+            platform: platform.into(),
+            os: device.os,
+            app_version: device.app_version,
+            ip_address: ip.map(|addr| addr.to_string()).unwrap_or_default(),
+        })
+    }
+}

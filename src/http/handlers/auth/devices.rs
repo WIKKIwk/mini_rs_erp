@@ -17,7 +17,7 @@ struct Client {
 }
 
 // Missing or malformed optional metadata must not lock out an older client.
-pub(super) fn device(headers: &HeaderMap) -> Option<DeviceInfo> {
+pub(crate) fn device(headers: &HeaderMap) -> Option<DeviceInfo> {
     let value = headers.get("x-accord-device")?.as_bytes();
     if value.len() > 2048 {
         return None;

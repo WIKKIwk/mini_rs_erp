@@ -19,6 +19,8 @@ mod materials_support;
 #[cfg(any(test, feature = "verification"))]
 mod memory_store;
 mod opening_wip;
+mod opening_wip_audit;
+pub use opening_wip_audit::{OpeningWipAudit, OpeningWipCancellation};
 mod participants;
 pub use participants::StageParticipant;
 pub mod output_stats;

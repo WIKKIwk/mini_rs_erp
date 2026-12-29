@@ -1,0 +1,28 @@
+-- Historical snapshots must survive session revocation and explicit order resets.
+CREATE TABLE IF NOT EXISTS mini_opening_wip_cancel_audit (
+    sequence BIGSERIAL PRIMARY KEY,
+    action_id TEXT NOT NULL UNIQUE,
+    request_id TEXT NOT NULL,
+    action_type TEXT NOT NULL CHECK (action_type = 'opening_wip_cancel'),
+    order_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    qr_payload TEXT NOT NULL,
+    actor_ref TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    actor_display_name TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_name TEXT NOT NULL,
+    device_model TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    os TEXT NOT NULL,
+    app_version TEXT NOT NULL,
+    ip_address TEXT NOT NULL,
+    previous_status TEXT NOT NULL CHECK (previous_status = 'waiting'),
+    new_status TEXT NOT NULL CHECK (new_status = 'void'),
+    reason TEXT NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 500),
+    confirmed BOOLEAN NOT NULL CHECK (confirmed),
+    source TEXT NOT NULL CHECK (source IN ('long_press', 'api')),
+    created_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (session_id, request_id)
+);

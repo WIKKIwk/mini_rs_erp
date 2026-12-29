@@ -107,6 +107,7 @@ impl MemoryProductionMapStore {
             .position(|batch| batch.batch_id.trim() == batch_id)
             .ok_or(ProductionMapError::ProgressBatchNotFound)?;
         let current = &record.batches[batch_index];
+        let mut event = write.audit(current)?;
         if current.wip_status == OpeningWipBatchStatus::Void {
             return Ok(OpeningWipBatchRecord {
                 intake: record.intake.clone(),
@@ -154,6 +155,13 @@ impl MemoryProductionMapStore {
             return Err(ProductionMapError::OpeningWipDeleteLocked);
         }
 
+        // Hold both write guards until the state and audit are visible together.
+        let mut audit = self.opening_wip_audit.write().await;
+        if audit.iter().any(|row| row.session_id == event.session_id && row.request_id == event.request_id) {
+            return Err(ProductionMapError::OpeningWipIdempotencyConflict);
+        }
+        event.sequence = audit.len() as i64 + 1;
+        audit.push(event);
         let batch = &mut record.batches[batch_index];
         batch.wip_status = OpeningWipBatchStatus::Void;
         batch.voided_at_unix = Some(write.deleted_at_unix);

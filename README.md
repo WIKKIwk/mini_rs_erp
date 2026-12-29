@@ -90,6 +90,33 @@ duplicate phone or concurrent change 409, and rate limiting 429. If the
 response is lost or reports `credentials_saved_sign_in`, try signing in
 with the new credentials before making another change.
 
+### Opening WIP cancellation audit
+
+Apply migration `0274_opening_wip_cancel_audit` with the ERP release.
+Update V2 together with ERP. Older clients that send only the batch ID
+cannot cancel until updated. Existing voids have no new audit record.
+
+`DELETE /v1/mobile/admin/production-maps/opening-wip?batch_id=...` requires
+an authenticated admin or authorized brigader, an `Idempotency-Key` and
+a JSON body. The body must include the displayed `order_id`, `qr_payload`,
+`confirmed: true`, a nonblank `reason` of up to 500 characters and
+`source` (`long_press` for V2, `api` for a direct caller). The batch ID
+can also be provided in JSON. If both IDs are present, they must match.
+Send `X-Accord-Device` as for login. Confirmation and source are client
+statements. The session, account, device alias and network peer are
+resolved on the server. A proxy address may appear as the peer.
+
+The first waiting-to-void transition and its audit event commit together.
+A repeat for a void roll leaves its original event unchanged. A request ID
+cannot cancel another roll in the same session. After a lost response,
+reload the list and audit to check the outcome. No automatic DELETE retry.
+
+Admins with `admin.access` can read up to 100 events at a time via
+`GET /v1/mobile/admin/production-maps/opening-wip/audit`. For older events
+pass `before` equal to the last returned `sequence`. Times in `created_at`
+are Unix seconds. The audit keeps the device name at cancellation time
+even after a rename, sign-out or emergency order reset.
+
 ### Admin devices and sessions
 
 Phone and Google login accept the optional `X-Accord-Device` header. Encode a

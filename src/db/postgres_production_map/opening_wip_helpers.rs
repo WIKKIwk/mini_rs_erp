@@ -345,6 +345,7 @@ pub(super) async fn delete_opening_wip_batch(
 
     let parsed_batch = opening_wip_batch_from_row(batch)?;
     let parsed_intake = opening_wip_intake_from_row(intake)?;
+    let event = write.audit(&parsed_batch)?;
     if parsed_batch.wip_status == OpeningWipBatchStatus::Void {
         tx.rollback()
             .await
@@ -432,6 +433,30 @@ pub(super) async fn delete_opening_wip_batch(
     .execute(&mut *tx)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;
+    let inserted = sqlx::query(
+        "INSERT INTO mini_opening_wip_cancel_audit (
+            action_id, request_id, action_type, order_id, batch_id, qr_payload,
+            actor_ref, actor_role, actor_display_name, session_id, device_id, device_name,
+            device_model, platform, os, app_version, ip_address, previous_status,
+            new_status, reason, confirmed, source, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,to_timestamp($23))
+         ON CONFLICT (session_id, request_id) DO NOTHING",
+    )
+    .bind(&event.action_id).bind(&event.request_id).bind(&event.action_type)
+    .bind(&event.order_id).bind(&event.batch_id).bind(&event.qr_payload)
+    .bind(&event.actor_ref).bind(&event.actor_role).bind(&event.actor_display_name)
+    .bind(&event.session_id).bind(&event.device_id).bind(&event.device_name)
+    .bind(&event.device_model).bind(&event.platform).bind(&event.os)
+    .bind(&event.app_version).bind(&event.ip_address)
+    .bind(&event.previous_status).bind(&event.new_status)
+    .bind(&event.reason).bind(event.confirmed).bind(&event.source)
+    .bind(event.created_at_unix as f64)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ProductionMapError::StoreFailed)?;
+    if inserted.rows_affected() != 1 {
+        return Err(ProductionMapError::OpeningWipIdempotencyConflict);
+    }
     tx.commit()
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;

@@ -900,6 +900,7 @@ async fn opening_wip_delete_voids_only_unused_batches_and_cancels_last_intake() 
                 ref_: "brigader_opening_wip".to_string(),
                 display_name: "Brigader".to_string(),
             },
+            OpeningWipCancellation::fixture(&opening.batches[0]),
         )
         .await
         .expect("delete first unused batch");
@@ -912,12 +913,25 @@ async fn opening_wip_delete_voids_only_unused_batches_and_cancels_last_intake() 
     assert_eq!(service.opening_wip_batch("", &opening.batches[1].qr_payload)
         .await.unwrap().batch.wip_status, OpeningWipBatchStatus::Waiting);
 
+    let mut collision = OpeningWipCancellation::fixture(&opening.batches[1]);
+    collision.request_id = OpeningWipCancellation::fixture(&opening.batches[0]).request_id;
+    assert_eq!(service.delete_opening_wip_batch(&opening.batches[1].batch_id, admin_actor(), collision).await,
+        Err(ProductionMapError::OpeningWipIdempotencyConflict));
+    assert_eq!(service.opening_wip_batch("", &opening.batches[1].qr_payload).await.unwrap().batch.wip_status,
+        OpeningWipBatchStatus::Waiting);
     let last = service
-        .delete_opening_wip_batch(&opening.batches[1].batch_id, admin_actor())
+        .delete_opening_wip_batch(&opening.batches[1].batch_id, admin_actor(),
+            OpeningWipCancellation::fixture(&opening.batches[1]))
         .await
         .expect("delete last unused batch");
     assert_eq!(last.batch.wip_status, OpeningWipBatchStatus::Void);
     assert_eq!(last.intake.status, OpeningWipIntakeStatus::Cancelled);
+    let rows = service.opening_wip_audit(None).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].actor_role, "brigader");
+    assert_eq!(rows[1].actor_ref, "brigader_opening_wip");
+    assert_eq!(rows[0].actor_role, "admin");
+    assert_ne!(rows[0].action_id, rows[1].action_id);
     let again = service.opening_wip_batch("", &first.batch.qr_payload).await.unwrap();
     assert_eq!(again.batch, scanned.batch);
     let rejected = service.apply_apparatus_queue_action_with_progress(
@@ -963,7 +977,7 @@ async fn opening_wip_delete_rejects_non_admin_and_used_batch() {
 
     assert_eq!(
         service
-            .delete_opening_wip_batch(&batch.batch_id, worker_actor())
+            .delete_opening_wip_batch(&batch.batch_id, worker_actor(), OpeningWipCancellation::fixture(batch))
             .await,
         Err(ProductionMapError::OpeningWipDeleteForbidden),
     );
@@ -984,7 +998,7 @@ async fn opening_wip_delete_rejects_non_admin_and_used_batch() {
         .expect("apparatchi starts with opening WIP");
     assert_eq!(
         service
-            .delete_opening_wip_batch(&batch.batch_id, admin_actor())
+            .delete_opening_wip_batch(&batch.batch_id, admin_actor(), OpeningWipCancellation::fixture(batch))
             .await,
         Err(ProductionMapError::OpeningWipDeleteLocked),
     );
@@ -1001,10 +1015,11 @@ async fn opening_wip_delete_rejects_non_admin_and_used_batch() {
         .expect("apparatchi completes opening WIP");
     assert_eq!(
         service
-            .delete_opening_wip_batch(&batch.batch_id, admin_actor())
+            .delete_opening_wip_batch(&batch.batch_id, admin_actor(), OpeningWipCancellation::fixture(batch))
             .await,
         Err(ProductionMapError::OpeningWipDeleteLocked),
     );
+    assert!(service.opening_wip_audit(None).await.unwrap().is_empty());
 }
 
 #[tokio::test]

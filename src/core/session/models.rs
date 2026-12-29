@@ -60,3 +60,17 @@ impl SessionRecord {
         self.expires_at.map_or(ttl_seconds.is_some(), |expires_at| now >= expires_at)
     }
 }
+
+/// A durable, non-secret attribution snapshot. Never serialize SessionRecord
+/// or DeviceInfo into an operation log.
+#[derive(Debug, Clone, Default)]
+pub struct SessionAudit {
+    pub session_id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub device_model: String,
+    pub platform: String,
+    pub os: String,
+    pub app_version: String,
+    pub ip_address: String,
+}

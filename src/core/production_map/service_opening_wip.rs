@@ -218,10 +218,17 @@ impl ProductionMapService {
             .ok_or(ProductionMapError::ProgressBatchNotFound)
     }
 
+    pub async fn opening_wip_audit(
+        &self, before: Option<i64>,
+    ) -> Result<Vec<OpeningWipAudit>, ProductionMapError> {
+        self.store.opening_wip_audit(before).await
+    }
+
     pub async fn delete_opening_wip_batch(
         &self,
         batch_id: &str,
         actor: QueueActionActor,
+        cancellation: OpeningWipCancellation,
     ) -> Result<OpeningWipBatchRecord, ProductionMapError> {
         let batch_id = batch_id.trim();
         if batch_id.is_empty() {
@@ -232,10 +239,12 @@ impl ProductionMapService {
         {
             return Err(ProductionMapError::OpeningWipDeleteForbidden);
         }
+        cancellation.validate()?;
         let _guard = self.queue_action_guard().await;
         let deleted = self
             .store
             .delete_opening_wip_batch(OpeningWipDeleteWrite {
+                cancellation,
                 batch_id: batch_id.to_string(),
                 actor,
                 deleted_at_unix: opening_wip_unix_seconds(),

@@ -307,6 +307,12 @@ memory_map_scheduling! {
         MemoryProductionMapStore::create_opening_wip(self, write).await
     }
 
+    async fn opening_wip_audit(&self, before: Option<i64>) -> Result<Vec<OpeningWipAudit>, ProductionMapError> {
+        Ok(self.opening_wip_audit.read().await.iter().rev()
+            .filter(|row| before.is_none_or(|cursor| row.sequence < cursor))
+            .take(100).cloned().collect())
+    }
+
     async fn delete_opening_wip_batch(
         &self,
         write: OpeningWipDeleteWrite,

@@ -227,6 +227,7 @@ pub struct OpeningWipCreateWrite {
 
 #[derive(Debug, Clone)]
 pub struct OpeningWipDeleteWrite {
+    pub cancellation: super::OpeningWipCancellation,
     pub batch_id: String,
     pub actor: QueueActionActor,
     pub deleted_at_unix: i64,

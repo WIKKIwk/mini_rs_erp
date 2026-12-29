@@ -355,6 +355,11 @@ macro_rules! production_map_queue_methods {
             ) -> StoreResult<OpeningWipRecord> {
                 Err(ProductionMapError::StoreFailed)
             }
+            async fn opening_wip_audit(
+                &self, _before: Option<i64>,
+            ) -> StoreResult<Vec<crate::core::production_map::OpeningWipAudit>> {
+                Err(ProductionMapError::StoreFailed)
+            }
             async fn delete_opening_wip_batch(
                 &self,
                 _write: OpeningWipDeleteWrite,

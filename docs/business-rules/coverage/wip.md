@@ -94,7 +94,7 @@ Natija ayni testga tegishli. Bir kartadagi qo‘shni tekshiruvlar barcha tarmoql
 - **Tayanch** [`src/core/production_map/tests/opening_wip.rs:829`](../../../src/core/production_map/tests/opening_wip.rs#L829) `opening_wip_delete_voids_only_unused_batches_and_cancels_last_intake` — o‘tdi [E04](../test-runs.md#e04)
 - [`src/core/production_map/tests/opening_wip.rs:868`](../../../src/core/production_map/tests/opening_wip.rs#L868) `opening_wip_delete_rejects_non_admin_and_used_batch` — o‘tdi [E04](../test-runs.md#e04)
 - [`test/admin_opening_wip_wizard_test.dart:907`](../../../../accord_mobile_v2/test/admin_opening_wip_wizard_test.dart#L907) `long press cancel keeps WIP and confirm deletes unused WIP` — o‘tdi [V10](../test-runs.md#v10)
-- [`src/http/admin_route_tests/opening_wip.rs:6`](../../../src/http/admin_route_tests/opening_wip.rs#L6) `opening_wip_admin_delete_accepts_query_without_body` — o‘tdi [E04](../test-runs.md#e04)
+- [`src/http/admin_route_tests/opening_wip.rs:6`](../../../src/http/admin_route_tests/opening_wip.rs#L6) `opening_wip_admin_delete_requires_confirmation_and_audits_exactly_once` — tasdiq, takroriy so‘rov va audit chegarasi
 
 **Tayanch natijasi** Birinchi rulon olib tashlanganda kirim Confirmed. Oxirgisi Void bo‘lgach kirim Cancelled. [`tekshiruv`:857](../../../src/core/production_map/tests/opening_wip.rs#L857) · [`tekshiruv`:863](../../../src/core/production_map/tests/opening_wip.rs#L863) · [`tekshiruv`:864](../../../src/core/production_map/tests/opening_wip.rs#L864)
 

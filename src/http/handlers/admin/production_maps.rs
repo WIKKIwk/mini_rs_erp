@@ -114,6 +114,7 @@ pub use self::move_run::{
     production_map_run,
 };
 pub use self::opening_wip::{
+    opening_wip_audit,
     production_map_opening_wip, production_map_opening_wip_lookup,
     production_map_opening_wip_print, production_map_opening_wip_qr_report,
 };

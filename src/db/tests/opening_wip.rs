@@ -132,14 +132,35 @@ async fn postgres_opening_wip_from_print_persists_and_starts_lamination() {
         first.batch_id
     );
 
+    // Fail the audit insert after both state updates. Neither update may commit.
+    sqlx::query("ALTER TABLE mini_opening_wip_cancel_audit ADD CONSTRAINT reject_test CHECK (false)")
+        .execute(&pool).await.unwrap();
+    let target = &disposable.batches[0];
+    assert_eq!(service.delete_opening_wip_batch(
+        &target.batch_id, actor("admin", "admin:opening-wip-postgres"),
+        crate::core::production_map::OpeningWipCancellation::fixture(target),
+    ).await, Err(ProductionMapError::StoreFailed));
+    let unchanged = service.opening_wip_batch(&target.batch_id, "").await.unwrap();
+    assert_eq!(unchanged.batch.wip_status, OpeningWipBatchStatus::Waiting);
+    assert_eq!(unchanged.intake.status, disposable.intake.status);
+    assert!(service.opening_wip_audit(None).await.unwrap().is_empty());
+    sqlx::query("ALTER TABLE mini_opening_wip_cancel_audit DROP CONSTRAINT reject_test")
+        .execute(&pool).await.unwrap();
     let deleted = service
         .delete_opening_wip_batch(
             &disposable.batches[0].batch_id,
             actor("admin", "admin:opening-wip-postgres"),
+            crate::core::production_map::OpeningWipCancellation::fixture(&disposable.batches[0]),
         )
         .await
         .expect("delete unused Opening WIP");
     assert_eq!(deleted.batch.wip_status, OpeningWipBatchStatus::Void);
+    let events = service.opening_wip_audit(None).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].qr_payload, disposable.batches[0].qr_payload);
+    assert_eq!(events[0].actor_ref, "admin:opening-wip-postgres");
+    assert_eq!(events[0].reason, "wrong weight");
+    assert_eq!(events[0].new_status, "void");
     let delete_audit: (String, Option<f64>, String) = sqlx::query_as(
         "SELECT wip_status, EXTRACT(EPOCH FROM voided_at)::DOUBLE PRECISION, voided_by_ref
          FROM mini_opening_wip_batches
@@ -217,6 +238,7 @@ async fn postgres_opening_wip_from_print_persists_and_starts_lamination() {
             .delete_opening_wip_batch(
                 &opening.batches[0].batch_id,
                 actor("admin", "admin:opening-wip-postgres"),
+                crate::core::production_map::OpeningWipCancellation::fixture(&opening.batches[0]),
             )
             .await,
         Err(ProductionMapError::OpeningWipDeleteLocked),

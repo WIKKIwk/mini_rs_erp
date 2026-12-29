@@ -398,6 +398,16 @@ macro_rules! postgres_map_execution {
                 PostgresProductionMapStore::create_opening_wip(self, write).await
             }
 
+            async fn opening_wip_audit(
+                &self, before: Option<i64>,
+            ) -> Result<Vec<crate::core::production_map::OpeningWipAudit>, ProductionMapError> {
+                sqlx::query_as(
+                    "SELECT *, EXTRACT(EPOCH FROM created_at)::bigint AS created_at_unix
+                     FROM mini_opening_wip_cancel_audit
+                     WHERE ($1::bigint IS NULL OR sequence < $1)
+                     ORDER BY sequence DESC LIMIT 100"
+                ).bind(before).fetch_all(&self.pool).await.map_err(|_| ProductionMapError::StoreFailed)
+            }
             async fn delete_opening_wip_batch(
                 &self,
                 write: OpeningWipDeleteWrite,

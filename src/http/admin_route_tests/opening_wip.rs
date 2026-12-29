@@ -3,9 +3,26 @@ use super::*;
 const LAMINATION_ID: &str = "apparatus:default:asset-007";
 
 #[tokio::test]
-async fn opening_wip_admin_delete_accepts_query_without_body() {
+async fn opening_wip_admin_delete_requires_confirmation_and_audits_exactly_once() {
     let state = test_state();
     let admin_token = session(&state, PrincipalRole::Admin).await;
+    let worker = session_for(&state, PrincipalRole::Aparatchi, "worker").await;
+    let login = state.sessions.get(&admin_token).await.unwrap();
+    state
+        .sessions
+        .update_with_device(
+            &admin_token,
+            login,
+            Some(crate::core::session::models::DeviceInfo {
+                id: "device_01020304050607080910".into(),
+                model: "Galaxy A55".into(),
+                os: "Android 15".into(),
+                app_version: "2.8".into(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
     let router = build_router(state);
     let order_id = "zakaz-opening-wip-query-delete";
 
@@ -52,34 +69,167 @@ async fn opening_wip_admin_delete_accepts_query_without_body() {
         .expect("batch id");
     let delete_uri = format!("/v1/mobile/admin/production-maps/opening-wip?batch_id={batch_id}");
 
-    let deleted = router
+    let qr = &created_body["record"]["batches"][0]["qr_payload"];
+    let input = serde_json::json!({"order_id":order_id,"qr_payload":qr,"reason":"Wrong weight",
+        "confirmed":true,"source":"long_press"});
+    let audit_uri = "/v1/mobile/admin/production-maps/opening-wip/audit";
+    let devices = router
+        .clone()
+        .oneshot(request("GET", "/v1/mobile/auth/devices", &admin_token))
+        .await
+        .unwrap();
+    let device_id = json_body(devices).await["sessions"][0]["device_id"].clone();
+    let rename = |name: &str| {
+        request_with_body(
+            "POST",
+            "/v1/mobile/auth/devices",
+            &admin_token,
+            &serde_json::json!({"action":"rename","name":name,"device_id":device_id}).to_string(),
+        )
+    };
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(rename("Doston"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let cancel = |body: &serde_json::Value| {
+        let mut req = request_with_body("DELETE", &delete_uri, &admin_token, &body.to_string());
+        req.extensions_mut()
+            .insert("192.0.2.44:3241".parse::<std::net::SocketAddr>().unwrap());
+        req.headers_mut()
+            .insert("idempotency-key", "test-cancel-001".parse().unwrap());
+        req.headers_mut()
+            .insert("x-forwarded-for", "192.0.2.45".parse().unwrap());
+        req
+    };
+    let bare = router
         .clone()
         .oneshot(request("DELETE", &delete_uri, &admin_token))
         .await
-        .expect("delete Opening WIP through query");
+        .unwrap();
+    assert_eq!(bare.status(), StatusCode::BAD_REQUEST);
+    for (key, value) in [
+        ("confirmed", serde_json::json!(false)),
+        ("reason", serde_json::json!("  ")),
+        ("batch_id", serde_json::json!("other")),
+        ("actor_ref", serde_json::json!("spoofed")),
+        ("order_id", serde_json::json!("other")),
+        ("qr_payload", serde_json::json!("wrong")),
+    ] {
+        let mut bad = input.clone();
+        bad[key] = value;
+        let response = router.clone().oneshot(cancel(&bad)).await.unwrap();
+        assert!(response.status().is_client_error(), "{key}");
+    }
+    for method in ["GET", "DELETE"] {
+        let req = if method == "GET" {
+            request(method, audit_uri, &worker)
+        } else {
+            request_with_body(method, &delete_uri, &worker, &input.to_string())
+        };
+        assert_eq!(
+            router.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let before = router
+        .clone()
+        .oneshot(request("GET", audit_uri, &admin_token))
+        .await
+        .unwrap();
+    assert_eq!(json_body(before).await["records"], serde_json::json!([]));
+    let (deleted, repeated) = tokio::join!(
+        router.clone().oneshot(cancel(&input)),
+        router.clone().oneshot(cancel(&input))
+    );
+    let deleted = deleted.unwrap();
     let deleted_status = deleted.status();
     let deleted_body = json_body(deleted).await;
     assert_eq!(deleted_status, StatusCode::OK, "{deleted_body:?}");
     assert_eq!(deleted_body["batch"]["wip_status"], "void");
     assert_eq!(deleted_body["intake"]["status"], "cancelled");
-
-    let repeated = router.clone()
-        .oneshot(request("DELETE", &delete_uri, &admin_token))
+    assert_eq!(repeated.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(rename("New name"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let after = router
+        .clone()
+        .oneshot(request("GET", audit_uri, &admin_token))
         .await
-        .expect("repeat idempotent Opening WIP delete");
-    let repeated_status = repeated.status();
-    let repeated_body = json_body(repeated).await;
-    assert_eq!(repeated_status, StatusCode::OK, "{repeated_body:?}");
-    assert_eq!(repeated_body["batch"]["wip_status"], "void");
+        .unwrap();
+    let audit = json_body(after).await;
+    assert_eq!(audit["records"].as_array().unwrap().len(), 1);
+    let row = &audit["records"][0];
+    for (key, value) in [
+        ("action_type", "opening_wip_cancel"),
+        ("batch_id", batch_id),
+        ("order_id", order_id),
+        ("request_id", "test-cancel-001"),
+        ("actor_ref", "admin"),
+        ("actor_role", "admin"),
+        ("actor_display_name", "Admin"),
+        ("reason", "Wrong weight"),
+        ("source", "long_press"),
+        ("device_name", "Doston"),
+        ("device_model", "Galaxy A55"),
+        ("app_version", "2.8"),
+        ("platform", "android"),
+        ("ip_address", "192.0.2.44"),
+        ("previous_status", "waiting"),
+        ("new_status", "void"),
+    ] {
+        assert_eq!(row[key], value, "{key}");
+    }
+    assert_eq!(row["qr_payload"], *qr);
+    assert_eq!(row["confirmed"], true);
+    assert_eq!(row["created_at"], deleted_body["batch"]["updated_at_unix"]);
+    assert!(!audit.to_string().contains(&admin_token));
+    assert!(!audit.to_string().contains("device_01020304050607080910"));
+    assert!(row["action_id"].as_str().unwrap().len() >= 16);
+    let devices = router
+        .clone()
+        .oneshot(request("GET", "/v1/mobile/auth/devices", &admin_token))
+        .await
+        .unwrap();
+    let devices = json_body(devices).await;
+    for key in ["device_id", "session_id"] {
+        assert!(row[key].is_string());
+        assert_eq!(row[key], devices["sessions"][0][key]);
+    }
+    let earlier = router
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("{audit_uri}?before={}", row["sequence"]),
+            &admin_token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(json_body(earlier).await["records"], serde_json::json!([]));
 
-    let qr = &created_body["record"]["batches"][0]["qr_payload"];
     let scan = serde_json::json!({"qr_payload":qr, "batch_id":batch_id,
         "apparatus":LAMINATION_ID, "order_id":order_id});
     for endpoint in ["qr/report", "lookup"] {
-        let response = router.clone().oneshot(request_with_body(
-            "POST", &format!("/v1/mobile/admin/production-maps/opening-wip/{endpoint}"),
-            &admin_token, &scan.to_string(),
-        )).await.unwrap();
+        let response = router
+            .clone()
+            .oneshot(request_with_body(
+                "POST",
+                &format!("/v1/mobile/admin/production-maps/opening-wip/{endpoint}"),
+                &admin_token,
+                &scan.to_string(),
+            ))
+            .await
+            .unwrap();
         let status = response.status();
         let body = json_body(response).await;
         assert_eq!(status, StatusCode::CONFLICT, "{endpoint}: {body}");
@@ -88,23 +238,43 @@ async fn opening_wip_admin_delete_accepts_query_without_body() {
         assert_eq!(detail["order_id"], order_id);
         assert_eq!(detail["finished_goods_meter"], 100.0);
         assert_eq!(detail["net_kg"], 11.0);
-        assert_eq!(detail["voided_at_unix"], deleted_body["batch"]["updated_at_unix"]);
+        assert_eq!(
+            detail["voided_at_unix"],
+            deleted_body["batch"]["updated_at_unix"]
+        );
         assert!(detail["voided_at_unix"].as_i64().unwrap() > 0);
         assert_eq!(detail["voided_by_display_name"], "Admin");
         assert_eq!(detail["voided_by_role"], "admin");
         assert!(detail.get("voided_by_ref").is_none());
+        for key in ["reason", "device_id", "session_id", "ip_address"] {
+            assert!(detail.get(key).is_none());
+        }
         assert!(body.get("record").is_none() && body.get("batch").is_none());
     }
     for (endpoint, request_body, code) in [
-        ("qr/report", serde_json::json!({"qr_payload":"UNKNOWN"}), "opening_wip_qr_not_found"),
-        ("lookup", serde_json::json!({"qr_payload":qr, "batch_id":"other",
-            "apparatus":LAMINATION_ID, "order_id":order_id}), "opening_wip_qr_mismatch"),
+        (
+            "qr/report",
+            serde_json::json!({"qr_payload":"UNKNOWN"}),
+            "opening_wip_qr_not_found",
+        ),
+        (
+            "lookup",
+            serde_json::json!({"qr_payload":qr, "batch_id":"other",
+            "apparatus":LAMINATION_ID, "order_id":order_id}),
+            "opening_wip_qr_mismatch",
+        ),
         ("print", scan, "progress_batch_not_found"),
     ] {
-        let response = router.clone().oneshot(request_with_body(
-            "POST", &format!("/v1/mobile/admin/production-maps/opening-wip/{endpoint}"),
-            &admin_token, &request_body.to_string(),
-        )).await.unwrap();
+        let response = router
+            .clone()
+            .oneshot(request_with_body(
+                "POST",
+                &format!("/v1/mobile/admin/production-maps/opening-wip/{endpoint}"),
+                &admin_token,
+                &request_body.to_string(),
+            ))
+            .await
+            .unwrap();
         assert!(response.status().is_client_error());
         let body = json_body(response).await;
         assert_eq!(body["error"], code, "{body}");

@@ -68,6 +68,10 @@ fn production_routes() -> Router<AppState> {
             any(admin::production_map_opening_wip),
         )
         .route(
+            "/v1/mobile/admin/production-maps/opening-wip/audit",
+            get(admin::production_maps::opening_wip_audit),
+        )
+        .route(
             "/v1/mobile/admin/production-maps/opening-wip/print",
             any(admin::production_map_opening_wip_print),
         )
