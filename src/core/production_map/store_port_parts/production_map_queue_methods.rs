@@ -150,6 +150,9 @@ macro_rules! production_map_queue_methods {
                 }
                 Ok(sessions)
             }
+            async fn wip_merge_worker(&self, _session_id: &str, _batch_id: &str) -> StoreResult<Option<String>> {
+                Ok(None)
+            }
             async fn order_run_session(&self, _session_id: &str) -> StoreResult<Option<OrderRunSession>> {
                 Ok(None)
             }

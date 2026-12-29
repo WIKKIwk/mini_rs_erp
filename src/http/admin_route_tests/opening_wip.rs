@@ -143,6 +143,7 @@ async fn opening_wip_qr_report_finds_batch_without_apparatus_or_order() {
         qr_payload
     );
     assert_eq!(report_body["record"]["batches"][0]["wip_status"], "waiting");
+    assert!(report_body["record"]["batches"][0]["wip_usage"].is_null());
 }
 
 #[tokio::test]
@@ -597,6 +598,18 @@ async fn opening_wip_from_print_source_reopens_completed_lamination() {
     assert_eq!(started_body["work_activity"]["worker_role"], "aparatchi");
     assert_eq!(started_body["work_activity"]["worker_ref"], started_body["session"]["worker_ref"]);
     assert_eq!(started_body["work_activity"]["state"], "in_progress");
+    let scan = router.clone().oneshot(request_with_body(
+        "POST", "/v1/mobile/admin/production-maps/opening-wip/qr/report", &worker_token,
+        &serde_json::json!({"qr_payload": qr_payload}).to_string(),
+    )).await.unwrap();
+    assert_eq!(scan.status(), StatusCode::OK);
+    let scan = json_body(scan).await;
+    let usage = &scan["record"]["batches"][0]["wip_usage"];
+    assert_eq!(usage["status"], "in_use");
+    assert_eq!(usage["worker_name"], "Admin");
+    assert!(!usage["apparatus_name"].as_str().unwrap().is_empty());
+    assert!(usage["at_unix"].as_i64().unwrap() > 0);
+
     let activity_snapshot = router.clone().oneshot(request(
         "GET", "/v1/mobile/admin/production-maps/sequence", &admin_token,
     )).await.expect("worker activity in shared snapshot");
@@ -654,6 +667,18 @@ async fn opening_wip_from_print_source_reopens_completed_lamination() {
     let completed_body = json_body(completed).await;
     assert_eq!(completed_status, StatusCode::OK, "{completed_body:?}");
     assert_eq!(completed_body["states"][order_id], "completed");
+
+    let scan = router.clone().oneshot(request_with_body(
+        "POST", "/v1/mobile/admin/production-maps/opening-wip/qr/report", &worker_token,
+        &serde_json::json!({"qr_payload": qr_payload}).to_string(),
+    )).await.unwrap();
+    assert_eq!(scan.status(), StatusCode::OK);
+    let scan = json_body(scan).await;
+    let usage = &scan["record"]["batches"][0]["wip_usage"];
+    assert_eq!(usage["status"], "processed");
+    assert_eq!(usage["worker_name"], "Admin");
+    assert!(!usage["apparatus_name"].as_str().unwrap().is_empty());
+    assert!(usage["at_unix"].as_i64().unwrap() > 0);
 
     let repeated = router
         .clone()

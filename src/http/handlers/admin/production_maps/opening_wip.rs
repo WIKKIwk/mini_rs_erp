@@ -330,7 +330,6 @@ pub async fn production_map_opening_wip_lookup(
     let batch_id_matches =
         input.batch_id.trim().is_empty() || details.batch.batch_id.trim() == input.batch_id.trim();
     if details.intake.status != OpeningWipIntakeStatus::Confirmed
-        || details.batch.wip_status != OpeningWipBatchStatus::Waiting
         || details.intake.order_id.trim() != input.order_id.trim()
         || details.batch.order_id.trim() != input.order_id.trim()
         || crate::core::production_map::ProductionMapService::opening_wip_target_stage(
@@ -348,6 +347,11 @@ pub async fn production_map_opening_wip_lookup(
             .eq_ignore_ascii_case(input.qr_payload.trim())
     {
         return Err(bad_request("opening_wip_qr_mismatch"));
+    }
+    if details.batch.wip_status != OpeningWipBatchStatus::Waiting {
+        let mut response = bad_request("opening_wip_qr_mismatch");
+        response.1.0.wip_usage = state.production_maps.opening_wip_usage(&details.batch).await;
+        return Err(response);
     }
     Ok(json_response(serde_json::json!({
         "ok": true,
@@ -399,7 +403,8 @@ pub async fn production_map_opening_wip_qr_report(
         "ok": true,
         "record": {
             "intake": details.intake,
-            "batches": [details.batch],
+            "batches": [super::progress_qr::scanned_batch_json(&details.batch,
+                state.production_maps.opening_wip_usage(&details.batch).await)],
         },
     })))
 }

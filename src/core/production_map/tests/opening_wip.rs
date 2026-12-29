@@ -615,6 +615,13 @@ async fn opening_wip_from_source_stage_is_scannable_only_at_the_next_stage() {
             .expect("in-use opening WIP");
         assert_eq!(in_use.batch.wip_status, OpeningWipBatchStatus::InUse);
         assert_eq!(in_use.batch.used_by_apparatus, LAMINATION_ID);
+        let usage = serde_json::json!(service.opening_wip_usage(&in_use.batch).await);
+        assert_eq!(usage["worker_name"], worker_actor().display_name);
+        assert_eq!(usage["at_unix"], in_use.batch.updated_at_unix);
+        let mut unrelated = in_use.batch.clone();
+        unrelated.order_id = "other-order".into();
+        let stale = serde_json::json!(service.opening_wip_usage(&unrelated).await);
+        assert_ne!(stale["worker_name"], worker_actor().display_name);
 
         service
             .apply_apparatus_queue_action_with_progress(
@@ -632,6 +639,9 @@ async fn opening_wip_from_source_stage_is_scannable_only_at_the_next_stage() {
             .await
             .expect("processed opening WIP");
         assert_eq!(processed.batch.wip_status, OpeningWipBatchStatus::Processed);
+        let usage = serde_json::json!(service.opening_wip_usage(&processed.batch).await);
+        assert_eq!(usage["worker_name"], worker_actor().display_name);
+        assert_eq!(usage["at_unix"], processed.batch.updated_at_unix);
 
         let states = service
             .apparatus_queue_states()
@@ -1143,6 +1153,14 @@ async fn opening_wip_merge_control_requires_another_waiting_roll() {
             index == 0,
             "Only a remaining waiting opening WIP roll may enable Merge"
         );
+    }
+    let previous = service.opening_wip_batch(&opening.batches[0].batch_id, "").await.unwrap();
+    let current = service.opening_wip_batch(&opening.batches[1].batch_id, "").await.unwrap();
+    for (batch, status) in [(&previous.batch, "processed"), (&current.batch, "in_use")] {
+        let usage = serde_json::json!(service.opening_wip_usage(batch).await);
+        assert_eq!(usage["status"], status);
+        assert_eq!(usage["worker_name"], worker_actor().display_name);
+        assert_eq!(usage["at_unix"], batch.updated_at_unix);
     }
 }
 

@@ -137,6 +137,15 @@ memory_map_scheduling! {
         .await
     }
 
+    async fn wip_merge_worker(&self, session_id: &str, batch_id: &str)
+        -> Result<Option<String>, ProductionMapError> {
+        Ok(self.order_progress_events.read().await.iter().rev()
+            .find(|event| event.session_id == session_id
+                && event.payload_json["event"] == "merge"
+                && event.payload_json["from_input_batch_id"] == batch_id)
+            .map(|event| event.worker_display_name.clone()))
+    }
+
     async fn order_run_session(
         &self,
         session_id: &str,

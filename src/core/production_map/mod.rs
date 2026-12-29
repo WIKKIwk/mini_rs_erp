@@ -38,6 +38,8 @@ pub use temporary_pause::TemporaryPauseControl;
 pub(crate) mod cancel_start;
 pub use cancel_start::CancelStartControl;
 pub(crate) mod scanned_wip;
+mod wip_usage;
+pub(crate) use wip_usage::WipUsage;
 pub use scanned_wip::{ScannedWipInput, ScannedWipReturn};
 pub(crate) mod reactivation;
 pub use reactivation::{ReactivationSelector, ReactivationTarget, ReactivationPreview, ReactivationRecloseControl, ReactivationRecloseTarget, MaterialReturnConfirmation, PendingMaterialReturn};

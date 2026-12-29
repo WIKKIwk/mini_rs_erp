@@ -171,6 +171,21 @@ macro_rules! postgres_map_execution {
                 PostgresProductionMapStore::active_order_run_sessions_for_orders(self, order_ids).await
             }
 
+            async fn wip_merge_worker(&self, session_id: &str, batch_id: &str)
+                -> Result<Option<String>, ProductionMapError> {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT worker_display_name FROM mini_order_progress_events
+                     WHERE session_id = $1 AND payload_json->>'event' = 'merge'
+                       AND payload_json->>'from_input_batch_id' = $2
+                     ORDER BY id DESC LIMIT 1",
+                )
+                .bind(session_id)
+                .bind(batch_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|_| ProductionMapError::StoreFailed)
+            }
+
             async fn order_run_session(
                 &self,
                 session_id: &str,

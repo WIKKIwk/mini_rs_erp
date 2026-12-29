@@ -123,6 +123,9 @@ async fn scoped_progress_qr_lookup_accepts_assigned_alternative_without_claiming
     let claimed_body = json_body(claimed).await;
     assert_eq!(claimed_body["error"], "progress_batch_in_use");
     assert_eq!(claimed_body["apparatus_name"], "Lam1");
+    assert_eq!(claimed_body["wip_usage"]["worker_name"], "Admin");
+    assert_eq!(claimed_body["wip_usage"]["status"], "in_use");
+    assert!(claimed_body["wip_usage"]["at_unix"].as_i64().unwrap() > 0);
 }
 
 #[tokio::test]
@@ -564,6 +567,20 @@ async fn complete_after_wip_start_does_not_reuse_input_qr_as_output_qr() {
     assert_eq!(completed_status, StatusCode::OK, "{completed_body:?}");
     assert_eq!(completed_body["states"]["zakaz-wip-complete-qr"], "pending");
     assert_ne!(completed_body["progress_batch"]["qr_payload"], input_qr);
+
+    for (path, key) in [("lookup", "batch"), ("report", "scanned_batch")] {
+        let result = router.clone().oneshot(request_with_body(
+            "POST", &format!("/v1/mobile/admin/production-maps/progress-qr/{path}"),
+            &worker_token, &serde_json::json!({"qr_payload": input_qr}).to_string(),
+        )).await.unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+        let result = json_body(result).await;
+        let usage = &result[key]["wip_usage"];
+        assert_eq!(usage["status"], "processed");
+        assert_eq!(usage["worker_name"], "Admin");
+        assert!(!usage["apparatus_name"].as_str().unwrap().is_empty());
+        assert_eq!(usage["at_unix"], result[key]["payload_json"]["wip_processed_at_unix"]);
+    }
 
     // The print-only viewer may read every stage of this order, including
     // processed print output, and reprint its QR without operating the other stage.

@@ -21,6 +21,17 @@ struct ProgressQrLookupRequest {
     require_active_order: bool,
 }
 
+pub(super) fn scanned_batch_json(
+    batch: &impl serde::Serialize,
+    usage: Option<crate::core::production_map::WipUsage>,
+) -> serde_json::Value {
+    let mut value = serde_json::json!(batch);
+    if let Some(usage) = usage {
+        value["wip_usage"] = serde_json::json!(usage);
+    }
+    value
+}
+
 pub async fn production_map_progress_qr_lookup(
     State(state): State<AppState>,
     method: Method,
@@ -152,6 +163,18 @@ pub async fn production_map_progress_qr_lookup(
             ) => {
                 return Err(progress_qr_order_control_error(&state, &batch, error).await);
             }
+            Err(error @ (ProductionMapError::ProgressBatchAlreadyUsed { .. }
+                | ProductionMapError::ProgressBatchInUse { .. })) => {
+                // Start validation may have observed a claim after the first lookup.
+                let mut response = production_map_error(error);
+                if let Ok(current) = state.production_maps
+                    .progress_batch_for_qr(&batch.batch_id, &batch.qr_payload).await
+                    && current.order_id == batch.order_id
+                {
+                    response.1.0.wip_usage = state.production_maps.progress_wip_usage(&current).await;
+                }
+                return Err(response);
+            }
             Err(error) => return Err(production_map_error(error)),
         };
     }
@@ -180,7 +203,7 @@ pub async fn production_map_progress_qr_lookup(
         "validated_order_id": input.order_id.trim(),
         "can_resume": batch.status.is_resumable(),
         "active_order_validated": input.require_active_order,
-        "batch": batch,
+        "batch": scanned_batch_json(&batch, state.production_maps.progress_wip_usage(&batch).await),
         "input_route": input_route,
         "input_route_error": input_route_error,
     })))
@@ -277,7 +300,8 @@ pub async fn production_map_progress_qr_report(
     }
     Ok(json_response(serde_json::json!({
         "ok": true,
-        "scanned_batch": report.scanned_batch,
+        "scanned_batch": scanned_batch_json(&report.scanned_batch,
+            state.production_maps.progress_wip_usage(&report.scanned_batch).await),
         "current_batch": report.current_batch,
         "current_batches": report.current_batches,
         "history_scope": report.history_scope,
