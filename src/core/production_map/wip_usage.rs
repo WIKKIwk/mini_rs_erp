@@ -5,6 +5,7 @@ use super::*;
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct WipUsage {
     status: &'static str,
+    diagnostic_code: &'static str,
     worker_name: String,
     apparatus_name: String,
     at_unix: Option<i64>,
@@ -21,7 +22,11 @@ struct Claim<'a> {
 }
 
 impl ProductionMapService {
-    pub(crate) async fn progress_wip_usage(&self, b: &OrderProgressBatch) -> Option<WipUsage> {
+    pub(crate) async fn progress_wip_usage(
+        &self,
+        b: &OrderProgressBatch,
+        viewer: &QueueActionActor,
+    ) -> Option<WipUsage> {
         let processed = match b.wip_status {
             OrderProgressBatchWipStatus::InUse => false,
             OrderProgressBatchWipStatus::Processed => true,
@@ -38,7 +43,7 @@ impl ProductionMapService {
         } else {
             "wip_in_use_at_unix"
         };
-        self.wip_usage(Claim {
+        self.wip_usage(Some(viewer), Claim {
             order: &b.order_id,
             batch: &b.batch_id,
             qr: &b.qr_payload,
@@ -64,7 +69,7 @@ impl ProductionMapService {
         } else {
             (b.used_by_session_id.clone(), b.used_by_apparatus.clone())
         };
-        self.wip_usage(Claim {
+        self.wip_usage(None, Claim {
             order: &b.order_id,
             batch: &b.batch_id,
             qr: &b.qr_payload,
@@ -76,12 +81,17 @@ impl ProductionMapService {
         .await
     }
 
-    async fn wip_usage(&self, claim: Claim<'_>) -> Option<WipUsage> {
+    async fn wip_usage(&self, viewer: Option<&QueueActionActor>, claim: Claim<'_>) -> Option<WipUsage> {
         let mut usage = WipUsage {
             status: if claim.processed {
                 "processed"
             } else {
                 "in_use"
+            },
+            diagnostic_code: if claim.processed {
+                "progress_batch_already_used"
+            } else {
+                "progress_batch_in_use"
             },
             worker_name: String::new(),
             apparatus_name: String::new(),
@@ -128,6 +138,20 @@ impl ProductionMapService {
                 usage.at_unix = time.filter(|t| *t > 0).or(usage.at_unix);
                 if current && (claim.processed || run.status.is_open()) {
                     usage.worker_name = run.worker_display_name.trim().to_owned();
+                    // Keep the claim status stable for older clients. Only a
+                    // matched consuming run can identify the current operator.
+                    if !claim.processed {
+                        if run.status == OrderRunStatus::Paused {
+                            usage.diagnostic_code = "progress_batch_paused";
+                        } else if viewer.is_some_and(|actor| {
+                            !actor.ref_.trim().is_empty()
+                                && !run.worker_ref.trim().is_empty()
+                                && (actor.ref_.trim() != run.worker_ref.trim()
+                                    || actor.role.trim() != run.worker_role.trim())
+                        }) {
+                            usage.diagnostic_code = "progress_batch_other_worker";
+                        }
+                    }
                 }
             }
             // Spliced inputs can belong to an earlier worker in the same run.

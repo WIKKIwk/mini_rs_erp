@@ -287,6 +287,10 @@ async fn repeated_lamination_target_keeps_exact_pin_through_handoff_remove_and_r
         handed_off.payload_json["wip_route_binding"]["stage_node_id"],
         "later_lam2"
     );
+    let usage = json!(service.progress_wip_usage(&handed_off, &worker("other")).await);
+    assert_eq!(usage["status"], "in_use");
+    assert_eq!(usage["diagnostic_code"], "progress_batch_paused");
+    assert_eq!(usage["worker_name"], actor.display_name);
     let removed = service
         .apply_apparatus_queue_action_with_progress(
             LAMINATION_2_ID,

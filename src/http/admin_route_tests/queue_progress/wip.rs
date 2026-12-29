@@ -117,6 +117,22 @@ async fn scoped_progress_qr_lookup_accepts_assigned_alternative_without_claiming
     let start = router.clone().oneshot(request_with_body("POST", "/v1/mobile/admin/production-maps/queue-action", &worker,
         &serde_json::json!({"apparatus":lam1,"order_id":order,"action":"start","qr_payload":batch["qr_payload"]}).to_string())).await.unwrap();
     assert_eq!(start.status(), StatusCode::OK, "{}", json_body(start).await);
+    // An unscoped scan identifies the actual consumer, not the printed
+    // destination. The scanner and the consumer can have the same name.
+    for (viewer, code) in [(&worker, "progress_batch_in_use"), (&printer, "progress_batch_other_worker")] {
+        let lookup = router.clone().oneshot(request_with_body(
+            "POST", "/v1/mobile/admin/production-maps/progress-qr/lookup", viewer,
+            &serde_json::json!({"qr_payload":batch["qr_payload"],"require_active_order":true}).to_string(),
+        )).await.unwrap();
+        assert_eq!(lookup.status(), StatusCode::OK);
+        let body = json_body(lookup).await;
+        assert_eq!(body["batch"]["wip_status"], "in_use");
+        assert_eq!(body["batch"]["used_by_apparatus"], lam1);
+        assert_eq!(body["batch"]["wip_usage"]["diagnostic_code"], code);
+        for key in ["input_route", "input_route_error"] {
+            assert!(body.get(key).is_some_and(serde_json::Value::is_null));
+        }
+    }
     let claimed = router.oneshot(request_with_body("POST", "/v1/mobile/admin/production-maps/progress-qr/lookup", &admin,
         &serde_json::json!({"qr_payload":batch["qr_payload"],"apparatus":lam2,"order_id":order}).to_string())).await.unwrap();
     assert_eq!(claimed.status(), StatusCode::BAD_REQUEST);

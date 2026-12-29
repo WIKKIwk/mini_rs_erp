@@ -171,7 +171,7 @@ pub async fn production_map_progress_qr_lookup(
                     .progress_batch_for_qr(&batch.batch_id, &batch.qr_payload).await
                     && current.order_id == batch.order_id
                 {
-                    response.1.0.wip_usage = state.production_maps.progress_wip_usage(&current).await;
+                    response.1.0.wip_usage = state.production_maps.progress_wip_usage(&current, &queue_action_actor(&principal)).await;
                 }
                 return Err(response);
             }
@@ -203,7 +203,7 @@ pub async fn production_map_progress_qr_lookup(
         "validated_order_id": input.order_id.trim(),
         "can_resume": batch.status.is_resumable(),
         "active_order_validated": input.require_active_order,
-        "batch": scanned_batch_json(&batch, state.production_maps.progress_wip_usage(&batch).await),
+        "batch": scanned_batch_json(&batch, state.production_maps.progress_wip_usage(&batch, &queue_action_actor(&principal)).await),
         "input_route": input_route,
         "input_route_error": input_route_error,
     })))
@@ -301,7 +301,7 @@ pub async fn production_map_progress_qr_report(
     Ok(json_response(serde_json::json!({
         "ok": true,
         "scanned_batch": scanned_batch_json(&report.scanned_batch,
-            state.production_maps.progress_wip_usage(&report.scanned_batch).await),
+            state.production_maps.progress_wip_usage(&report.scanned_batch, &queue_action_actor(&principal)).await),
         "current_batch": report.current_batch,
         "current_batches": report.current_batches,
         "history_scope": report.history_scope,
