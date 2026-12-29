@@ -175,11 +175,22 @@ async fn source(db: &mut PgConnection, req: &Create) -> Result<Value> {
 }
 
 impl Store {
-    pub async fn orders(&self, q: &str, apparatus: &str, offset: i64) -> Result<Value> {
+    pub async fn orders(
+        &self,
+        q: &str,
+        apparatus: &str,
+        offset: i64,
+        with_samples: bool,
+    ) -> Result<Value> {
         if q.len() > 256 || offset < 0 {
             return Err(Error::Invalid);
         }
-        let mut orders = sqlx::query_as::<_, (Value, String)>(include_str!("otk/orders.sql"))
+        let sql = if with_samples {
+            include_str!("otk/sample_orders.sql")
+        } else {
+            include_str!("otk/orders.sql")
+        };
+        let mut orders = sqlx::query_as::<_, (Value, String, i64)>(sql)
             .bind(q.trim())
             .bind(apparatus)
             .bind(offset)
@@ -196,10 +207,21 @@ impl Store {
         } else {
             vec![]
         };
-        Ok(
-            json!({"orders":orders.into_iter().map(|(m,n)|summary(m,n)).collect::<Vec<_>>(),"more":more,
-            "machines":machines.into_iter().collect::<std::collections::BTreeMap<_,_>>()}),
-        )
+        let orders: Vec<_> = orders
+            .into_iter()
+            .map(|(map, number, count)| {
+                let mut order = summary(map, number);
+                if with_samples {
+                    order["sample_count"] = json!(count);
+                }
+                order
+            })
+            .collect();
+        Ok(json!({
+            "orders": orders,
+            "more": more,
+            "machines": machines.into_iter().collect::<std::collections::BTreeMap<_,_>>()
+        }))
     }
 
     pub async fn lookup_roll(&self, qr: &str) -> Result<Value> {

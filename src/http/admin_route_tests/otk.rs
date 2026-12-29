@@ -36,3 +36,23 @@ async fn otk_cannot_control_production_and_other_roles_cannot_create_samples() {
         );
     }
 }
+
+#[tokio::test]
+async fn otk_grouped_orders_require_otk_access() {
+    let state = test_state();
+    let app = build_router(state.clone());
+    for (role, expected) in [
+        (PrincipalRole::Otk, StatusCode::SERVICE_UNAVAILABLE),
+        (PrincipalRole::Admin, StatusCode::FORBIDDEN),
+        (PrincipalRole::Aparatchi, StatusCode::FORBIDDEN),
+    ] {
+        let token = session_for(&state, role, "test_actor").await;
+        // Only OTK reaches the missing store in this isolated router.
+        let res = app.clone().oneshot(request(
+            "GET",
+            "/v1/mobile/otk/orders?with_samples=true&q=2824&apparatus=apparatus:print:1&offset=0",
+            &token,
+        )).await.unwrap();
+        assert_eq!(res.status(), expected);
+    }
+}

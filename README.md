@@ -61,6 +61,9 @@ creates an `otk` system user and issues an access code with prefix `89`.
 The workspace requires `otk.access`.
 
 - `GET /v1/mobile/otk/orders` accepts `q`, `apparatus` and `offset`.
+  With `with_samples=true`, it returns one card per sampled `order_id`, newest
+  sample first. The machine filter matches sampled stages. Each card includes
+  the order's total `sample_count`. Pagination applies to orders.
 - `POST /v1/mobile/otk/samples` takes `order_id`, `stage_node_id`, `apparatus`,
   `request_id` and an optional `roll_qr`. Reuse the same request ID after an
   interrupted write. Each new physical sample needs a new ID.

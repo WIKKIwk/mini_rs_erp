@@ -1,4 +1,4 @@
-SELECT m.map_json, COALESCE(d.number,'') AS document_number
+SELECT m.map_json, COALESCE(d.number,'') AS document_number, 0::bigint AS sample_count
 FROM mini_production_maps m
 LEFT JOIN mini_order_document_numbers d ON d.order_id=m.id
 WHERE m.id LIKE 'zakaz-%' AND m.map_json->>'id'=m.id

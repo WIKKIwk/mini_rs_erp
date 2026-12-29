@@ -107,6 +107,7 @@ struct Orders {
     q: String,
     apparatus: String,
     offset: i64,
+    with_samples: bool,
 }
 async fn orders(
     State(state): State<AppState>,
@@ -114,7 +115,10 @@ async fn orders(
     Query(q): Query<Orders>,
 ) -> Response {
     let (db, _) = access(&state, &headers, false).await?;
-    response(db.orders(&q.q, &q.apparatus, q.offset).await)
+    response(
+        db.orders(&q.q, &q.apparatus, q.offset, q.with_samples)
+            .await,
+    )
 }
 
 #[derive(Default, Deserialize)]
