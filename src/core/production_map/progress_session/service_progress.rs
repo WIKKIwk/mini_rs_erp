@@ -94,25 +94,17 @@ impl ProgressBuildReadSnapshot {
         batch_id: &str,
         qr_payload: &str,
     ) -> Option<(&OpeningWipIntake, &OpeningWipBatch)> {
-        let batch_id = batch_id.trim();
-        let qr_payload = qr_payload.trim();
         self.opening_wip_records
             .iter()
             .find_map(|record| {
-                record.batches.iter().find(|batch| {
-                    (!batch_id.is_empty() && batch.batch_id.trim() == batch_id)
-                        || (!qr_payload.is_empty()
-                            && batch.qr_payload.trim() == qr_payload)
-                }).map(|batch| (&record.intake, batch))
+                record.batches.iter()
+                    .find(|batch| batch.matches_identity(batch_id, qr_payload))
+                    .map(|batch| (&record.intake, batch))
             })
             .or_else(|| {
                 self.input_opening_wip_batch
                     .as_ref()
-                    .filter(|record| {
-                        (!batch_id.is_empty() && record.batch.batch_id.trim() == batch_id)
-                            || (!qr_payload.is_empty()
-                                && record.batch.qr_payload.trim() == qr_payload)
-                    })
+                    .filter(|record| record.batch.matches_identity(batch_id, qr_payload))
                     .map(|record| (&record.intake, &record.batch))
             })
     }

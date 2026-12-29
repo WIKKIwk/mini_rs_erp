@@ -257,6 +257,39 @@ async fn opening_wip_worker_lookup_is_qr_exact_and_apparatus_scoped() {
     let qr_payload = created_body["record"]["batches"][0]["qr_payload"]
         .as_str()
         .expect("qr payload");
+    for (id, qr, expected) in [
+        (batch_id, "wrong-qr", StatusCode::NOT_FOUND),
+        ("wrong-id", qr_payload, StatusCode::NOT_FOUND),
+        (batch_id, qr_payload, StatusCode::OK),
+    ] {
+        let body = serde_json::json!({
+            "batch_id": id,
+            "qr_payload": qr,
+            "print_transport": "offline",
+            "printer": "godex",
+            "print_mode": "label"
+        });
+        let print = router
+            .clone()
+            .oneshot(request_with_body(
+                "POST",
+                "/v1/mobile/admin/production-maps/opening-wip/print",
+                &admin_token,
+                &body.to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(print.status(), expected);
+        let response = json_body(print).await;
+        if expected == StatusCode::OK {
+            assert_eq!(response["batch"]["batch_id"], batch_id);
+            assert_eq!(response["print"]["qr_payload"], qr_payload);
+        } else {
+            assert_eq!(response["error"], "progress_batch_not_found");
+            assert!(response.get("print").is_none());
+        }
+    }
+
     let lookup_body = format!(
         r#"{{
             "apparatus":"{LAMINATION_ID}",

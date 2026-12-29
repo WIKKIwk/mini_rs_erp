@@ -259,6 +259,46 @@ async fn opening_wip_creates_unique_batches_and_replays_idempotently() {
 }
 
 #[tokio::test]
+async fn opening_wip_rejects_mixed_batch_and_qr_in_store_and_snapshot() {
+    let service = ProductionMapService::new_for_test(Arc::new(MemoryProductionMapStore::new()));
+    let order = "zakaz-opening-identity";
+    service.upsert_map(apparatus_stage_map(order, LAMINATION_ID)).await.unwrap();
+    let record = service.create_opening_wip(opening_input(order, "opening-identity"), admin_actor())
+        .await.unwrap();
+    let first = &record.batches[0];
+    let second = &record.batches[1];
+    let snapshot = super::super::service_progress::ProgressBuildReadSnapshot {
+        active_session: None,
+        progress_batches: Vec::new(),
+        opening_wip_records: vec![record.clone()],
+        input_progress_batch: None,
+        input_opening_wip_batch: Some(OpeningWipBatchRecord {
+            intake: record.intake.clone(),
+            batch: second.clone(),
+        }),
+    };
+    for (id, qr) in [
+        (first.batch_id.as_str(), second.qr_payload.as_str()),
+        (&second.batch_id, &first.qr_payload),
+        ("missing", &second.qr_payload),
+        (&first.batch_id, "missing"),
+    ] {
+        assert!(matches!(service.opening_wip_batch(id, qr).await,
+            Err(ProductionMapError::ProgressBatchNotFound)));
+        assert!(snapshot.opening_wip_batch_id(id, qr).is_none());
+    }
+    for (id, qr) in [
+        (second.batch_id.as_str(), second.qr_payload.as_str()),
+        ("", &second.qr_payload),
+        (&second.batch_id, ""),
+    ] {
+        assert_eq!(service.opening_wip_batch(id, qr).await.unwrap().batch, *second);
+        assert_eq!(snapshot.opening_wip_batch_id(id, qr), Some(second.batch_id.as_str()));
+    }
+    assert!(snapshot.opening_wip_batch_id("", "").is_none());
+}
+
+#[tokio::test]
 async fn opening_wip_requires_roll_passport_metrics_for_entry_operation() {
     let store = Arc::new(MemoryProductionMapStore::new());
     let service = ProductionMapService::new_for_test(store);

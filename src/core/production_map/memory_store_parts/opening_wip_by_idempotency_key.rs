@@ -71,11 +71,9 @@ impl MemoryProductionMapStore {
         qr_payload: &str,
     ) -> Result<Option<OpeningWipBatchRecord>, ProductionMapError> {
         for record in self.opening_wip_records.read().await.values() {
-            if let Some(batch) = record.batches.iter().find(|batch| {
-                (!batch_id.trim().is_empty() && batch.batch_id.trim() == batch_id.trim())
-                    || (!qr_payload.trim().is_empty()
-                        && batch.qr_payload.trim() == qr_payload.trim())
-            }) {
+            if let Some(batch) = record.batches.iter()
+                .find(|batch| batch.matches_identity(batch_id, qr_payload))
+            {
                 return Ok(Some(OpeningWipBatchRecord {
                     intake: record.intake.clone(),
                     batch: batch.clone(),

@@ -116,6 +116,22 @@ async fn postgres_opening_wip_from_print_persists_and_starts_lamination() {
         )
         .await
         .expect("create disposable Opening WIP");
+    let first = &opening.batches[0];
+    let second = &disposable.batches[0];
+    for (id, qr) in [
+        (&first.batch_id, &second.qr_payload),
+        (&second.batch_id, &first.qr_payload),
+    ] {
+        assert!(matches!(
+            service.opening_wip_batch(id, qr).await,
+            Err(ProductionMapError::ProgressBatchNotFound)
+        ));
+    }
+    assert_eq!(
+        service.opening_wip_batch(&first.batch_id, &first.qr_payload).await.unwrap().batch.batch_id,
+        first.batch_id
+    );
+
     let deleted = service
         .delete_opening_wip_batch(
             &disposable.batches[0].batch_id,

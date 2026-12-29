@@ -165,8 +165,9 @@ impl PostgresTrainingWorkspaceStore {
         let row = sqlx::query_as::<_, (String, serde_json::Value)>(
             "SELECT canonical_apparatus_id, payload_json
              FROM mini_training_progress_batches
-             WHERE ($1 <> '' AND lower(batch_id) = lower($1))
-                OR ($2 <> '' AND lower(qr_payload) = lower($2))
+             WHERE ($1 <> '' OR $2 <> '')
+               AND ($1 = '' OR lower(batch_id) = lower($1))
+               AND ($2 = '' OR lower(qr_payload) = lower($2))
              LIMIT 1",
         )
         .bind(batch_id.trim())

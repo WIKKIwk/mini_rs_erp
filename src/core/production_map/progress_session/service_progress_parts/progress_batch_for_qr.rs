@@ -119,13 +119,9 @@ impl ProductionMapService {
         if progress.qr_payload.trim().is_empty() {
             return Err(ProductionMapError::ProgressQrRequired);
         }
-        let Some(record) = self
-            .store
-            .opening_wip_batch(
-                progress.progress_batch_id.trim(),
-                progress.qr_payload.trim(),
-            )
-            .await?
+        // Start requires a scan. A known Opening QR with a conflicting ID must
+        // be rejected here, not retried as an ordinary production roll.
+        let Some(record) = self.store.opening_wip_batch("", &progress.qr_payload).await?
         else {
             return Ok(None);
         };
@@ -134,13 +130,7 @@ impl ProductionMapService {
             || record.batch.order_id.trim() != order_id.trim()
             || Self::opening_wip_target_stage(order_map, &record.intake, apparatus, "").is_none()
             || record.batch.wip_status != OpeningWipBatchStatus::Waiting
-            || (!progress.progress_batch_id.trim().is_empty()
-                && record.batch.batch_id.trim() != progress.progress_batch_id.trim())
-            || !record
-                .batch
-                .qr_payload
-                .trim()
-                .eq_ignore_ascii_case(progress.qr_payload.trim())
+            || !record.batch.matches_identity(&progress.progress_batch_id, &progress.qr_payload)
         {
             return Err(ProductionMapError::ProgressBatchNotAccepted);
         }

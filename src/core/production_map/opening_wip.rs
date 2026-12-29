@@ -187,6 +187,16 @@ pub struct OpeningWipBatch {
     pub updated_at_unix: i64,
 }
 
+impl OpeningWipBatch {
+    pub(super) fn matches_identity(&self, batch_id: &str, qr_payload: &str) -> bool {
+        let id = batch_id.trim();
+        let qr = qr_payload.trim();
+        (!id.is_empty() || !qr.is_empty())
+            && (id.is_empty() || self.batch_id.trim() == id)
+            && (qr.is_empty() || self.qr_payload.trim().eq_ignore_ascii_case(qr))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpeningWipRecord {
     pub intake: OpeningWipIntake,

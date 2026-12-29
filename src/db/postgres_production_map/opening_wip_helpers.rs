@@ -210,11 +210,13 @@ async fn load_opening_wip_batch_connection(
                 EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
                 EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at_unix
          FROM mini_opening_wip_batches
-         WHERE ($1 <> '' AND batch_id = $1) OR ($2 <> '' AND qr_payload = $2)
+         WHERE ($1 <> '' OR $2 <> '')
+           AND ($1 = '' OR batch_id = $1)
+           AND ($2 = '' OR qr_payload = $2)
          LIMIT 1",
     )
     .bind(batch_id.trim())
-    .bind(qr_payload.trim())
+    .bind(qr_payload.trim().to_ascii_uppercase())
     .fetch_optional(&mut *connection)
     .await
     .map_err(|_| ProductionMapError::StoreFailed)?;

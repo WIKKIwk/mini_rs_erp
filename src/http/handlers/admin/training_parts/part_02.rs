@@ -149,6 +149,24 @@ pub(super) async fn training_input_progress_batch_for_principal(
     )
 }
 
+fn training_wip_identity_matches(id: &str, qr: &str, requested_id: &str, requested_qr: &str) -> bool {
+    let requested_id = requested_id.trim();
+    let requested_qr = requested_qr.trim();
+    (!requested_id.is_empty() || !requested_qr.is_empty())
+        && (requested_id.is_empty() || id.trim().eq_ignore_ascii_case(requested_id))
+        && (requested_qr.is_empty() || qr.trim().eq_ignore_ascii_case(requested_qr))
+}
+
+#[test]
+fn training_wip_identity_requires_every_supplied_key() {
+    assert!(training_wip_identity_matches("B", "NEW", "B", "new"));
+    assert!(training_wip_identity_matches("B", "NEW", "", "NEW"));
+    assert!(training_wip_identity_matches("B", "NEW", "B", ""));
+    assert!(!training_wip_identity_matches("B", "NEW", "A", "NEW"));
+    assert!(!training_wip_identity_matches("B", "NEW", "B", "OLD"));
+    assert!(!training_wip_identity_matches("B", "NEW", "", ""));
+}
+
 pub(super) async fn training_progress_batch_for_qr(
     state: &AppState,
     principal: &Principal,
@@ -163,6 +181,11 @@ pub(super) async fn training_progress_batch_for_qr(
         .training_progress_batch_for_key(progress_batch_id, qr_payload)
         .await?
     {
+        if !training_wip_identity_matches(
+            &batch.batch_id, &batch.qr_payload, progress_batch_id, qr_payload,
+        ) {
+            return Ok(None);
+        }
         let is_visible = if matches!(&principal.role, PrincipalRole::Aparatchi) {
             worker_training_overlay(state, principal)
                 .await?
@@ -232,7 +255,11 @@ pub(super) async fn training_progress_batch_for_qr(
     let Some(batch) = training_input_progress_batch(&saved.map, &apparatus, &identity) else {
         return Ok(None);
     };
-    if legacy_order_id.is_some() || batch.qr_payload.eq_ignore_ascii_case(qr_payload) {
+    if (legacy_order_id.is_some() && progress_batch_id.trim().is_empty())
+        || training_wip_identity_matches(
+            &batch.batch_id, &batch.qr_payload, progress_batch_id, qr_payload,
+        )
+    {
         Ok(Some(batch))
     } else {
         Ok(None)
