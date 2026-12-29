@@ -45,6 +45,7 @@ fn chat_role_from_code(value: &str) -> Result<PrincipalRole, ChatError> {
         "metalayzer" => Ok(PrincipalRole::Metalayzer),
         "hr" => Ok(PrincipalRole::Hr),
         "director" => Ok(PrincipalRole::Director),
+        "otk" => Ok(PrincipalRole::Otk),
         "chiqindi_qabulchi" => Ok(PrincipalRole::ChiqindiQabulchi),
         "material_taminotchi" => Ok(PrincipalRole::MaterialTaminotchi),
         "customer" => Ok(PrincipalRole::Customer),

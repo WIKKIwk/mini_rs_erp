@@ -13,6 +13,7 @@ fn parse_role(value: &str) -> Result<PrincipalRole, ReturnedPaintError> {
         "metalayzer" => Ok(PrincipalRole::Metalayzer),
         "hr" => Ok(PrincipalRole::Hr),
         "director" => Ok(PrincipalRole::Director),
+        "otk" => Ok(PrincipalRole::Otk),
         "chiqindi_qabulchi" => Ok(PrincipalRole::ChiqindiQabulchi),
         "material_taminotchi" => Ok(PrincipalRole::MaterialTaminotchi),
         "admin" => Ok(PrincipalRole::Admin),

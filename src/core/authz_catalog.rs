@@ -51,6 +51,12 @@ pub(super) const CAPABILITY_CATALOG: &[CapabilityDefinition] = &[
         default_roles: &[PrincipalRole::Director],
     },
     CapabilityDefinition {
+        capability: Capability::OtkAccess,
+        code: "otk.access",
+        label: "OTK",
+        default_roles: &[PrincipalRole::Otk],
+    },
+    CapabilityDefinition {
         capability: Capability::WasteReceive,
         code: "waste.receive",
         label: "Chiqindi qabul qiluvchi",

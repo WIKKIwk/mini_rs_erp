@@ -117,6 +117,7 @@ pub(super) async fn resolve_target(
         | PrincipalRole::Metalayzer
         | PrincipalRole::Hr
         | PrincipalRole::Director
+        | PrincipalRole::Otk
         | PrincipalRole::ChiqindiQabulchi => {
             let user = state
                 .system_users
@@ -272,6 +273,7 @@ async fn load_directory_entries(
         PrincipalRole::Metalayzer,
         PrincipalRole::Hr,
         PrincipalRole::Director,
+        PrincipalRole::Otk,
         PrincipalRole::ChiqindiQabulchi,
         PrincipalRole::SalesManager,
         PrincipalRole::Brigader,

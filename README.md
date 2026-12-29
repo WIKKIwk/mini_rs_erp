@@ -54,6 +54,24 @@ The mobile API retains the `/v1/mobile/*` namespace. Current endpoint definition
 are maintained in [the HTTP router](src/http/router), and the versioned database
 schema is maintained in [PostgreSQL migrations](migrations/postgres).
 
+### OTK quality samples
+
+Apply migration `0273_otk_samples` before enabling the OTK workspace. An admin
+creates an `otk` system user and issues an access code with prefix `89`.
+The workspace requires `otk.access`.
+
+- `GET /v1/mobile/otk/orders` accepts `q`, `apparatus` and `offset`.
+- `POST /v1/mobile/otk/samples` takes `order_id`, `stage_node_id`, `apparatus`,
+  `request_id` and an optional `roll_qr`. Reuse the same request ID after an
+  interrupted write. Each new physical sample needs a new ID.
+- `GET /v1/mobile/otk/lookup?qr=...` reads a sample or identifies a production
+  roll. A sample QR identifies the original record even after production moves on.
+- `GET /v1/mobile/otk/samples` accepts `order_id` and `before` for history.
+  Admin reads require an order ID. Only OTK can create samples.
+
+Sampling leaves the queue, stock and worker output unchanged. Reprint the
+saved QR from history if the printer fails.
+
 ### Employee phone and password
 
 Apply migration `0268_personal_login_codes` before starting this version.

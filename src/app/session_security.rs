@@ -50,6 +50,7 @@ impl AdminSessionRevoker for SessionManager {
             PrincipalRole::Metalayzer,
             PrincipalRole::Hr,
             PrincipalRole::Director,
+            PrincipalRole::Otk,
             PrincipalRole::ChiqindiQabulchi,
         ] {
             self.delete_for_principal(&role, principal_ref)

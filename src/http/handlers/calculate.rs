@@ -337,6 +337,7 @@ fn principal_owner_key(principal: &Principal) -> String {
         PrincipalRole::Metalayzer => "metalayzer",
         PrincipalRole::Hr => "hr",
         PrincipalRole::Director => "director",
+        PrincipalRole::Otk => "otk",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         PrincipalRole::MaterialTaminotchi => "material_taminotchi",
         PrincipalRole::Admin => "admin",

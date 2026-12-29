@@ -115,6 +115,7 @@ fn role_as_str(role: &PrincipalRole) -> Result<&'static str, SystemUserError> {
         PrincipalRole::Metalayzer => Ok("metalayzer"),
         PrincipalRole::Hr => Ok("hr"),
         PrincipalRole::Director => Ok("director"),
+        PrincipalRole::Otk => Ok("otk"),
         PrincipalRole::ChiqindiQabulchi => Ok("chiqindi_qabulchi"),
         _ => Err(SystemUserError::InvalidRole),
     }
@@ -132,6 +133,7 @@ fn role_from_str(role: &str) -> Result<PrincipalRole, SystemUserError> {
         "metalayzer" => Ok(PrincipalRole::Metalayzer),
         "hr" => Ok(PrincipalRole::Hr),
         "director" => Ok(PrincipalRole::Director),
+        "otk" => Ok(PrincipalRole::Otk),
         "chiqindi_qabulchi" => Ok(PrincipalRole::ChiqindiQabulchi),
         _ => Err(SystemUserError::InvalidRole),
     }

@@ -85,6 +85,7 @@ pub(crate) fn requires_numeric_access_code(role: &PrincipalRole) -> bool {
             | PrincipalRole::Metalayzer
             | PrincipalRole::Hr
             | PrincipalRole::Director
+            | PrincipalRole::Otk
             | PrincipalRole::ChiqindiQabulchi
     )
 }

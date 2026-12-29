@@ -117,6 +117,7 @@ impl AuthService {
             | PrincipalRole::Metalayzer
             | PrincipalRole::Hr
             | PrincipalRole::Director
+            | PrincipalRole::Otk
             | PrincipalRole::ChiqindiQabulchi => {
                 self.login_system_user_by_role(&normalized_phone, code, role)
                     .await
@@ -250,6 +251,8 @@ impl AuthService {
             Ok(PrincipalRole::Hr)
         } else if trimmed.starts_with("98") {
             Ok(PrincipalRole::Director)
+        } else if trimmed.starts_with("89") {
+            Ok(PrincipalRole::Otk)
         } else if trimmed.starts_with("96") {
             Ok(PrincipalRole::ChiqindiQabulchi)
         } else if trimmed.starts_with("95") {

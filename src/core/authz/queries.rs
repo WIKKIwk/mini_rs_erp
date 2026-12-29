@@ -48,6 +48,7 @@ pub fn system_role_definitions() -> Vec<RoleDefinition> {
         (PrincipalRole::Metalayzer, "metalayzer", "Metalayzer"),
         (PrincipalRole::Hr, "hr", "HR"),
         (PrincipalRole::Director, "director", "Director"),
+        (PrincipalRole::Otk, "otk", "OTK"),
         (PrincipalRole::ChiqindiQabulchi, "chiqindi_qabulchi", "Chiqindi qabul qiluvchi"),
         (
             PrincipalRole::SalesManager,

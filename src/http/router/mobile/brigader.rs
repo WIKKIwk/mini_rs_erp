@@ -67,6 +67,9 @@ pub(super) async fn enforce_scope(
                 .scope(target.section_id, next.run(request)).await;
         }
         let allowed = match principal.role {
+            PrincipalRole::Otk => crate::http::handlers::otk::allows(request.method(), request.uri().path())
+                && (request.uri().path() == "/v1/mobile/auth/logout"
+                    || state.admin.principal_has_capability(&principal, Capability::OtkAccess).await),
             PrincipalRole::Hr => super::hr::allows(request.method(), request.uri().path())
                 && (request.uri().path() == "/v1/mobile/auth/logout"
                     || state.admin.principal_has_capability(&principal, Capability::HrAccess).await),

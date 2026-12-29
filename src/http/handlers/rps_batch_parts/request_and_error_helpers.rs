@@ -25,6 +25,7 @@ fn principal_role_code(role: &PrincipalRole) -> &'static str {
         PrincipalRole::Metalayzer => "metalayzer",
         PrincipalRole::Hr => "hr",
         PrincipalRole::Director => "director",
+        PrincipalRole::Otk => "otk",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         PrincipalRole::MaterialTaminotchi => "material_taminotchi",
         PrincipalRole::Admin => "admin",

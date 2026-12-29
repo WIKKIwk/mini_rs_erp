@@ -98,6 +98,7 @@ mod queue_helpers;
 #[path = "postgres_production_map/materials/stock.rs"]
 mod raw_material_stock_helpers;
 mod transaction_locks;
+pub(crate) mod otk;
 mod warehouse_wip;
 pub mod material_link_requests;
 pub(crate) mod worker_material_use;

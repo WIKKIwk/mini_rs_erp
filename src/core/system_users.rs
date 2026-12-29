@@ -148,6 +148,7 @@ fn validate_role(role: &PrincipalRole) -> Result<(), SystemUserError> {
         | PrincipalRole::Metalayzer
         | PrincipalRole::Hr
         | PrincipalRole::Director
+        | PrincipalRole::Otk
         | PrincipalRole::ChiqindiQabulchi => Ok(()),
         _ => Err(SystemUserError::InvalidRole),
     }
@@ -166,6 +167,7 @@ fn new_system_user_id(role: &PrincipalRole) -> String {
         PrincipalRole::Metalayzer => "metalayzer",
         PrincipalRole::Hr => "hr",
         PrincipalRole::Director => "director",
+        PrincipalRole::Otk => "otk",
         PrincipalRole::ChiqindiQabulchi => "chiqindi_qabulchi",
         _ => "system_user",
     };

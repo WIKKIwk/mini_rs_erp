@@ -137,6 +137,7 @@ fn encode_role(role: &PrincipalRole) -> u8 {
         PrincipalRole::Metalayzer => 14,
         PrincipalRole::Hr => 18,
         PrincipalRole::Director => 17,
+        PrincipalRole::Otk => 19,
         PrincipalRole::ChiqindiQabulchi => 15,
         PrincipalRole::TayyorlovIshchisi => 16,
     }
@@ -160,6 +161,7 @@ fn decode_role(role: u8) -> Result<PrincipalRole, BoxedError> {
         14 => Ok(PrincipalRole::Metalayzer),
         18 => Ok(PrincipalRole::Hr),
         17 => Ok(PrincipalRole::Director),
+        19 => Ok(PrincipalRole::Otk),
         15 => Ok(PrincipalRole::ChiqindiQabulchi),
         16 => Ok(PrincipalRole::TayyorlovIshchisi),
         _ => Err("invalid stored session principal role".into()),
@@ -226,4 +228,11 @@ fn brigader_session_codec_preserves_existing_role_discriminators() {
     assert_eq!(decode_role(12).unwrap(), PrincipalRole::Brigader);
     assert_eq!(encode_role(&PrincipalRole::SalesManager), 11);
     assert_eq!(encode_role(&PrincipalRole::Admin), 3);
+}
+
+#[cfg(test)]
+#[test]
+fn otk_session_round_trips_without_reassigning_hr() {
+    assert_eq!(decode_role(18).unwrap(), PrincipalRole::Hr);
+    assert_eq!(decode_role(encode_role(&PrincipalRole::Otk)).unwrap(), PrincipalRole::Otk);
 }

@@ -99,6 +99,11 @@ async fn finish_login(
     {
         return Err(login_error(AuthError::InvalidCredentials));
     }
+    if principal.role == PrincipalRole::Otk
+        && !state.admin.principal_has_capability(&principal, Capability::OtkAccess).await
+    {
+        return Err(login_error(AuthError::InvalidCredentials));
+    }
     if principal.role == PrincipalRole::Hr
         && !state.admin.principal_has_capability(&principal, Capability::HrAccess).await
     {

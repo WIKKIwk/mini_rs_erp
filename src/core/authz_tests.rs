@@ -269,3 +269,14 @@ fn director_system_role_cannot_manage_business_data() {
     assert!(role.capability_codes.iter().all(|code| matches!(code.as_str(),
         "director.access" | "push.token.manage" | "production.map.read")));
 }
+
+#[test]
+fn otk_is_an_independent_system_role_without_operator_or_admin_access() {
+    let role = system_role_definitions().into_iter().find(|r| r.id == "otk").unwrap();
+    assert!(role.system);
+    assert_eq!(role.base_role, Some(PrincipalRole::Otk));
+    assert_eq!(role.capability_codes, ["otk.access"]);
+    for other in [PrincipalRole::Admin, PrincipalRole::Aparatchi, PrincipalRole::ChiqindiQabulchi] {
+        assert!(!capability_codes_for_role(other).iter().any(|code| code == "otk.access"));
+    }
+}

@@ -122,6 +122,7 @@ pub struct AppState {
     pub preparation: Option<crate::db::postgres_preparation::PostgresPreparationStore>,
     pub(crate) preparation_formula_live: Option<crate::db::postgres_preparation::formula_live::FormulaLive>,
     pub raw_material_split: Option<crate::db::postgres_raw_material_split::PostgresRawMaterialSplitStore>,
+    pub(crate) otk: Option<crate::db::postgres_production_map::otk::Store>,
     pub waste_bins: Option<crate::db::postgres_waste_bins::PostgresWasteBinStore>,
     pub raw_material_split_printer: Arc<dyn crate::core::gscale::ports::ScaleDriverPort>,
     pub system_monitor_hub: SystemMonitorHub,
@@ -374,6 +375,7 @@ impl AppState {
         let rezka = build_rezka_service(scale_driver);
         let qolip = build_qolip_service();
         let returned_paint = build_returned_paint_service();
+        let otk = werka_pool.clone().map(crate::db::postgres_production_map::otk::Store);
         let waste_bins = werka_pool.as_ref().map(|pool|
             crate::db::postgres_waste_bins::PostgresWasteBinStore::new(pool.clone())
         );
@@ -459,6 +461,7 @@ impl AppState {
             preparation_formula_live,
             raw_material_split: postgres_pool::postgres_pool("raw_material_split")
                 .map(crate::db::postgres_raw_material_split::PostgresRawMaterialSplitStore::new),
+            otk,
             waste_bins,
             raw_material_split_printer,
             system_monitor_hub,

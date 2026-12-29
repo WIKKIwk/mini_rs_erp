@@ -135,6 +135,7 @@ mod rezka_output_report;
 mod run_capabilities;
 mod sales_permissions;
 mod director;
+mod otk;
 mod sequence_position_stream_benchmark;
 mod suppliers_customers;
 mod supply_tasks;

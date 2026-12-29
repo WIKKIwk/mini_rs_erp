@@ -22,6 +22,7 @@ pub enum PrincipalRole {
     RezkaMaster,
     Metalayzer,
     ChiqindiQabulchi,
+    Otk,
     Hr,
     Director,
 }

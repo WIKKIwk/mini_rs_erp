@@ -305,6 +305,7 @@ impl AdminService {
                 PrincipalRole::Metalayzer => "Metalayzer",
                 PrincipalRole::Hr => "HR",
                 PrincipalRole::Director => "Director",
+                PrincipalRole::Otk => "OTK",
                 PrincipalRole::ChiqindiQabulchi => "Chiqindi qabul qiluvchi",
                 _ => "System user",
             };

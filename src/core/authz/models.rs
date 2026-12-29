@@ -12,6 +12,7 @@ pub enum Capability {
     BrigaderAccess,
     RezkaMasterAccess,
     MetalayzerAccess,
+    OtkAccess,
     WasteReceive,
     ProductionMapRead,
     ProductionOrderCreate,

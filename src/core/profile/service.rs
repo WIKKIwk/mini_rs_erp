@@ -91,6 +91,7 @@ impl ProfileService {
             | PrincipalRole::Metalayzer
             | PrincipalRole::Hr
             | PrincipalRole::Director
+            | PrincipalRole::Otk
             | PrincipalRole::ChiqindiQabulchi
             | PrincipalRole::MaterialTaminotchi
             | PrincipalRole::Admin => {}

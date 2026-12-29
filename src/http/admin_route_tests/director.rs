@@ -146,32 +146,41 @@ async fn director_account_and_code_are_managed_by_admin_only() {
 
 #[tokio::test]
 async fn hr_account_and_code_are_managed_by_admin_only() {
+    check_system_account("hr", "99").await;
+}
+
+#[tokio::test]
+async fn otk_account_and_code_are_managed_by_admin_only() {
+    check_system_account("otk", "89").await;
+}
+
+async fn check_system_account(role: &str, prefix: &str) {
     let state = test_state();
     let admin = session(&state, PrincipalRole::Admin).await;
     let brigader = session_for(&state, PrincipalRole::Brigader, "brigader_1").await;
     let app = build_router(state);
-    let body = r#"{"role":"hr","name":"HR One","phone":"+998907771122"}"#;
+    let body = serde_json::json!({"role":role,"name":"Test One","phone":"+998907771122"}).to_string();
     let users = "/v1/mobile/admin/system-users";
     let denied = app
         .clone()
-        .oneshot(request_with_body("POST", users, &brigader, body))
+        .oneshot(request_with_body("POST", users, &brigader, &body))
         .await
         .unwrap();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let created = app
         .clone()
-        .oneshot(request_with_body("POST", users, &admin, body))
+        .oneshot(request_with_body("POST", users, &admin, &body))
         .await
         .unwrap();
     assert_eq!(created.status(), StatusCode::OK);
     let user = json_body(created).await;
     let id = user["id"].as_str().unwrap();
-    assert!(id.starts_with("hr_"));
+    assert!(id.starts_with(&format!("{role}_")));
     let code_path = format!("{users}/code/regenerate?id={id}");
     for (method, path) in [
         ("POST", code_path.clone()),
         ("GET", format!("{users}/detail?id={id}")),
-        ("GET", format!("{users}?role=hr")),
+        ("GET", format!("{users}?role={role}")),
         (
             "POST",
             format!("/v1/mobile/admin/workers/code/regenerate?id={id}"),
@@ -192,7 +201,7 @@ async fn hr_account_and_code_are_managed_by_admin_only() {
     assert_eq!(issued.status(), StatusCode::OK);
     let issued = json_body(issued).await;
     let code = issued["code"].as_str().unwrap();
-    assert!(code.starts_with("99"));
+    assert!(code.starts_with(prefix));
     let login = serde_json::json!({"phone":"+998907771122", "code":code}).to_string();
     let res = app
         .oneshot(request_with_body(
@@ -205,10 +214,10 @@ async fn hr_account_and_code_are_managed_by_admin_only() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let login = json_body(res).await;
-    assert_eq!(login["profile"]["role"], "hr");
+    assert_eq!(login["profile"]["role"], role);
     assert_eq!(login["profile"]["ref"], id);
     let caps = login["capabilities"].as_array().unwrap();
-    assert!(caps.contains(&serde_json::json!("hr.access")));
+    assert!(caps.contains(&serde_json::json!(format!("{role}.access"))));
     assert!(!caps.contains(&serde_json::json!("admin.access")));
 }
 

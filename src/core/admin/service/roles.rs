@@ -117,6 +117,9 @@ impl AdminService {
         principal: &Principal,
         capability: Capability,
     ) -> bool {
+        if capability == Capability::OtkAccess && principal.role != PrincipalRole::Otk {
+            return false;
+        }
         if capability == Capability::HrAccess && principal.role != PrincipalRole::Hr {
             return false;
         }
@@ -143,6 +146,7 @@ impl AdminService {
                 | PrincipalRole::Metalayzer
                 | PrincipalRole::Hr
                 | PrincipalRole::Director
+                | PrincipalRole::Otk
                 | PrincipalRole::ChiqindiQabulchi
         ) && !has_capability(principal, capability)
         {
@@ -186,6 +190,7 @@ impl AdminService {
                         | PrincipalRole::Metalayzer
                         | PrincipalRole::Hr
                         | PrincipalRole::Director
+                        | PrincipalRole::Otk
                         | PrincipalRole::ChiqindiQabulchi
                 ) =>
             {
