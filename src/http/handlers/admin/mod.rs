@@ -381,6 +381,8 @@ pub struct AdminErrorDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) wip_usage: Option<crate::core::production_map::WipUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) opening_wip_void: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub order_width_mm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roll_width_mm: Option<f64>,

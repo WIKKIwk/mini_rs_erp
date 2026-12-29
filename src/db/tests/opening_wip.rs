@@ -152,6 +152,11 @@ async fn postgres_opening_wip_from_print_persists_and_starts_lamination() {
     assert_eq!(delete_audit.0, "void");
     assert!(delete_audit.1.is_some());
     assert_eq!(delete_audit.2, "admin:opening-wip-postgres");
+    let scanned = service.opening_wip_batch("", &disposable.batches[0].qr_payload)
+        .await.expect("read voided QR after commit").batch;
+    assert_eq!(scanned.voided_at_unix, delete_audit.1.map(|t| t as i64));
+    assert_eq!(scanned.voided_by_display_name, "admin:opening-wip-postgres");
+    assert_eq!(scanned.voided_by_role, "admin");
 
     let controls = service
         .queue_action_controls()

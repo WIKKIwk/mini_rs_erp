@@ -906,12 +906,32 @@ async fn opening_wip_delete_voids_only_unused_batches_and_cancels_last_intake() 
     assert_eq!(first.batch.wip_status, OpeningWipBatchStatus::Void);
     assert_eq!(first.intake.status, OpeningWipIntakeStatus::Confirmed);
 
+    let scanned = service.opening_wip_batch("", &first.batch.qr_payload).await.unwrap();
+    assert_eq!(scanned.batch.voided_by_display_name, "Brigader");
+    assert_eq!(scanned.batch.voided_at_unix, Some(first.batch.updated_at_unix));
+    assert_eq!(service.opening_wip_batch("", &opening.batches[1].qr_payload)
+        .await.unwrap().batch.wip_status, OpeningWipBatchStatus::Waiting);
+
     let last = service
         .delete_opening_wip_batch(&opening.batches[1].batch_id, admin_actor())
         .await
         .expect("delete last unused batch");
     assert_eq!(last.batch.wip_status, OpeningWipBatchStatus::Void);
     assert_eq!(last.intake.status, OpeningWipIntakeStatus::Cancelled);
+    let again = service.opening_wip_batch("", &first.batch.qr_payload).await.unwrap();
+    assert_eq!(again.batch, scanned.batch);
+    let rejected = service.apply_apparatus_queue_action_with_progress(
+        LAMINATION_ID, order_id, queue_state::ApparatusQueueAction::Start,
+        &[LAMINATION_ID.to_string()], worker_actor(),
+        QueueProgressInput {
+            qr_payload: first.batch.qr_payload.clone(),
+            progress_batch_id: first.batch.batch_id.clone(),
+            ..Default::default()
+        },
+    ).await;
+    assert!(rejected.is_err(), "a cancelled intake cannot start a job");
+    assert_eq!(service.opening_wip_batch("", &first.batch.qr_payload)
+        .await.unwrap().batch, scanned.batch);
 }
 
 #[tokio::test]

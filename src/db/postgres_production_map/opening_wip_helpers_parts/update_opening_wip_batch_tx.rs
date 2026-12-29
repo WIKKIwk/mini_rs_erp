@@ -186,6 +186,9 @@ fn opening_wip_batch_from_row(
         diameter: row.diameter,
         wip_status: OpeningWipBatchStatus::parse(&row.wip_status)
             .ok_or(ProductionMapError::StoreFailed)?,
+        voided_at_unix: row.voided_at_unix,
+        voided_by_display_name: row.voided_by_display_name,
+        voided_by_role: row.voided_by_role,
         used_by_session_id: row.used_by_session_id,
         used_by_apparatus: row.used_by_apparatus,
         processed_by_session_id: row.processed_by_session_id,
@@ -214,6 +217,8 @@ const OPENING_WIP_BATCH_SELECT_PREFIX: &str =
             finished_goods_kg::DOUBLE PRECISION AS finished_goods_kg,
             bobina_kg::DOUBLE PRECISION AS bobina_kg,
             diameter::DOUBLE PRECISION AS diameter,
+            EXTRACT(EPOCH FROM voided_at)::BIGINT AS voided_at_unix,
+            voided_by_display_name, voided_by_role,
             quantity_basis, wip_status,
             used_by_session_id, used_by_apparatus, processed_by_session_id,
             processed_by_apparatus, label_item_code, label_item_name,

@@ -156,6 +156,9 @@ impl MemoryProductionMapStore {
 
         let batch = &mut record.batches[batch_index];
         batch.wip_status = OpeningWipBatchStatus::Void;
+        batch.voided_at_unix = Some(write.deleted_at_unix);
+        batch.voided_by_display_name = write.actor.display_name.trim().to_owned();
+        batch.voided_by_role = write.actor.role.trim().to_owned();
         batch.updated_at_unix = write.deleted_at_unix;
         if record
             .batches

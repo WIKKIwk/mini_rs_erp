@@ -45,6 +45,9 @@ struct OpeningWipBatchRow {
     diameter: Option<f64>,
     quantity_basis: String,
     wip_status: String,
+    voided_at_unix: Option<i64>,
+    voided_by_display_name: String,
+    voided_by_role: String,
     used_by_session_id: String,
     used_by_apparatus: String,
     processed_by_session_id: String,
@@ -197,24 +200,14 @@ async fn load_opening_wip_batch_connection(
     batch_id: &str,
     qr_payload: &str,
 ) -> Result<Option<(OpeningWipBatchRecord, u64)>, ProductionMapError> {
-    let batch = sqlx::query_as::<_, OpeningWipBatchRow>(
-        "SELECT batch_id, parent_batch_id, (EXTRACT(EPOCH FROM updated_at)*1000000)::BIGINT AS revision, intake_id, order_id, sequence_no, qr_payload,
-                quantity::DOUBLE PRECISION AS quantity, uom,
-                finished_goods_meter::DOUBLE PRECISION AS finished_goods_meter,
-                finished_goods_kg::DOUBLE PRECISION AS finished_goods_kg,
-                bobina_kg::DOUBLE PRECISION AS bobina_kg,
-                diameter::DOUBLE PRECISION AS diameter,
-                quantity_basis, wip_status,
-                used_by_session_id, used_by_apparatus, processed_by_session_id,
-                processed_by_apparatus, label_item_code, label_item_name,
-                EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
-                EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at_unix
-         FROM mini_opening_wip_batches
+    let query = format!(
+        "{OPENING_WIP_BATCH_SELECT_PREFIX}
          WHERE ($1 <> '' OR $2 <> '')
            AND ($1 = '' OR batch_id = $1)
            AND ($2 = '' OR qr_payload = $2)
-         LIMIT 1",
-    )
+         LIMIT 1"
+    );
+    let batch = sqlx::query_as::<_, OpeningWipBatchRow>(&query)
     .bind(batch_id.trim())
     .bind(qr_payload.trim().to_ascii_uppercase())
     .fetch_optional(&mut *connection)
@@ -323,22 +316,12 @@ pub(super) async fn delete_opening_wip_batch(
         .begin()
         .await
         .map_err(|_| ProductionMapError::StoreFailed)?;
-    let batch = sqlx::query_as::<_, OpeningWipBatchRow>(
-        "SELECT batch_id, parent_batch_id, (EXTRACT(EPOCH FROM updated_at)*1000000)::BIGINT AS revision, intake_id, order_id, sequence_no, qr_payload,
-                quantity::DOUBLE PRECISION AS quantity, uom,
-                finished_goods_meter::DOUBLE PRECISION AS finished_goods_meter,
-                finished_goods_kg::DOUBLE PRECISION AS finished_goods_kg,
-                bobina_kg::DOUBLE PRECISION AS bobina_kg,
-                diameter::DOUBLE PRECISION AS diameter,
-                quantity_basis, wip_status,
-                used_by_session_id, used_by_apparatus, processed_by_session_id,
-                processed_by_apparatus, label_item_code, label_item_name,
-                EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at_unix,
-                EXTRACT(EPOCH FROM updated_at)::BIGINT AS updated_at_unix
-         FROM mini_opening_wip_batches
+    let query = format!(
+        "{OPENING_WIP_BATCH_SELECT_PREFIX}
          WHERE batch_id = $1
-         FOR UPDATE",
-    )
+         FOR UPDATE"
+    );
+    let batch = sqlx::query_as::<_, OpeningWipBatchRow>(&query)
     .bind(batch_id)
     .fetch_optional(&mut *tx)
     .await

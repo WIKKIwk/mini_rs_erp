@@ -234,6 +234,24 @@ pub async fn production_map_opening_wip_print(
     })))
 }
 
+fn voided_opening_wip(
+    batch: &crate::core::production_map::OpeningWipBatch,
+    map: Option<&ProductionMapDefinition>,
+) -> AdminError {
+    let mut error = conflict("opening_wip_void");
+    error.1.0.opening_wip_void = Some(serde_json::json!({
+        "order_id": batch.order_id,
+        "order_code": map.and_then(production_map_print_order_code),
+        "product": batch.label_item_name,
+        "finished_goods_meter": batch.finished_goods_meter,
+        "net_kg": batch.net_kg(),
+        "voided_at_unix": batch.voided_at_unix,
+        "voided_by_display_name": batch.voided_by_display_name,
+        "voided_by_role": batch.voided_by_role,
+    }));
+    error
+}
+
 pub async fn production_map_opening_wip_lookup(
     State(state): State<AppState>,
     method: Method,
@@ -329,8 +347,7 @@ pub async fn production_map_opening_wip_lookup(
     };
     let batch_id_matches =
         input.batch_id.trim().is_empty() || details.batch.batch_id.trim() == input.batch_id.trim();
-    if details.intake.status != OpeningWipIntakeStatus::Confirmed
-        || details.intake.order_id.trim() != input.order_id.trim()
+    if details.intake.order_id.trim() != input.order_id.trim()
         || details.batch.order_id.trim() != input.order_id.trim()
         || crate::core::production_map::ProductionMapService::opening_wip_target_stage(
             &order_map,
@@ -346,6 +363,12 @@ pub async fn production_map_opening_wip_lookup(
             .trim()
             .eq_ignore_ascii_case(input.qr_payload.trim())
     {
+        return Err(bad_request("opening_wip_qr_mismatch"));
+    }
+    if details.batch.wip_status == OpeningWipBatchStatus::Void {
+        return Err(voided_opening_wip(&details.batch, Some(&order_map)));
+    }
+    if details.intake.status != OpeningWipIntakeStatus::Confirmed {
         return Err(bad_request("opening_wip_qr_mismatch"));
     }
     if details.batch.wip_status != OpeningWipBatchStatus::Waiting {
@@ -394,9 +417,14 @@ pub async fn production_map_opening_wip_qr_report(
         }
         Err(error) => return Err(production_map_error(error)),
     };
-    if details.intake.status != OpeningWipIntakeStatus::Confirmed
-        || details.batch.wip_status == OpeningWipBatchStatus::Void
-    {
+    // The last void also cancels its intake. The roll retains its own
+    // original cancellation time and account even after that transition.
+    if details.batch.wip_status == OpeningWipBatchStatus::Void {
+        let map = state.production_maps.raw_map(&details.batch.order_id)
+            .await.ok().flatten();
+        return Err(voided_opening_wip(&details.batch, map.as_ref()));
+    }
+    if details.intake.status != OpeningWipIntakeStatus::Confirmed {
         return Err(not_found("opening_wip_qr_not_found"));
     }
     Ok(json_response(serde_json::json!({

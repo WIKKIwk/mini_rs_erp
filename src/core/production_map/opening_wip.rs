@@ -173,6 +173,13 @@ pub struct OpeningWipBatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diameter: Option<f64>,
     pub wip_status: OpeningWipBatchStatus,
+    // Only the exact QR diagnostic may expose cancellation details.
+    #[serde(skip)]
+    pub(crate) voided_at_unix: Option<i64>,
+    #[serde(skip)]
+    pub(crate) voided_by_display_name: String,
+    #[serde(skip)]
+    pub(crate) voided_by_role: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub used_by_session_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -188,6 +195,10 @@ pub struct OpeningWipBatch {
 }
 
 impl OpeningWipBatch {
+    pub(crate) fn net_kg(&self) -> Option<f64> {
+        super::rezka_weight::opening_net(self).map(crate::core::quantity::erp_quantity_from_units)
+    }
+
     pub(super) fn matches_identity(&self, batch_id: &str, qr_payload: &str) -> bool {
         let id = batch_id.trim();
         let qr = qr_payload.trim();

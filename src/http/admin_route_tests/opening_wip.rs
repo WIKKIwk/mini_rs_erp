@@ -63,7 +63,7 @@ async fn opening_wip_admin_delete_accepts_query_without_body() {
     assert_eq!(deleted_body["batch"]["wip_status"], "void");
     assert_eq!(deleted_body["intake"]["status"], "cancelled");
 
-    let repeated = router
+    let repeated = router.clone()
         .oneshot(request("DELETE", &delete_uri, &admin_token))
         .await
         .expect("repeat idempotent Opening WIP delete");
@@ -71,6 +71,45 @@ async fn opening_wip_admin_delete_accepts_query_without_body() {
     let repeated_body = json_body(repeated).await;
     assert_eq!(repeated_status, StatusCode::OK, "{repeated_body:?}");
     assert_eq!(repeated_body["batch"]["wip_status"], "void");
+
+    let qr = &created_body["record"]["batches"][0]["qr_payload"];
+    let scan = serde_json::json!({"qr_payload":qr, "batch_id":batch_id,
+        "apparatus":LAMINATION_ID, "order_id":order_id});
+    for endpoint in ["qr/report", "lookup"] {
+        let response = router.clone().oneshot(request_with_body(
+            "POST", &format!("/v1/mobile/admin/production-maps/opening-wip/{endpoint}"),
+            &admin_token, &scan.to_string(),
+        )).await.unwrap();
+        let status = response.status();
+        let body = json_body(response).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{endpoint}: {body}");
+        assert_eq!(body["error"], "opening_wip_void");
+        let detail = &body["opening_wip_void"];
+        assert_eq!(detail["order_id"], order_id);
+        assert_eq!(detail["finished_goods_meter"], 100.0);
+        assert_eq!(detail["net_kg"], 11.0);
+        assert_eq!(detail["voided_at_unix"], deleted_body["batch"]["updated_at_unix"]);
+        assert!(detail["voided_at_unix"].as_i64().unwrap() > 0);
+        assert_eq!(detail["voided_by_display_name"], "Admin");
+        assert_eq!(detail["voided_by_role"], "admin");
+        assert!(detail.get("voided_by_ref").is_none());
+        assert!(body.get("record").is_none() && body.get("batch").is_none());
+    }
+    for (endpoint, request_body, code) in [
+        ("qr/report", serde_json::json!({"qr_payload":"UNKNOWN"}), "opening_wip_qr_not_found"),
+        ("lookup", serde_json::json!({"qr_payload":qr, "batch_id":"other",
+            "apparatus":LAMINATION_ID, "order_id":order_id}), "opening_wip_qr_mismatch"),
+        ("print", scan, "progress_batch_not_found"),
+    ] {
+        let response = router.clone().oneshot(request_with_body(
+            "POST", &format!("/v1/mobile/admin/production-maps/opening-wip/{endpoint}"),
+            &admin_token, &request_body.to_string(),
+        )).await.unwrap();
+        assert!(response.status().is_client_error());
+        let body = json_body(response).await;
+        assert_eq!(body["error"], code, "{body}");
+        assert!(body.get("opening_wip_void").is_none());
+    }
 }
 
 #[tokio::test]
