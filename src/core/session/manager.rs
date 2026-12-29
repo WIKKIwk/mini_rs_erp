@@ -14,18 +14,24 @@ use crate::core::session::session_digest;
 use crate::core::session::store::{JsonSessionStore, LmdbSessionStore, SessionStore};
 use crate::error::AppError;
 
+#[path = "devices.rs"]
+pub(crate) mod devices;
+
 #[derive(Clone)]
 pub struct SessionManager {
     store: Arc<dyn SessionStore>,
     ttl_seconds: Option<u64>,
     cache: Arc<RwLock<HashMap<[u8; 32], SessionRecord>>>,
     operations: Arc<RwLock<()>>,
+    names: Arc<devices::Names>,
+    admin_auth: Option<crate::core::auth::service::AuthService>,
     access_validator: Option<Arc<dyn SessionAccessValidator>>,
 }
 
 impl SessionManager {
     pub fn persistent(path: PathBuf, ttl_seconds: Option<u64>) -> Self {
-        Self::with_store(Arc::new(JsonSessionStore::persistent(path)), ttl_seconds)
+        let names = path.with_added_extension("devices.json");
+        Self::with_store(Arc::new(JsonSessionStore::persistent(path)), ttl_seconds).with_names(names)
     }
 
     pub fn lmdb(
@@ -33,10 +39,16 @@ impl SessionManager {
         map_size_bytes: usize,
         ttl_seconds: Option<u64>,
     ) -> Result<Self, AppError> {
+        let names = path.join("device-names.json");
         Ok(Self::with_store(
             Arc::new(LmdbSessionStore::open(path, map_size_bytes)?),
             ttl_seconds,
-        ))
+        ).with_names(names))
+    }
+
+    fn with_names(mut self, path: PathBuf) -> Self {
+        self.names = Arc::new(devices::Names { path: Some(path), ..Default::default() });
+        self
     }
 
     #[allow(dead_code)]
@@ -51,6 +63,8 @@ impl SessionManager {
             cache: Arc::new(RwLock::new(HashMap::new())),
             operations: Arc::new(RwLock::new(())),
             access_validator: None,
+            names: Arc::default(),
+            admin_auth: None,
         }
     }
 
@@ -72,11 +86,22 @@ impl SessionManager {
 
     #[allow(dead_code)]
     pub async fn create(&self, principal: Principal) -> Result<String, AppError> {
+        self.create_with_device(principal, Default::default(), None).await
+    }
+
+    pub(crate) async fn create_with_device(
+        &self, principal: Principal, mut device: super::models::DeviceInfo, code: Option<&str>,
+    ) -> Result<String, AppError> {
+        if principal.role == PrincipalRole::Admin && let Some(auth) = &self.admin_auth {
+            device.credential_version = auth.admin_login_version(&principal, code).await?;
+        }
         let _operation = self.operations.read().await;
         self.require_active(&principal).await?;
         let token = generate_token();
         let now = time::OffsetDateTime::now_utc();
-        let record = SessionRecord::new(principal, now, None, self.ttl_seconds);
+        let admin = principal.role == PrincipalRole::Admin;
+        let mut record = SessionRecord::new(principal, now, None, self.ttl_seconds);
+        record.device = admin.then_some(device);
         self.store.put(&token, &record).await?;
         self.cache.write().await.insert(session_digest(&token), record);
         Ok(token)
@@ -86,21 +111,23 @@ impl SessionManager {
         let _operation = self.operations.read().await;
         let digest = session_digest(token);
         let cached = self.cache.read().await.get(&digest).cloned();
-        if let Some(record) = cached {
-            self.require_unexpired(&digest, &record).await?;
-            self.require_active(&record.principal).await?;
-            return Ok(record.principal);
-        }
-
-        let Some(record) = self.store.get(token).await? else {
-            return Err(AppError::Unauthorized);
+        let record = match cached {
+            Some(record) => record,
+            None => {
+                let record = self.store.get(token).await?.ok_or(AppError::Unauthorized)?;
+                self.cache.write().await.insert(digest, record.clone());
+                record
+            }
         };
-
         self.require_unexpired(&digest, &record).await?;
-        let principal = record.principal.clone();
-        self.require_active(&principal).await?;
-        self.cache.write().await.insert(digest, record);
-        Ok(principal)
+        self.require_active(&record.principal).await?;
+        if record.principal.role == PrincipalRole::Admin
+            && record.updated_at.is_none_or(|t| (time::OffsetDateTime::now_utc()-t).whole_seconds() >= 60)
+        {
+            drop(_operation);
+            self.touch_admin(token, digest).await?;
+        }
+        Ok(record.principal)
     }
 
     pub async fn get_by_digest(&self, digest: &[u8; 32]) -> Result<Principal, AppError> {
@@ -133,7 +160,7 @@ impl SessionManager {
             self.cache.write().await.remove(digest);
             return Err(AppError::Unauthorized);
         }
-        Ok(())
+        self.check_version(record).await
     }
 
     async fn active_session_principal(
@@ -203,6 +230,12 @@ impl SessionManager {
     }
 
     pub async fn update(&self, token: &str, principal: Principal) -> Result<(), AppError> {
+        self.update_with_device(token, principal, None).await
+    }
+
+    pub(crate) async fn update_with_device(
+        &self, token: &str, principal: Principal, device: Option<super::models::DeviceInfo>,
+    ) -> Result<(), AppError> {
         let _operation = self.operations.read().await;
         self.require_active(&principal).await?;
         let digest = session_digest(token);
@@ -218,7 +251,16 @@ impl SessionManager {
 
         self.require_unexpired(&digest, &existing).await?;
         let now = time::OffsetDateTime::now_utc();
-        let record = SessionRecord::new(principal, now, existing.created_at, self.ttl_seconds);
+        let mut record = SessionRecord::new(principal, now, existing.created_at, self.ttl_seconds);
+        record.device = existing.device;
+        if record.principal.role == PrincipalRole::Admin && let Some(mut info) = device {
+            let old = record.device.get_or_insert_default();
+            if old.id.is_empty() || old.id == info.id {
+                info.credential_version = std::mem::take(&mut old.credential_version);
+                info.ip = std::mem::take(&mut old.ip);
+                *old = info;
+            }
+        }
         self.store.put(token, &record).await?;
         self.cache.write().await.insert(digest, record);
         Ok(())

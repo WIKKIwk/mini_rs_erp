@@ -387,7 +387,10 @@ impl AppState {
         });
         let werka = build_werka_service(&config, werka_pool);
         let worker_groups = build_worker_group_service();
-        let sessions = session_security::protect_sessions(&mut admin, build_session_manager(&config));
+        let mut sessions = session_security::protect_sessions(&mut admin, build_session_manager(&config));
+        if credentials.is_some() {
+            sessions = sessions.with_admin_auth(auth.clone());
+        }
         let telegram = build_telegram_service()
             .with_order_catalog(
                 admin.clone(),

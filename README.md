@@ -90,6 +90,32 @@ duplicate phone or concurrent change 409, and rate limiting 429. If the
 response is lost or reports `credentials_saved_sign_in`, try signing in
 with the new credentials before making another change.
 
+### Admin devices and sessions
+
+Phone and Google login accept the optional `X-Accord-Device` header. Encode a
+UTF-8 JSON object with `id`, `model`, `os` and `app_version` as unpadded
+base64url. The installation ID is a client hint for grouping and naming.
+It grants no access. The IP is the TCP peer, which may be a proxy.
+
+`GET /v1/mobile/auth/devices` returns the signed-in admin's active sessions.
+`POST` to the same URL accepts one JSON action and returns the updated
+`sessions` and `current_revoked`. Use the opaque identifiers from the list.
+
+| Action | Fields | Effect |
+| --- | --- | --- |
+| `rename` | `device_id`, `name` | Save a name of 1–64 characters for this account and installation |
+| `revoke_session` | `session_id` | End one login |
+| `revoke_device` | `device_id` | End every login on that installation |
+| `revoke_others` | | Keep the current installation, or just this login when its ID is unknown |
+| `revoke_all` | | End all logins including the caller |
+
+The PostgreSQL-backed admin must sign in again after upgrading from sessions
+without credential versions. Resetting the admin code invalidates previous
+versions on bearer, ticket and live session checks. Update V2 as well so
+clients do not automatically sign in again with saved admin credentials.
+Device names are stored alongside local sessions and survive sign-out.
+Reinstalling the app or clearing local data may change the installation ID.
+
 ### Optional Google sign-in
 
 Apply migration `0267_google_account_links` and set `GOOGLE_WEB_CLIENT_ID`

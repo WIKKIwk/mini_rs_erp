@@ -191,6 +191,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/v1/mobile/profile/credentials", axum::routing::put(auth::credentials::change))
         .route("/v1/mobile/profile/google", get(auth::google::status).put(auth::google::change))
         .route("/v1/telegram/start", any(telegram::start))
+        .route("/v1/mobile/auth/devices", get(auth::devices::manage).post(auth::devices::manage))
         .route("/v1/mobile/auth/logout", any(auth::logout))
         .route("/v1/mobile/me", any(auth::me))
         .route(

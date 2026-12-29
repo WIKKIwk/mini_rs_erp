@@ -169,6 +169,23 @@ impl SessionStore for JsonSessionStore {
         Ok(())
     }
 
+    async fn admin_sessions(&self, owner:&str) -> Result<Vec<(Vec<u8>,SessionRecord)>,AppError> {
+        self.read(|sessions| sessions.iter()
+            .filter(|(_,r)| r.principal.role==PrincipalRole::Admin && r.principal.ref_==owner)
+            .map(|(token,r)| (super::session_key(token).to_vec(),r.clone())).collect()).await
+    }
+
+    async fn revoke_selected(&self, owner:&str, keys:Vec<Vec<u8>>) -> Result<usize,AppError> {
+        let owner = owner.to_owned();
+        let keys: std::collections::HashSet<_> = keys.into_iter().collect();
+        self.mutate(move |sessions| {
+            let before = sessions.len();
+            sessions.retain(|token,r| r.principal.role!=PrincipalRole::Admin || r.principal.ref_!=owner
+                || !keys.contains(super::session_key(token).as_slice()));
+            before-sessions.len()
+        }).await
+    }
+
     async fn delete_for_principal(
         &self,
         role: &PrincipalRole,

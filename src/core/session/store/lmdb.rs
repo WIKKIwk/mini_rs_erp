@@ -141,6 +141,36 @@ impl SessionStore for LmdbSessionStore {
         Ok(())
     }
 
+    async fn admin_sessions(&self, owner:&str) -> Result<Vec<(Vec<u8>,SessionRecord)>,AppError> {
+        let txn = self.env.read_txn().map_err(lmdb_error)?;
+        let mut rows = Vec::new();
+        for entry in self.db.iter(&txn).map_err(lmdb_error)? {
+            let (key, record) = entry.map_err(lmdb_error)?;
+            if record.principal.role == PrincipalRole::Admin && record.principal.ref_ == owner {
+                rows.push((key.to_vec(), record));
+            }
+        }
+        Ok(rows)
+    }
+
+    async fn revoke_selected(&self, owner:&str, keys:Vec<Vec<u8>>) -> Result<usize,AppError> {
+        let _guard = self.write_lock.lock().await;
+        let mut txn = self.env.write_txn().map_err(lmdb_error)?;
+        let mut removed = 0;
+        for key in keys {
+            if let Some(record) = self.db.get(&txn, &key).map_err(lmdb_error)?
+                && record.principal.role == PrincipalRole::Admin && record.principal.ref_ == owner
+            {
+                if let Ok(digest) = <&[u8;32]>::try_from(key.as_slice()) {
+                    self.delete_expiry_index(&mut txn, digest, &record)?;
+                }
+                removed += usize::from(self.db.delete(&mut txn, &key).map_err(lmdb_error)?);
+            }
+        }
+        txn.commit().map_err(lmdb_error)?;
+        Ok(removed)
+    }
+
     async fn delete_for_principal(
         &self,
         role: &PrincipalRole,

@@ -30,6 +30,23 @@ impl Proof<'_> {
 }
 
 impl AuthService {
+    // The external admin reset command can commit between login and session creation.
+    // Check the submitted code against the exact revision bound to this session.
+    pub(crate) async fn admin_login_version(
+        &self, principal: &Principal, code: Option<&str>,
+    ) -> Result<Vec<u8>, crate::error::AppError> {
+        use crate::error::AppError;
+        let hash = self.credential_hash(principal).await.map_err(|err| match err {
+            AuthError::Internal => AppError::Storage("admin credentials unavailable".into()),
+            _ => AppError::Unauthorized,
+        })?;
+        if let Some(code) = code && !helpers::code_matches(&hash, code).await
+            .map_err(|_| AppError::Storage("admin credential check failed".into()))? {
+            return Err(AppError::Unauthorized);
+        }
+        Ok(Sha256::digest(hash.as_bytes()).to_vec())
+    }
+
     // Invalidate an old binding when a code is reset or a directory ID is reused.
     // Never persist the worker's code or their password verifier in a Google link.
     pub(crate) async fn credential_version(

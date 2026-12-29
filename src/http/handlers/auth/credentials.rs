@@ -141,7 +141,7 @@ pub(crate) async fn change(
             .linked_principal(change.role, &change.id, &change.phone, &version)
     };
     let principal = resolve().await.map_err(|_| sign_in())?;
-    let result = finish_login(&state, &headers, principal, None)
+    let result = finish_login(&state, &headers, principal, None, None)
         .await
         .map_err(|_| sign_in())?;
     if resolve().await.is_err() {

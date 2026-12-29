@@ -3,8 +3,22 @@ use time::OffsetDateTime;
 
 use crate::core::auth::models::Principal;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub model: String,
+    pub os: String,
+    pub app_version: String,
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub credential_version: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceInfo>,
     pub principal: Principal,
     #[serde(
         with = "time::serde::rfc3339::option",
@@ -35,6 +49,7 @@ impl SessionRecord {
     ) -> Self {
         Self {
             principal,
+            device: None,
             created_at: Some(created_at.unwrap_or(now)),
             updated_at: Some(now),
             expires_at: ttl_seconds.map(|seconds| now + time::Duration::seconds(seconds as i64)),

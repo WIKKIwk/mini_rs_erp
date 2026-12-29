@@ -35,6 +35,14 @@ pub trait SessionStore: Send + Sync {
         now: time::OffsetDateTime,
         ttl_seconds: Option<u64>,
     ) -> Result<(), AppError>;
+    async fn admin_sessions(&self, _owner: &str) -> Result<Vec<(Vec<u8>,SessionRecord)>,AppError> {
+        Err(AppError::Storage("session listing unavailable".into()))
+    }
+
+    async fn revoke_selected(&self, _owner:&str, _keys:Vec<Vec<u8>>) -> Result<usize,AppError> {
+        Err(AppError::Storage("session selection unavailable".into()))
+    }
+
     async fn delete_for_principal(
         &self,
         role: &PrincipalRole,

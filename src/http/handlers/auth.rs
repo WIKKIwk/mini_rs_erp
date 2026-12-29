@@ -15,9 +15,11 @@ use crate::core::session::scoped_ticket::{TicketScope, issue_ticket};
 
 pub(crate) mod google;
 pub(crate) mod credentials;
+pub(crate) mod devices;
 
 pub async fn login(
     State(state): State<AppState>,
+    peer: devices::Peer,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
@@ -31,11 +33,11 @@ pub async fn login(
         .login_guarded(request.phone.trim(), request.code.trim())
         .await
         .map_err(login_error)?;
-    finish_login(&state, &headers, principal, Some(request.code.trim())).await
+    finish_login(&state, &headers, principal, Some(request.code.trim()), peer).await
 }
 
 async fn finish_login(
-    state: &AppState, headers: &HeaderMap, principal: Principal, code: Option<&str>,
+    state: &AppState, headers: &HeaderMap, principal: Principal, code: Option<&str>, peer: devices::Peer,
 ) -> Result<Json<LoginResponse>, (StatusCode, Json<ErrorResponse>)> {
     let principal = state.profiles.refresh(principal).await;
     if principal.role == PrincipalRole::Qolipchi
@@ -144,9 +146,11 @@ async fn finish_login(
             );
             internal_error("warehouse scope lookup failed")
         })?;
+    let mut device = devices::device(headers).unwrap_or_default();
+    device.ip = peer.map(|addr| addr.0.ip().to_string()).unwrap_or_default();
     let token = state
         .sessions
-        .create(principal.clone())
+        .create_with_device(principal.clone(), device, code)
         .await
         .map_err(session_error)?;
 
@@ -227,7 +231,7 @@ pub async fn me(
     principal = state.profiles.refresh(principal).await;
     state
         .sessions
-        .update(&token, principal.clone())
+        .update_with_device(&token, principal.clone(), devices::device(&headers))
         .await
         .map_err(session_error)?;
 

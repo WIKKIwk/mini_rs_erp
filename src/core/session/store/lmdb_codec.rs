@@ -15,6 +15,11 @@ impl<'a> BytesEncode<'a> for SessionRecordCodec {
     type EItem = SessionRecord;
 
     fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
+        if let Some(device) = &item.device {
+            let mut bytes = b"AMS3".to_vec();
+            bincode::serialize_into(&mut bytes, &(StoredSessionRecordRef::from_record(item),device))?;
+            return Ok(Cow::Owned(bytes));
+        }
         let payload = bincode::serialize(&StoredSessionRecordRef::from_record(item))?;
         let mut bytes = Vec::with_capacity(SESSION_RECORD_MAGIC.len() + payload.len());
         bytes.extend_from_slice(SESSION_RECORD_MAGIC);
@@ -27,6 +32,12 @@ impl<'a> BytesDecode<'a> for SessionRecordCodec {
     type DItem = SessionRecord;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
+        if let Some(payload) = bytes.strip_prefix(b"AMS3") {
+            let (stored, device): (StoredSessionRecord, _) = bincode::deserialize(payload)?;
+            let mut record = stored.into_record()?;
+            record.device = Some(device);
+            return Ok(record);
+        }
         if let Some(payload) = bytes.strip_prefix(SESSION_RECORD_MAGIC) {
             let stored: StoredSessionRecord = bincode::deserialize(payload)?;
             return stored.into_record();
@@ -88,6 +99,7 @@ struct StoredSessionRecord {
 impl StoredSessionRecord {
     fn into_record(self) -> Result<SessionRecord, BoxedError> {
         Ok(SessionRecord {
+            device: None,
             principal: self.principal.into_principal()?,
             created_at: decode_timestamp(self.created_at_nanos)?,
             updated_at: decode_timestamp(self.updated_at_nanos)?,

@@ -133,7 +133,11 @@ async fn serve_listener(
         tokio::spawn(async move {
             let opened_at = std::time::Instant::now();
             let io = TokioIo::new(stream);
-            let service = TowerToHyperService::new(app);
+            let router = TowerToHyperService::new(app);
+            let service = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+                req.extensions_mut().insert(peer_addr);
+                hyper::service::Service::call(&router, req)
+            });
             let builder = http1_builder(Duration::from_secs(15));
 
             if let Err(error) = builder.serve_connection(io, service).with_upgrades().await {

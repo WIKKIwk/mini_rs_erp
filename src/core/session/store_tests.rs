@@ -217,6 +217,7 @@ fn worker_principal(ref_: &str) -> Principal {
 
 fn record_with_expiry(expires_at: time::OffsetDateTime) -> SessionRecord {
     SessionRecord {
+        device: None,
         principal: principal(),
         created_at: Some(time::OffsetDateTime::now_utc()),
         updated_at: Some(time::OffsetDateTime::now_utc()),

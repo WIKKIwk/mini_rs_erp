@@ -46,6 +46,7 @@ struct Login {
 
 pub(crate) async fn login(
     State(state): State<AppState>,
+    peer: super::devices::Peer,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>> {
@@ -62,6 +63,7 @@ pub(crate) async fn login(
         google,
         &identity,
         request.link_id.as_deref(),
+        peer,
     )
     .await
 }
@@ -79,6 +81,7 @@ async fn login_linked(
     google: &GoogleAuth,
     identity: &Identity,
     selected: Option<&str>,
+    peer: super::devices::Peer,
 ) -> Result<Json<Value>> {
     let mut matches = Vec::new();
     for link in google
@@ -109,7 +112,7 @@ async fn login_linked(
     }
     let denied = || error(StatusCode::FORBIDDEN, "google_not_linked");
     let (link, principal) = matches.pop().ok_or_else(denied)?;
-    let Json(response) = finish_login(state, headers, principal, None).await?;
+    let Json(response) = finish_login(state, headers, principal, None, peer).await?;
     // A concurrent unlink, credential reset or reassignment must not leave a
     // usable new session. Recheck both the binding and current directory.
     let check = async {
