@@ -1,4 +1,5 @@
-use super::{OrderProgressBatch, ProductionMapService, ProductionWorkflowAuditViolation};
+use super::super::service_audit::AuditQrRow;
+use super::{ProductionMapService, ProductionWorkflowAuditViolation};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 struct Member {
@@ -19,7 +20,7 @@ pub(super) struct AuditQrGroups {
 impl ProductionMapService {
     pub(crate) async fn audit_duplicate_qr_groups(
         &self,
-        batches: &BTreeMap<String, OrderProgressBatch>,
+        batches: &BTreeMap<String, impl AuditQrRow>,
     ) -> Vec<ProductionWorkflowAuditViolation> {
         self.snapshot_cache.audit_qr.lock().await.refresh(batches)
     }
@@ -30,17 +31,16 @@ impl AuditQrGroups {
     // rules. Each caller gets the findings for its snapshot, even out of order.
     fn refresh(
         &mut self,
-        batches: &BTreeMap<String, OrderProgressBatch>,
+        batches: &BTreeMap<String, impl AuditQrRow>,
     ) -> Vec<ProductionWorkflowAuditViolation> {
         let mut dirty = HashSet::new();
         let mut populated = 0;
         for (id, batch) in batches {
-            let qr = batch.qr_payload.trim();
+            let (qr, owner) = batch.qr_and_owner();
             if qr.is_empty() {
                 continue;
             }
             populated += 1;
-            let owner = batch.order_id.trim();
             if self
                 .members
                 .get(id)
@@ -65,7 +65,7 @@ impl AuditQrGroups {
             self.members.retain(|id, old| {
                 let keep = batches
                     .get(id)
-                    .is_some_and(|b| !b.qr_payload.trim().is_empty());
+                    .is_some_and(|b| !b.qr_and_owner().0.is_empty());
                 if !keep {
                     self.by_qr.remove(&(old.key.clone(), id.clone()));
                     dirty.insert(old.key.clone());

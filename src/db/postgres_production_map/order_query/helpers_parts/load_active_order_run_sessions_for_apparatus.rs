@@ -350,7 +350,16 @@ pub(super) async fn read_queue_batches(
 pub(super) async fn load_progress_batches_for_audit(
     pool: &PgPool,
 ) -> Result<Vec<OrderProgressBatch>, ProductionMapError> {
-    let rows = sqlx::query_as::<_, ProgressBatchRow>(
+    let mut result = Vec::new();
+    visit_audit_batches(pool, &mut |row| result.push(row)).await?;
+    Ok(result)
+}
+
+pub(super) async fn visit_audit_batches(
+    pool: &PgPool,
+    visit: &mut (dyn FnMut(OrderProgressBatch) + Send),
+) -> Result<(), ProductionMapError> {
+    let mut rows = sqlx::query_as::<_, ProgressBatchRow>(
         "SELECT batch.batch_id, batch.revision, batch.session_id,
                 COALESCE(EXTRACT(EPOCH FROM batch.production_started_at)::bigint, 0) AS started_at_unix,
                 EXTRACT(EPOCH FROM batch.production_completed_at)::bigint AS completed_at_unix,
@@ -381,10 +390,12 @@ pub(super) async fn load_progress_batches_for_audit(
          FROM mini_progress_batches AS batch
          ORDER BY updated_at DESC, created_at DESC, batch_id DESC",
     )
-    .fetch_all(pool)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
-    rows.into_iter().map(progress_batch_from_row).collect()
+    .fetch(pool);
+    while let Some(row) = std::future::poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
+        let row = row.map_err(|_| ProductionMapError::StoreFailed)?;
+        visit(progress_batch_from_row(row)?);
+    }
+    Ok(())
 }
 
 pub(super) async fn load_progress_batch_by_qr(

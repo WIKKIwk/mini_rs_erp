@@ -258,6 +258,13 @@ macro_rules! postgres_map_execution {
                 PostgresProductionMapStore::put_rezka_astatka_report(self, report).await
             }
 
+            async fn visit_audit_sessions(
+                &self,
+                visit: &mut (dyn FnMut(OrderRunSession) + Send),
+            ) -> Result<(), ProductionMapError> {
+                order_query_helpers::visit_audit_sessions(&self.pool, visit).await
+            }
+
             async fn order_run_sessions_for_audit(
                 &self,
             ) -> Result<Vec<OrderRunSession>, ProductionMapError> {
@@ -341,6 +348,13 @@ macro_rules! postgres_map_execution {
                 actor: QueueActionActor,
             ) -> Result<OrderProgressBatch, ProductionMapError> {
                 PostgresProductionMapStore::correct_progress_batch(self, current, input, actor).await
+            }
+
+            async fn visit_audit_batches(
+                &self,
+                visit: &mut (dyn FnMut(OrderProgressBatch) + Send),
+            ) -> Result<(), ProductionMapError> {
+                order_query_helpers::visit_audit_batches(&self.pool, visit).await
             }
 
             async fn progress_batches_for_audit(

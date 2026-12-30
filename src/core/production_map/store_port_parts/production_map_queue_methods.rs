@@ -179,6 +179,15 @@ macro_rules! production_map_queue_methods {
                 }
                 Ok(sessions)
             }
+            /// Consume validated rows in source order. Discard partial results on error.
+            async fn visit_audit_sessions(
+                &self,
+                visit: &mut (dyn FnMut(OrderRunSession) + Send),
+            ) -> StoreResult<()> {
+                self.order_run_sessions_for_audit().await?.into_iter().for_each(visit);
+                Ok(())
+            }
+
             async fn order_run_sessions_for_audit(&self) -> StoreResult<Vec<OrderRunSession>> {
                 Ok(Vec::new())
             }
@@ -297,6 +306,15 @@ macro_rules! production_map_queue_methods {
             ) -> StoreResult<OrderProgressBatch> {
                 Err(ProductionMapError::StoreFailed)
             }
+            /// Consume validated rows in source order. Discard partial results on error.
+            async fn visit_audit_batches(
+                &self,
+                visit: &mut (dyn FnMut(OrderProgressBatch) + Send),
+            ) -> StoreResult<()> {
+                self.progress_batches_for_audit().await?.into_iter().for_each(visit);
+                Ok(())
+            }
+
             async fn progress_batches_for_audit(&self) -> StoreResult<Vec<OrderProgressBatch>> {
                 self.wip_progress_batches(WipProgressBatchQuery::new(
                     "", "", "", None, true, "", 10_000,

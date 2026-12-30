@@ -1,13 +1,13 @@
 fn audit_progress_batch(
     known_orders: &BTreeSet<String>,
     maps_by_id: &BTreeMap<String, &ProductionMapDefinition>,
-    sessions_by_id: &BTreeMap<String, &OrderRunSession>,
-    batches_by_id: &BTreeMap<String, OrderProgressBatch>,
-    batch: &OrderProgressBatch,
+    sessions_by_id: &BTreeMap<&str, &AuditSession>,
+    batches_by_id: &BTreeMap<String, AuditBatch>,
+    batch_id: &str,
+    batch: &AuditBatch,
     violations: &mut Vec<ProductionWorkflowAuditViolation>,
 ) {
     let order_id = batch.order_id.trim();
-    let batch_id = batch.batch_id.trim();
     let apparatus = batch.apparatus.trim();
     if !known_orders.contains(order_id) {
         violations.push(ProductionWorkflowAuditViolation::new(
@@ -60,7 +60,7 @@ fn audit_progress_batch(
         ));
     }
 
-    if !batch.has_consistent_action_status() {
+    if !batch.consistent_action_status {
         violations.push(ProductionWorkflowAuditViolation::new(
             "progress_batch_status_action_mismatch",
             order_id,
@@ -154,15 +154,7 @@ fn audit_progress_batch(
                     "processed WIP references a missing processing session",
                 ));
             }
-            if warehouse_processed
-                && batch
-                    .payload_json
-                    .get("finished_goods_stock_id")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .trim()
-                    .is_empty()
-            {
+            if warehouse_processed && !batch.has_finished_stock {
                 violations.push(ProductionWorkflowAuditViolation::new(
                     "accepted_wip_missing_stock_id",
                     order_id,
@@ -191,7 +183,7 @@ fn audit_progress_batch(
                     "progress batch lineage cannot cross order boundaries",
                 ));
             }
-            if batch.is_layer_remainder() {
+            if batch.layer_remainder {
                 if !queue_state::apparatus_ids_match(&parent.apparatus, apparatus)
                     || parent.worker_ref != batch.worker_ref
                 {
@@ -224,33 +216,28 @@ fn audit_progress_batch(
 }
 
 fn audit_paused_session_progress(
-    sessions: &[OrderRunSession],
-    batches_by_id: &BTreeMap<String, OrderProgressBatch>,
+    sessions: &[AuditSession],
+    batches_by_id: &BTreeMap<String, AuditBatch>,
     violations: &mut Vec<ProductionWorkflowAuditViolation>,
 ) {
+    let mut by_session = BTreeMap::<&str, Vec<&AuditBatch>>::new();
     for session in sessions {
-        if session.is_print_transfer_continuation() || super::temporary_pause::is_temporarily_paused(session) {
-            continue;
-        }
-        if session
-            .payload_json
-            .get("requeued_at_tail")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
+        if !session.skip_progress
+            && matches!(session.status, OrderRunStatus::Paused | OrderRunStatus::RollDetached)
         {
-            continue;
+            by_session.entry(session.session_id.trim()).or_default();
         }
-        let is_laminatsiya_handoff = session
-            .payload_json
-            .get("worker_handoff")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true);
-        let is_removed_handoff_roll = session
-            .payload_json
-            .get("roll_removed_from_apparatus")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true);
-        if is_laminatsiya_handoff || is_removed_handoff_roll {
+    }
+    if by_session.is_empty() {
+        return;
+    }
+    for batch in batches_by_id.values() {
+        if let Some(rows) = by_session.get_mut(batch.session_id.trim()) {
+            rows.push(batch);
+        }
+    }
+    for session in sessions {
+        if session.skip_progress {
             continue;
         }
         let (expected_action, expected_status) = match session.status {
@@ -264,17 +251,17 @@ fn audit_paused_session_progress(
             ),
             _ => continue,
         };
-        let matching = batches_by_id
-            .values()
-            .filter(|batch| {
-                batch.session_id.trim() == session.session_id.trim()
-                    && batch.order_id.trim() == session.order_id.trim()
+        let matching = by_session
+            .get(session.session_id.trim())
+            .into_iter()
+            .flatten()
+            .any(|batch| {
+                batch.order_id.trim() == session.order_id.trim()
                     && batch.action == expected_action
                     && batch.status == expected_status
                     && queue_state::apparatus_ids_match(&batch.apparatus, &session.apparatus)
-            })
-            .count();
-        if matching == 0 {
+            });
+        if !matching {
             violations.push(ProductionWorkflowAuditViolation::new(
                 "paused_session_progress_mismatch",
                 session.order_id.trim(),

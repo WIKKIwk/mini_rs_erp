@@ -485,7 +485,16 @@ pub(super) async fn load_order_run_sessions_for_orders<'a>(
 pub(super) async fn load_order_run_sessions_for_audit(
     pool: &PgPool,
 ) -> Result<Vec<OrderRunSession>, ProductionMapError> {
-    let rows = sqlx::query_as::<_, ProgressSessionRow>(
+    let mut result = Vec::new();
+    visit_audit_sessions(pool, &mut |row| result.push(row)).await?;
+    Ok(result)
+}
+
+pub(super) async fn visit_audit_sessions(
+    pool: &PgPool,
+    visit: &mut (dyn FnMut(OrderRunSession) + Send),
+) -> Result<(), ProductionMapError> {
+    let mut rows = sqlx::query_as::<_, ProgressSessionRow>(
         "SELECT session_id, canonical_apparatus_id AS apparatus, order_id, stage_node_id, status,
                 worker_role, worker_ref, worker_display_name,
                 EXTRACT(EPOCH FROM started_at)::bigint AS started_at_unix,
@@ -494,10 +503,12 @@ pub(super) async fn load_order_run_sessions_for_audit(
          FROM mini_order_run_sessions
          ORDER BY started_at ASC, session_id ASC",
     )
-    .fetch_all(pool)
-    .await
-    .map_err(|_| ProductionMapError::StoreFailed)?;
-    rows.into_iter().map(progress_session_from_row).collect()
+    .fetch(pool);
+    while let Some(row) = std::future::poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
+        let row = row.map_err(|_| ProductionMapError::StoreFailed)?;
+        visit(progress_session_from_row(row)?);
+    }
+    Ok(())
 }
 
 include!("helpers_parts/load_active_order_run_sessions_for_apparatus.rs");

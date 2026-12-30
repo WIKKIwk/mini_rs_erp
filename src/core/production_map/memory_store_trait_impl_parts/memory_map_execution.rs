@@ -201,6 +201,16 @@ memory_map_scheduling! {
         MemoryProductionMapStore::put_rezka_astatka_report(self, report).await
     }
 
+    async fn visit_audit_sessions(
+        &self,
+        visit: &mut (dyn FnMut(OrderRunSession) + Send),
+    ) -> Result<(), ProductionMapError> {
+        for row in self.order_run_sessions.read().await.values() {
+            visit(row.clone());
+        }
+        Ok(())
+    }
+
     async fn order_run_sessions_for_audit(
         &self,
     ) -> Result<Vec<OrderRunSession>, ProductionMapError> {
@@ -257,6 +267,16 @@ memory_map_scheduling! {
         actor: QueueActionActor,
     ) -> Result<OrderProgressBatch, ProductionMapError> {
         MemoryProductionMapStore::correct_progress_batch(self, current, input, actor).await
+    }
+
+    async fn visit_audit_batches(
+        &self,
+        visit: &mut (dyn FnMut(OrderProgressBatch) + Send),
+    ) -> Result<(), ProductionMapError> {
+        for row in self.order_progress_batches.read().await.values() {
+            visit(row.clone());
+        }
+        Ok(())
     }
 
     async fn progress_batches_for_audit(

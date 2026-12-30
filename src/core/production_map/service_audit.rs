@@ -6,6 +6,8 @@ use super::queue_state;
 use super::queue_state::ApparatusQueueOrderState;
 use super::*;
 
+include!("service_audit_parts/rows.rs");
+
 impl ProductionMapService {
     pub async fn audit_production_workflow(
         &self,
@@ -52,17 +54,19 @@ impl ProductionMapService {
             }
         }
 
-        let sessions = self.store.order_run_sessions_for_audit().await?;
+        let mut sessions = Vec::new();
+        self.store
+            .visit_audit_sessions(&mut |row| sessions.push(AuditSession::from(row)))
+            .await?;
         let sessions_by_id = sessions
             .iter()
             .filter_map(|session| {
                 let id = session.session_id.trim();
-                (!id.is_empty()).then(|| (id.to_string(), session))
+                (!id.is_empty()).then_some((id, session))
             })
             .collect::<BTreeMap<_, _>>();
-        let mut checked_session_count = 0;
+        let checked_session_count = sessions.len();
         for session in &sessions {
-            checked_session_count += 1;
             audit_session(
                 &known_orders,
                 &maps_by_id,
@@ -73,46 +77,57 @@ impl ProductionMapService {
             );
         }
 
-        let stored_batches = self.store.progress_batches_for_audit().await?;
-        let mut batches_by_id = BTreeMap::<String, OrderProgressBatch>::new();
-        for batch in stored_batches {
-            let batch_id = batch.batch_id.trim().to_string();
-            if batch_id.is_empty() {
-                violations.push(ProductionWorkflowAuditViolation::new(
-                    "blank_progress_batch_id",
-                    batch.order_id.trim(),
-                    "",
-                    "every progress batch must have a stable batch_id",
-                ));
-                continue;
-            }
-            if batches_by_id.insert(batch_id.clone(), batch).is_some() {
-                violations.push(ProductionWorkflowAuditViolation::new(
-                    "duplicate_progress_batch_id",
-                    "",
-                    &batch_id,
-                    "progress batch ids must be unique in the audit source",
-                ));
-            }
-        }
+        // Resolve duplicate IDs in source order before building any secondary
+        // index. A later row replaces the entire earlier batch.
+        let mut batches_by_id = BTreeMap::new();
+        self.store
+            .visit_audit_batches(&mut |batch| {
+                let id = batch.batch_id.trim();
+                if id.is_empty() {
+                    violations.push(ProductionWorkflowAuditViolation::new(
+                        "blank_progress_batch_id",
+                        batch.order_id.trim(),
+                        "",
+                        "every progress batch must have a stable batch_id",
+                    ));
+                    return;
+                }
+                let entry = batches_by_id.entry(id.to_string());
+                if let std::collections::btree_map::Entry::Occupied(old) = &entry {
+                    violations.push(ProductionWorkflowAuditViolation::new(
+                        "duplicate_progress_batch_id",
+                        "",
+                        old.key(),
+                        "progress batch ids must be unique in the audit source",
+                    ));
+                }
+                entry.insert_entry(AuditBatch::from(batch));
+            })
+            .await?;
 
-        for batch in batches_by_id.values() {
+        for (batch_id, batch) in &batches_by_id {
             audit_progress_batch(
                 &known_orders,
                 &maps_by_id,
                 &sessions_by_id,
                 &batches_by_id,
+                batch_id,
                 batch,
                 &mut violations,
             );
         }
 
         audit_paused_session_progress(&sessions, &batches_by_id, &mut violations);
+        drop(sessions_by_id);
+        drop(sessions);
+        let checked_batch_count = batches_by_id.len();
         if use_qr_cache {
             violations.extend(self.audit_duplicate_qr_groups(&batches_by_id).await);
         } else {
             violations.extend(full_duplicate_qr_audit(&batches_by_id));
         }
+
+        drop(batches_by_id);
 
         for ((apparatus, order_id), sessions) in active_sessions {
             if sessions.len() <= 1 {
@@ -148,7 +163,7 @@ impl ProductionMapService {
         Ok(ProductionWorkflowAuditReport {
             ok: violations.is_empty(),
             checked_order_count: known_orders.len(),
-            checked_batch_count: batches_by_id.len(),
+            checked_batch_count,
             checked_session_count,
             violations,
         })
@@ -274,7 +289,7 @@ fn audit_session(
     known_orders: &BTreeSet<String>,
     maps_by_id: &BTreeMap<String, &ProductionMapDefinition>,
     queue_states: &BTreeMap<String, BTreeMap<String, String>>,
-    session: &OrderRunSession,
+    session: &AuditSession,
     active_sessions: &mut BTreeMap<(String, String), Vec<String>>,
     violations: &mut Vec<ProductionWorkflowAuditViolation>,
 ) {
@@ -305,12 +320,7 @@ fn audit_session(
             "run session references an order that is not present in production maps",
         ));
     }
-    let is_requeued = session.status == OrderRunStatus::Paused
-        && session
-            .payload_json
-            .get("requeued_at_tail")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true);
+    let is_requeued = session.is_requeued;
     if !is_requeued
         && matches!(
             session.status,
@@ -386,21 +396,18 @@ include!("service_audit_parts/audit_progress_batch.rs");
 include!("service_audit_parts/audit_capacity.rs");
 
 pub(crate) fn full_duplicate_qr_audit(
-    batches: &BTreeMap<String, OrderProgressBatch>,
+    batches: &BTreeMap<String, impl AuditQrRow>,
 ) -> Vec<ProductionWorkflowAuditViolation> {
     let mut violations = Vec::new();
-    let mut qr_owners = BTreeMap::<String, (String, Vec<(String, String)>)>::new();
-    for batch in batches.values() {
-        let qr = batch.qr_payload.trim();
+    let mut qr_owners = BTreeMap::<String, (&str, Vec<(&str, &str)>)>::new();
+    for (id, batch) in batches {
+        let (qr, owner) = batch.qr_and_owner();
         if !qr.is_empty() {
             qr_owners
                 .entry(qr.to_ascii_lowercase())
-                .or_insert_with(|| (qr.to_string(), Vec::new()))
+                .or_insert_with(|| (qr, Vec::new()))
                 .1
-                .push((
-                    batch.order_id.trim().to_string(),
-                    batch.batch_id.trim().to_string(),
-                ));
+                .push((owner, id.as_str()));
         }
     }
 
@@ -410,12 +417,12 @@ pub(crate) fn full_duplicate_qr_audit(
         }
         let batches = owners
             .iter()
-            .map(|(_, batch_id)| batch_id.as_str())
+            .map(|(_, batch_id)| *batch_id)
             .collect::<Vec<_>>()
             .join(",");
         let order_id = owners
             .iter()
-            .map(|(order_id, _)| order_id.as_str())
+            .map(|(order_id, _)| *order_id)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>()
