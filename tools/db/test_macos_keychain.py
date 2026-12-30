@@ -36,6 +36,25 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(env["PGPASSWORD"], "runtime:/@ secret")
         self.assertNotIn("MINI_ERP_ADMIN_DATABASE_URL", env)
 
+    def test_backup_uses_only_read_account_on_the_runtime_database(self):
+        (_, argv, env), reads = self.launch("backup")
+        self.assertEqual([call.args[1] for call in reads], ["mini_rs_erp_backup"])
+        self.assertEqual(env["PGUSER"], "mini_rs_erp_backup")
+        self.assertEqual(env["PGPASSWORD"], "mini_rs_erp_backup:/@ secret")
+        self.assertEqual((env["PGHOST"], env["PGPORT"], env["PGDATABASE"]),
+                         ("127.0.0.1", "5432", "erp"))
+        self.assertNotIn("MINI_ERP_ADMIN_DATABASE_URL", env)
+        self.assertNotIn("secret", str(argv))
+
+    def test_backup_does_not_fall_back_to_the_runtime_password(self):
+        with patch.object(helper, "settings", return_value=self.config), \
+                patch.object(helper, "Keychain") as keychain, \
+                patch.object(helper.os, "execvpe") as execute:
+            keychain.return_value.read.side_effect = RuntimeError("unavailable")
+            with self.assertRaises(RuntimeError):
+                helper.launch("backup", ["pg_dump"])
+            execute.assert_not_called()
+
     def test_migration_explicitly_uses_separate_credentials(self):
         (_, _, env), reads = self.launch("migrate")
         self.assertEqual([call.args[1] for call in reads], ["access-code-encryption-key", "runtime", "maintenance"])
