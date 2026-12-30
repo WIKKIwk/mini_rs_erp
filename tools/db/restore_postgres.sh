@@ -91,11 +91,51 @@ RESTORE_ARGS=(
 "$PG_RESTORE" "${RESTORE_ARGS[@]}" "$MINI_ERP_RESTORE_DUMP"
 
 {
+	# The restore runs in one transaction. Block sample inserts until commit
+	# and keep each counter outside the public schema being replaced.
+	cat <<'SAVE_SAMPLE_NUMBERS'
+CREATE TEMP TABLE sample_numbers (tbl text PRIMARY KEY, high bigint) ON COMMIT DROP;
+DO $$
+DECLARE
+    tbl_name text;
+    latest bigint;
+BEGIN
+    FOREACH tbl_name IN ARRAY ARRAY['public.mini_otk_samples', 'public.mini_qolip_samples'] LOOP
+        IF to_regclass(tbl_name) IS NOT NULL THEN
+            EXECUTE format('LOCK TABLE %s IN ACCESS EXCLUSIVE MODE', tbl_name);
+            EXECUTE format('SELECT max(id) FROM %s', tbl_name) INTO latest;
+            latest := greatest(latest, pg_sequence_last_value(pg_get_serial_sequence(tbl_name, 'id')::regclass));
+        ELSE
+            latest := NULL;
+        END IF;
+        INSERT INTO pg_temp.sample_numbers VALUES (tbl_name, latest);
+    END LOOP;
+END $$;
+SAVE_SAMPLE_NUMBERS
 	printf '%s\n' \
 		'DROP SCHEMA IF EXISTS public CASCADE;' \
 		'CREATE SCHEMA public;' \
 		'GRANT USAGE ON SCHEMA public TO PUBLIC;'
 	cat "$RESTORE_WORK/archive.sql"
+	cat <<'RESTORE_SAMPLE_NUMBERS'
+
+DO $$
+DECLARE
+    saved record;
+    seq regclass;
+    latest bigint;
+BEGIN
+    FOR saved IN SELECT * FROM pg_temp.sample_numbers LOOP
+        IF to_regclass(saved.tbl) IS NULL THEN CONTINUE; END IF;
+        seq := pg_get_serial_sequence(saved.tbl, 'id')::regclass;
+        EXECUTE format('SELECT max(id) FROM %s', saved.tbl) INTO latest;
+        latest := greatest(latest, saved.high);
+        IF latest > coalesce(pg_sequence_last_value(seq), 0) THEN
+            PERFORM setval(seq, latest, true);
+        END IF;
+    END LOOP;
+END $$;
+RESTORE_SAMPLE_NUMBERS
 	# Preserve the archive's owners, column grants and SECURITY DEFINER bodies.
 	# Replaying 0104 here would undo later migrations (including auth ACLs and
 	# the template-safe order reset function). Database ownership is not part

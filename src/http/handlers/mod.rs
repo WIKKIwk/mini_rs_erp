@@ -25,4 +25,5 @@ pub mod preparation;
 pub mod raw_material_split;
 pub mod metalayzer;
 pub(crate) mod otk;
+mod sample_qr;
 pub mod waste;

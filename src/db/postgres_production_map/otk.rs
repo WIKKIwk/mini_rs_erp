@@ -231,10 +231,10 @@ impl Store {
         Ok(json!({"order":map,"source":item}))
     }
 
-    pub async fn samples(&self, order: &str, id: i64, before: i64) -> Result<Value> {
+    pub async fn samples(&self, order: &str, qr: Option<&str>, before: i64) -> Result<Value> {
         let mut samples = sqlx::query_scalar::<_, Value>(include_str!("otk/sample.sql"))
             .bind(order)
-            .bind(id)
+            .bind(qr)
             .bind(before)
             .fetch_all(&self.0)
             .await?;
@@ -249,15 +249,15 @@ impl Store {
         super::transaction_locks::lock_order_tx(&mut tx, &req.order_id)
             .await
             .map_err(|_| Error::Storage)?;
-        let existing: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM mini_otk_samples WHERE actor_ref=$1 AND request_id=$2",
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT qr_code FROM mini_otk_samples WHERE actor_ref=$1 AND request_id=$2",
         )
         .bind(&actor.ref_)
         .bind(&req.request_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let id = if let Some(id) = existing {
-            id
+        let qr = if let Some(qr) = existing {
+            qr
         } else {
             let map = order(&mut tx, &req.order_id).await?;
             let node = selected_node(&map, &req)?;
@@ -271,9 +271,9 @@ impl Store {
                 "document_order_number":map["document_order_number"],"customer_name":map["customer_name"],
                 "stage_node_id":req.stage_node_id,"stage":node["title"],"apparatus":req.apparatus,
                 "apparatus_name":name,"actor":actor.display_name,"actor_ref":actor.ref_,"source":facts,"roll_qr":req.roll_qr});
-            sqlx::query_scalar::<_, i64>(
+            sqlx::query_scalar::<_, String>(
                 "INSERT INTO mini_otk_samples(order_id,actor_ref,request_id,snapshot)
-                VALUES ($1,$2,$3,$4) ON CONFLICT (actor_ref,request_id) DO NOTHING RETURNING id",
+                VALUES ($1,$2,$3,$4) ON CONFLICT (actor_ref,request_id) DO NOTHING RETURNING qr_code",
             )
             .bind(&req.order_id)
             .bind(&actor.ref_)
@@ -285,7 +285,7 @@ impl Store {
         };
         let item = sqlx::query_scalar::<_, Value>(include_str!("otk/sample.sql"))
             .bind("")
-            .bind(id)
+            .bind(qr)
             .bind(0_i64)
             .fetch_one(&mut *tx)
             .await?;

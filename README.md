@@ -54,6 +54,24 @@ The mobile API retains the `/v1/mobile/*` namespace. Current endpoint definition
 are maintained in [the HTTP router](src/http/router), and the versioned database
 schema is maintained in [PostgreSQL migrations](migrations/postgres).
 
+### Sample labels and backup recovery
+
+Deploy the mobile reader that accepts both label formats before switching
+the API. Pause sample creation while applying `0276_sample_qr_codes` and
+switching to the matching server. After restoring an older backup, apply
+pending migrations before accepting writes.
+
+New labels use `OTK-<id>-<UUID>` or `QA-<id>-<UUID>` with 32 uppercase hex
+digits for the UUID. Use the entire returned `qr` for lookups and reprints.
+Existing numeric labels keep their original codes. A label missing from the
+backup returns 404 even if its number is assigned to another record.
+
+When both sample tables are present, `tools/db/restore_postgres.sh` keeps
+each counter at least as high as before the restore. An empty destination
+has no previous counters. In that case numbers may repeat and the UUID
+distinguishes new labels. Test both paths with `node tests/sample_qr_restore.cjs`
+using the PGlite setup in `tests/otk_sample_orders.cjs`.
+
 ### OTK quality samples
 
 Apply migration `0273_otk_samples` before enabling the OTK workspace. An admin
@@ -91,7 +109,7 @@ available. History and QR lookups use the current warehouse assignments.
   `request_id`. Retry the same physical sample with the same request ID.
   Each new sample gets its own `QA-` QR and a snapshot of the original label.
 - `GET /v1/mobile/qolip/samples` accepts `item_code` and optional `before`.
-- `GET /v1/mobile/qolip/samples/lookup?qr=QA-1` returns the original label
+- `GET /v1/mobile/qolip/samples/lookup?qr=...` returns the original label
   for reprinting. Printing leaves the sample count unchanged.
 
 ### Employee phone and password

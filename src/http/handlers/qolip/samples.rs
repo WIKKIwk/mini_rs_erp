@@ -118,7 +118,7 @@ pub async fn history(
         return Err(bad_request("invalid_history"));
     }
     let mut samples = db
-        .history(&allowed, &q.item_code, 0, q.before)
+        .history(&allowed, &q.item_code, None, q.before)
         .await
         .map_err(failure)?;
     let more = samples.len() > 50;
@@ -136,13 +136,11 @@ pub async fn lookup(
     Query(q): Query<Lookup>,
 ) -> Response {
     let (db, _, allowed) = access(&state, &headers).await?;
-    let id =
-        q.qr.strip_prefix("QA-")
-            .and_then(|s| s.parse::<i64>().ok())
-            .filter(|id| *id > 0 && format!("QA-{id}") == q.qr)
-            .ok_or_else(|| bad_request("invalid_sample_qr"))?;
+    if !super::super::sample_qr::valid(&q.qr, "QA-") {
+        return Err(bad_request("invalid_sample_qr"));
+    }
     let sample = db
-        .history(&allowed, "", id, 0)
+        .history(&allowed, "", Some(&q.qr), 0)
         .await
         .map_err(failure)?
         .pop()

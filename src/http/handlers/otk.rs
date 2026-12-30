@@ -133,7 +133,7 @@ async fn samples(
     Query(q): Query<History>,
 ) -> Response {
     let (db, _) = access(&state, &headers, q.order_id.starts_with("zakaz-")).await?;
-    response(db.samples(&q.order_id, 0, q.before).await)
+    response(db.samples(&q.order_id, None, q.before).await)
 }
 #[derive(Deserialize)]
 struct Lookup {
@@ -149,15 +149,11 @@ async fn lookup(
     if qr.is_empty() || qr.len() > 512 {
         return response(Err(Error::Invalid));
     }
-    if let Some(raw) = qr.strip_prefix("OTK-") {
-        let Some(id) = raw
-            .parse::<i64>()
-            .ok()
-            .filter(|n| *n > 0 && n.to_string() == raw)
-        else {
+    if qr.starts_with("OTK-") {
+        if !super::sample_qr::valid(qr, "OTK-") {
             return response(Err(Error::Invalid));
-        };
-        return response(db.samples("", id, 0).await.and_then(|data| {
+        }
+        return response(db.samples("", Some(qr), 0).await.and_then(|data| {
             data["samples"]
                 .get(0)
                 .map(|sample| json!({"sample":sample}))

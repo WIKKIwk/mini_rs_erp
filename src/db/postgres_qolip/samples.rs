@@ -55,13 +55,13 @@ impl Store {
         &self,
         allowed: &[String],
         code: &str,
-        id: i64,
+        qr: Option<&str>,
         before: i64,
     ) -> Result<Vec<Value>, Error> {
         Ok(sqlx::query_scalar(include_str!("samples/history.sql"))
             .bind(allowed)
             .bind(code)
-            .bind(id)
+            .bind(qr)
             .bind(before)
             .fetch_all(&self.0)
             .await?)
@@ -69,7 +69,7 @@ impl Store {
 
     pub async fn create(&self, actor: &Principal, req: &Create) -> Result<Value, Error> {
         let mut tx = self.0.begin().await?;
-        let inserted: Option<i64> = sqlx::query_scalar(include_str!("samples/create.sql"))
+        let inserted: Option<String> = sqlx::query_scalar(include_str!("samples/create.sql"))
             .bind(&req.item_code)
             .bind(&req.warehouse)
             .bind(&actor.ref_)
@@ -78,22 +78,22 @@ impl Store {
             .fetch_optional(&mut *tx)
             .await?;
         // A separate statement sees the winner of a concurrent retry under READ COMMITTED.
-        let id = match inserted {
-            Some(id) => id,
+        let qr = match inserted {
+            Some(qr) => qr,
             None => {
-                let (id,code,warehouse): (i64,String,String) = sqlx::query_as(
-                    "SELECT id,item_code,warehouse FROM mini_qolip_samples WHERE actor_ref=$1 AND request_id=$2"
+                let (qr,code,warehouse): (String,String,String) = sqlx::query_as(
+                    "SELECT qr_code,item_code,warehouse FROM mini_qolip_samples WHERE actor_ref=$1 AND request_id=$2"
                 ).bind(&actor.ref_).bind(&req.request_id).fetch_optional(&mut *tx).await?.ok_or(Error::Missing)?;
                 if code != req.item_code || warehouse != req.warehouse {
                     return Err(Error::Conflict);
                 }
-                id
+                qr
             }
         };
         let sample = sqlx::query_scalar(include_str!("samples/history.sql"))
             .bind(std::slice::from_ref(&req.warehouse))
             .bind(&req.item_code)
-            .bind(id)
+            .bind(qr)
             .bind(0_i64)
             .fetch_one(&mut *tx)
             .await?;
