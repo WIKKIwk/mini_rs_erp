@@ -9,6 +9,7 @@ use super::{
     load_queue_snapshot_logs_for_orders,
 };
 use sqlx::{Connection, TransactionManager, postgres::PgTransactionManager};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -83,7 +84,24 @@ pub(super) trait HistoryRow<const CONTROLS: bool = false>: Sized + Send + Sync {
     async fn load(
         conn: &mut sqlx::PgConnection,
         ids: &[String],
+        peers: &[String],
     ) -> Result<BTreeMap<String, Vec<Self>>, ProductionMapError>;
+}
+
+// Full histories take precedence, including those already in the cache.
+// Preserve the SQL reader's exact peer IDs and borrow the usual disjoint list.
+fn peer_only_ids<'a>(orders: &BTreeMap<String, usize>, peers: &'a [String]) -> Cow<'a, [String]> {
+    if peers.iter().any(|id| orders.contains_key(id)) {
+        Cow::Owned(
+            peers
+                .iter()
+                .filter(|id| !orders.contains_key(*id))
+                .cloned()
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(peers)
+    }
 }
 
 fn bounded_controls<T>(
@@ -189,8 +207,9 @@ impl<const CONTROLS: bool> HistoryRow<CONTROLS> for OrderProgressBatch {
     async fn load(
         conn: &mut sqlx::PgConnection,
         ids: &[String],
+        peers: &[String],
     ) -> Result<BTreeMap<String, Vec<Self>>, ProductionMapError> {
-        read_queue_batches(conn, ids, &[], CONTROLS).await
+        read_queue_batches(conn, ids, peers, CONTROLS).await
     }
 }
 
@@ -205,6 +224,7 @@ impl HistoryRow for ProductionOrderLogEntry {
     async fn load(
         conn: &mut sqlx::PgConnection,
         ids: &[String],
+        _peers: &[String],
     ) -> Result<BTreeMap<String, Vec<Self>>, ProductionMapError> {
         load_queue_snapshot_logs_for_orders(conn, ids).await
     }
@@ -221,6 +241,7 @@ impl HistoryRow for OrderRunSession {
     async fn load(
         conn: &mut sqlx::PgConnection,
         ids: &[String],
+        _peers: &[String],
     ) -> Result<BTreeMap<String, Vec<Self>>, ProductionMapError> {
         load_order_run_sessions_for_orders(conn, ids).await
     }
@@ -233,10 +254,11 @@ impl<const CONTROLS: bool> HistoryCache<OrderProgressBatch, CONTROLS> {
         details: &[String],
         peers: &[String],
     ) -> Result<Histories, ProductionMapError> {
-        // A peer is a route representative, never a complete order history.
-        if peers.is_empty()
+        // Only the controls path retains an explicit subset of the response.
+        // Other readers still bypass the cache for representative peer rows.
+        if (peers.is_empty() || CONTROLS)
             && details.len() >= 2
-            && let Some(rows) = self.read_shared(pool, details).await?
+            && let Some(rows) = self.read_shared(pool, details, peers).await?
         {
             return Ok(rows);
         }
@@ -258,7 +280,7 @@ impl<T: HistoryRow + Clone> HistoryCache<T> {
         if ids.len() < 2 || ids.len() > 4096 {
             return Ok(None);
         }
-        Ok(self.read_shared(pool, ids).await?.map(|rows| {
+        Ok(self.read_shared(pool, ids, &[]).await?.map(|rows| {
             rows.into_iter()
                 .map(|(id, rows)| (id, Arc::unwrap_or_clone(rows)))
                 .collect()
@@ -271,6 +293,7 @@ impl<T: HistoryRow<CONTROLS>, const CONTROLS: bool> HistoryCache<T, CONTROLS> {
         &self,
         pool: &PgPool,
         details: &[String],
+        peers: &[String],
     ) -> Result<Option<Shared<T>>, ProductionMapError> {
         let mut orders = details
             .iter()
@@ -345,10 +368,12 @@ impl<T: HistoryRow<CONTROLS>, const CONTROLS: bool> HistoryCache<T, CONTROLS> {
         } else {
             reload.extend(orders.keys().cloned());
         }
-        let loaded = if reload.is_empty() {
+        // Reload representatives even on a complete detail cache hit.
+        let peer_only = peer_only_ids(&orders, peers);
+        let loaded = if reload.is_empty() && peer_only.is_empty() {
             BTreeMap::new()
         } else {
-            T::load(&mut tx, &reload).await?
+            T::load(&mut tx, &reload, &peer_only).await?
         };
         tx.rollback()
             .await
@@ -369,6 +394,8 @@ impl<T: HistoryRow<CONTROLS>, const CONTROLS: bool> HistoryCache<T, CONTROLS> {
         // maps so the next revision reloads it rather than assuming zero rows.
         // The response always includes every order, even over budget.
         let retained = if CONTROLS {
+            // Only IDs from the detail set are in orders. Never publish a
+            // partial peer history as a reusable full history.
             bounded_controls(&mut orders, &histories, T::BUDGET)
         } else {
             if histories.values().map(|rows| rows.len()).sum::<usize>() > T::BUDGET {
@@ -392,4 +419,28 @@ impl<T: HistoryRow<CONTROLS>, const CONTROLS: bool> HistoryCache<T, CONTROLS> {
         }
         Ok(Some(histories))
     }
+}
+
+#[test]
+fn control_snapshot_keeps_peer_representatives_out_of_the_next_detail_read() {
+    let mut details = BTreeMap::from([("detail".to_owned(), 1), ("empty".to_owned(), 0)]);
+    let peers = ["peer".to_owned(), " peer ".to_owned()];
+    assert!(matches!(peer_only_ids(&details, &peers), Cow::Borrowed(_)));
+    let mixed = [
+        "detail".to_owned(),
+        "empty".to_owned(),
+        "peer".into(),
+        " peer ".into(),
+    ];
+    assert_eq!(peer_only_ids(&details, &mixed).as_ref(), &peers);
+    let response = BTreeMap::from([
+        ("detail".to_owned(), Arc::new(vec![1, 2])),
+        ("peer".to_owned(), Arc::new(vec![3])),
+    ]);
+    let kept = bounded_controls(&mut details, &response, 4096);
+    assert_eq!(kept.len(), 1);
+    assert!(Arc::ptr_eq(&kept["detail"], &response["detail"]));
+    assert!(details.contains_key("empty"));
+    assert!(!details.contains_key("peer"));
+    assert!(response.contains_key("peer"));
 }

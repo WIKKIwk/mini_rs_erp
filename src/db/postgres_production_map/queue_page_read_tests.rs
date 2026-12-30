@@ -543,3 +543,142 @@ async fn profile_station_claim_inputs() {
     }
     cleanup(pool, store, admin, name).await;
 }
+
+#[tokio::test]
+async fn mixed_control_snapshot_reuses_only_clean_details_and_reloads_peers() {
+    use crate::db::postgres_production_map::order_query_helpers::load_batch_histories;
+    let (pool, store, admin, name) = fixture().await;
+    seed_control_histories(&pool, &store, 1500).await;
+    let ids: Vec<_> = (0..4).map(|i| format!("zakaz-profile-{i}")).collect();
+    let details = &ids[..2];
+    let peers = &ids[2..];
+    let check = |detail: Vec<String>, peer: Vec<String>| {
+        let pool = pool.clone();
+        let store = store.clone();
+        async move {
+            let result = store.queue_control_snapshot(&detail, &peer).await.unwrap();
+            // Match the legacy controls projection. The uncached full-history
+            // helper includes fields that were never part of a control row.
+            let expected = load_batch_histories(&pool, &detail, &peer, true)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(id, rows)| (id, Arc::new(rows)))
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(result, expected);
+            result
+        }
+    };
+    let first = check(details.to_vec(), peers.to_vec()).await;
+    let warm = check(details.to_vec(), peers.to_vec()).await;
+    for id in details {
+        assert_eq!(warm[id].len(), 15);
+        assert!(Arc::ptr_eq(&first[id], &warm[id]));
+    }
+    for id in peers {
+        assert!(warm[id].len() < 15);
+        assert!(!Arc::ptr_eq(&first[id], &warm[id]));
+    }
+    // Non-control readers still return complete fields, including the QR.
+    let full = store.queue_batch_snapshot(details, peers).await.unwrap();
+    assert!(!full[&ids[0]][0].qr_payload.is_empty());
+    assert!(warm[&ids[0]][0].qr_payload.is_empty());
+
+    let change = "UPDATE mini_progress_batches SET payload_json =
+        jsonb_set(payload_json, '{contained_kadr_count}', '9') WHERE order_id = $1";
+    let mut later = pool.begin().await.unwrap();
+    sqlx::query(change)
+        .bind(&ids[0])
+        .execute(&mut *later)
+        .await
+        .unwrap();
+    sqlx::query(change)
+        .bind(&ids[2])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let early = check(details.to_vec(), peers.to_vec()).await;
+    assert!(Arc::ptr_eq(&warm[&ids[0]], &early[&ids[0]]));
+    assert_ne!(early[&ids[2]], warm[&ids[2]]);
+    later.commit().await.unwrap();
+    let late = check(details.to_vec(), peers.to_vec()).await;
+    assert!(!Arc::ptr_eq(&early[&ids[0]], &late[&ids[0]]));
+    assert!(Arc::ptr_eq(&early[&ids[1]], &late[&ids[1]]));
+    let mut cancelled = pool.begin().await.unwrap();
+    sqlx::query(change)
+        .bind(&ids[1])
+        .execute(&mut *cancelled)
+        .await
+        .unwrap();
+    cancelled.rollback().await.unwrap();
+    let stable = check(details.to_vec(), peers.to_vec()).await;
+    assert!(Arc::ptr_eq(&late[&ids[1]], &stable[&ids[1]]));
+
+    // Promote a former peer to detail. Request one ID in both sets.
+    let promoted = check(ids[..3].to_vec(), ids[1..].to_vec()).await;
+    assert!(ids[..3].iter().all(|id| promoted[id].len() == 15));
+    check(peers.to_vec(), details.to_vec()).await;
+    check(details.to_vec(), peers.to_vec()).await;
+    check(vec![format!(" {} ", ids[0]), ids[1].clone()], ids.clone()).await;
+    check(vec![ids[0].clone()], peers.to_vec()).await;
+    check(Vec::new(), peers.to_vec()).await;
+    sqlx::query("DELETE FROM mini_progress_batches WHERE order_id = $1")
+        .bind(&ids[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let removed = check(details.to_vec(), peers.to_vec()).await;
+    assert!(!removed.contains_key(&ids[0]));
+    cleanup(pool, store, admin, name).await;
+}
+
+/// Compare in separate processes with and without QUEUE_PROFILE_UNCACHED.
+#[tokio::test]
+#[ignore = "isolated PostgreSQL mixed queue control memory and latency benchmark"]
+async fn mixed_queue_control_profile() {
+    use crate::db::postgres_production_map::order_query_helpers::load_batch_histories;
+
+    let (pool, store, admin, name) = fixture().await;
+    let orders = seed_control_histories(&pool, &store, 60_000).await;
+    let ids: Vec<_> = (0..orders).map(|i| format!("zakaz-profile-{i}")).collect();
+    let (details, peers) = ids.split_at(ids.len() - 1);
+    let uncached = std::env::var_os("QUEUE_PROFILE_UNCACHED").is_some();
+    for round in 0..8 {
+        if round > 0 {
+            sqlx::query(
+                "UPDATE mini_progress_batches SET payload_json =
+                 jsonb_set(payload_json, '{contained_kadr_count}', to_jsonb($1::int))
+                 WHERE batch_id = 'profile-1'",
+            )
+            .bind(round + 1)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let start = std::time::Instant::now();
+        let rows = if uncached {
+            load_batch_histories(&pool, details, peers, true)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(id, rows)| (id, Arc::new(rows)))
+                .collect()
+        } else {
+            store.queue_control_snapshot(details, peers).await.unwrap()
+        };
+        let elapsed = start.elapsed();
+        assert_eq!(rows.len(), ids.len());
+        assert!(details.iter().all(|id| rows[id].len() == 600));
+        assert_eq!(rows[&peers[0]].len(), 2);
+        let changed = rows[&ids[1]]
+            .iter()
+            .find(|b| b.batch_id == "profile-1")
+            .unwrap();
+        assert_eq!(changed.payload_json["contained_kadr_count"], round + 1);
+        eprintln!(
+            "uncached={uncached} round={round} us={}",
+            elapsed.as_micros()
+        );
+    }
+    cleanup(pool, store, admin, name).await;
+}
