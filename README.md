@@ -70,6 +70,8 @@ The workspace requires `otk.access`.
 - `GET /v1/mobile/otk/lookup?qr=...` reads a sample or identifies a production
   roll. A sample QR identifies the original record even after production moves on.
 - `GET /v1/mobile/otk/samples` accepts `order_id` and `before` for history.
+  Each sample includes the machine's current `operation` when available. Use
+  the stage node and map alternative group to distinguish repeated operations.
   Admin reads require an order ID. Only OTK can create samples.
 
 Sampling leaves the queue, stock and worker output unchanged. Reprint the

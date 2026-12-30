@@ -15,6 +15,9 @@ async function check(db) {
       code text, map_json jsonb, created_at timestamptz DEFAULT now()
     );
     CREATE TABLE mini_order_document_numbers (order_id text PRIMARY KEY, number text);
+    CREATE TABLE mini_apparatus (id text PRIMARY KEY, execution_profile_json jsonb);
+    INSERT INTO mini_apparatus VALUES
+      ('print','{"operation":"print"}'), ('lam','{"operation":"laminate"}');
     CREATE TABLE mini_otk_samples (
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, order_id text NOT NULL,
       snapshot jsonb NOT NULL, created_at timestamptz DEFAULT now()
@@ -48,6 +51,13 @@ async function check(db) {
   assert.equal((await db.query(sql('orders'), ['', 'print', 0])).rows.length, 3);
   const history = await db.query(sql('sample'), ['zakaz-1', 0, 0]);
   assert.deepEqual(history.rows.map(r => r.sample.qr), ['OTK-3', 'OTK-1']);
+
+  assert.deepEqual(history.rows.map(r => r.sample.operation), ['laminate', 'print']);
+  const archived = await db.query(sql('sample'), ['zakaz-4', 0, 0]);
+  assert.equal(archived.rows[0].sample.title, 'Archived');
+  const missing = await db.query(sql('sample'), ['zakaz-2', 0, 0]);
+  assert.equal(missing.rows[0].sample.qr, 'OTK-2');
+  assert.equal(missing.rows[0].sample.operation, null);
 
   // The 51st result signals that another page exists.
   await db.exec(`
