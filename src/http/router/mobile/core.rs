@@ -311,6 +311,9 @@ pub(super) fn routes() -> Router<AppState> {
             any(rps_batch::client_print_confirm),
         )
         .route("/v1/mobile/qolip/blocks", any(qolip::blocks))
+        .route("/v1/mobile/qolip/samples/products", get(qolip::samples::products))
+        .route("/v1/mobile/qolip/samples", get(qolip::samples::history).post(qolip::samples::create))
+        .route("/v1/mobile/qolip/samples/lookup", get(qolip::samples::lookup))
         .route("/v1/mobile/qolip/products", any(qolip::products))
         .route("/v1/mobile/qolip/products/page", get(qolip::catalog_page))
         .route("/v1/mobile/qolip/products/detail", get(qolip::catalog_detail))

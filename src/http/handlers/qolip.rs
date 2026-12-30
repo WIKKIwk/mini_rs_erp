@@ -34,6 +34,7 @@ async fn with_molds(state: &AppState, rows: impl Serialize) -> Result<serde_json
 }
 
 mod support;
+pub(crate) mod samples;
 mod order_products;
 mod product_transfer;
 mod shared_sets;

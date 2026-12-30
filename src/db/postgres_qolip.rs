@@ -13,6 +13,7 @@ use crate::core::qolip::{
 
 pub(crate) mod paddons;
 mod catalog;
+pub(crate) mod samples;
 mod catalog_page;
 mod cell_qr;
 mod checkouts;

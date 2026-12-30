@@ -77,6 +77,23 @@ The workspace requires `otk.access`.
 Sampling leaves the queue, stock and worker output unchanged. Reprint the
 saved QR from history if the printer fails.
 
+### Finished product samples for qolipchi
+
+Migration `0275_qolip_samples` adds a separate sample history for finished
+products. All four operations require the `qolipchi` role, `qolip.manage`
+and an assigned warehouse. The client selects the warehouse when several are
+available. History and QR lookups use the current warehouse assignments.
+
+- `GET /v1/mobile/qolip/samples/products` accepts `q`, `offset` and
+  `with_samples`. The default list includes products awaiting their first mold.
+  Set `with_samples=true` for history ordered by the latest sample.
+- `POST /v1/mobile/qolip/samples` accepts `item_code`, `warehouse` and
+  `request_id`. Retry the same physical sample with the same request ID.
+  Each new sample gets its own `QA-` QR and a snapshot of the original label.
+- `GET /v1/mobile/qolip/samples` accepts `item_code` and optional `before`.
+- `GET /v1/mobile/qolip/samples/lookup?qr=QA-1` returns the original label
+  for reprinting. Printing leaves the sample count unchanged.
+
 ### Employee phone and password
 
 Apply migration `0268_personal_login_codes` before starting this version.
